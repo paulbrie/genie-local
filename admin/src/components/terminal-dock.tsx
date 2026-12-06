@@ -8,6 +8,7 @@ import {
   Check,
   ChevronLeft,
   ClipboardPaste,
+  Gauge,
   Mic,
   Minus,
   Palette,
@@ -422,6 +423,8 @@ function TerminalWindow({
   const [color, setColor] = useState<string | null>(null);
   const [fontSize, setFontSize] = useState<FontSizeCls>(DEFAULT_FONT);
   const [status, setStatus] = useState<TermStatus>("idle");
+  // The cockpit pane beside it (`sp cockpit`, tools/sp), open or not; null until asked.
+  const [cockpit, setCockpit] = useState<boolean | null>(null);
   const drag = useRef<{
     dx: number;
     dy: number;
@@ -529,6 +532,30 @@ function TerminalWindow({
       window.removeEventListener("keydown", onKey);
     };
   }, [paletteOpen]);
+
+  // Whether it has a cockpit open, once (q in the cockpit closes it too: the button reads open until clicked).
+  useEffect(() => {
+    let live = true;
+    fetch(`${API}/${encodeURIComponent(name)}/cockpit`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { open?: boolean } | null) => {
+        if (live && j) setCockpit(!!j.open);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [name]);
+
+  async function toggleCockpit() {
+    const res = await fetch(`${API}/${encodeURIComponent(name)}/cockpit`, { method: "POST" }).catch(() => null);
+    const j = (await res?.json().catch(() => null)) as { open?: boolean; error?: string } | null;
+    if (!res?.ok || !j) {
+      toast.error(j?.error ?? "Couldn't open the cockpit");
+      return;
+    }
+    setCockpit(!!j.open);
+  }
 
   function pickColor(next: string | null) {
     setColor(next);
@@ -665,6 +692,16 @@ function TerminalWindow({
           className={iconBtn}
         >
           <Pencil className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={toggleCockpit}
+          aria-label="Cockpit"
+          aria-pressed={!!cockpit}
+          title={cockpit ? "Close the cockpit" : "Cockpit: its ticket, model, tokens and what it runs, at its right"}
+          className={`${iconBtn}${cockpit ? " bg-black/10 opacity-100 dark:bg-white/15" : ""}`}
+        >
+          <Gauge className="size-3.5" />
         </button>
         <button
           type="button"

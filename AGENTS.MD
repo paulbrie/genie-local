@@ -40,6 +40,21 @@ terminals, pass `as` and `renew_task` within the 30-minute lease). Never work on
 `list_tasks` shows as `held`. Finished: `set_task_status` done with the commit; stopping
 without finishing: a comment on where you left it, then `release_task`.
 
+## Tooling: sp, and long jobs on a shared box
+
+**`sp`** (`/opt/project/tools/sp`, on PATH) shows the box from a terminal:
+who's using the CPU and memory (by terminal, service, project, container),
+processes, services, Docker, logs, load and disk, with the admin down too.
+`sp cockpit <terminal>` is the pane beside an agent's terminal: its ticket,
+model, tokens, review, and what it started. See its README.
+
+This box is shared by a dozen agents and the people using it. **A long or
+parallel job** (simulations, batch processing, scraping, test matrices) must
+not take every core: start from `tools/sp/templates/batch-job` (half the cores,
+nice 10, live progress on a terminal, log lines elsewhere). If it needs more,
+say so on the ticket. For a project CLI that people watch, use tui
+(`tools/sp/TUI.md`).
+
 ## Tooling: agent-browser (browser for agents)
 
 **`agent-browser`** (Vercel, https://agent-browser.dev) is a Rust CLI that

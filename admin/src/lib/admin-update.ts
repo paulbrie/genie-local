@@ -144,8 +144,13 @@ export async function fastForward(): Promise<{ ok: boolean; steps: string[]; err
 
   // Packages only when the lockfile actually moved — npm ci is the slow part.
   try {
-    const changed = await git(["diff", "--name-only", before, "HEAD"]);
-    if (changed.split("\n").includes("admin/package-lock.json")) {
+    const changed = (await git(["diff", "--name-only", before, "HEAD"])).split("\n");
+    // sp (tools/sp: the terminals' cockpits, the console) has packages of its own, and nothing to build
+    if (changed.includes("tools/sp/package-lock.json")) {
+      await pexec("npm", ["ci", "--no-audit", "--no-fund"], { cwd: `${REPO}/tools/sp`, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 });
+      steps.push("sp's packages reinstalled.");
+    }
+    if (changed.includes("admin/package-lock.json")) {
       steps.push("Lockfile changed — reinstalling packages…");
       // The shell this inherits sets NODE_ENV=production, which would skip the
       // very packages the build needs.

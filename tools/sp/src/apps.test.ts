@@ -1,0 +1,285 @@
+// The console and the cockpit on a screen of their own (tui's createTestApp), over made-up data: what they show, and
+// what each key asks the box to do.
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { createTestApp } from "tui";
+
+import { cockpitApp, type CockpitData, emptyCockpit } from "./cockpit.ts";
+import { consoleApp, type ConsoleData, type ConsoleIO, emptyConsole } from "./console.ts";
+import type { Owner, Proc } from "./core.ts";
+import type { Action } from "./sys.ts";
+
+const proc = (pid: number, ppid: number, o: Partial<Proc> = {}): Proc => ({
+  pid,
+  ppid,
+  comm: "x",
+  state: "S",
+  pgid: pid,
+  sid: pid,
+  ticks: 0,
+  nice: 0,
+  threads: 1,
+  startTicks: 0,
+  rssPages: 0,
+  user: "genie",
+  cmd: `cmd${pid}`,
+  cwd: "",
+  cpu: 0,
+  rss: 50 * 1024 * 1024,
+  owner: { kind: "user", name: "genie" },
+  ...o,
+});
+
+const flush = () => new Promise((r) => setImmediate(r));
+const screen = (t: { screen: () => string[] }) => t.screen().join("\n");
+
+describe("the cockpit", () => {
+  const data = (): CockpitData => ({
+    ...emptyCockpit("trafficsim-277"),
+    open: true,
+    state: "working",
+    ticket: { id: 277, title: "Run the traffic simulation on twelve workers", status: "in_progress", assignee: "trafficsim-277", claimed_until: null, assigned_at: null, project: "trafficsim" },
+    claim: "held while open",
+    model: "opus",
+    effort: "high",
+    tokens: 1_250_000,
+    review: "passed 3m ago · main",
+    agent: proc(100, 1, { cmd: "claude --model opus", cpu: 4 }),
+    claude: true,
+    work: [proc(101, 100, { cmd: "node sim.js", cpu: 98 }), proc(102, 101, { cmd: "node worker.js", cpu: 97 }), proc(103, 100, { cmd: "bash", cpu: 0 })],
+    history: [10, 200, 195],
+    cores: 16,
+  });
+
+  function setup(d = data()) {
+    const did: Action[] = [];
+    let quit = false;
+    const t = createTestApp({
+      columns: 42,
+      rows: 30,
+      ...cockpitApp(
+        () => d,
+        async (a) => (did.push(a), "done."),
+        () => (quit = true),
+        () => {},
+      ),
+    });
+    return { t, did, quit: () => quit };
+  }
+
+  it("shows what the agent is on and what it costs", () => {
+    const { t } = setup();
+    const s = screen(t);
+    assert.match(s, /◆ trafficsim-277\s+● working/);
+    assert.match(s, /#277 Run the traffic simulation on/);
+    assert.match(s, /trafficsim · in progress · held while open/);
+    assert.match(s, /opus · high effort\s+1\.3M tok/);
+    assert.match(s, /review: passed 3m ago · main/);
+    assert.match(s, /CPU .* 199% · 12% of box/);
+    assert.match(s, /100\s+4\s+50M\s+0 S Claude \(agent\)/);
+    assert.match(s, /N P K the same, all of it {2}q close/);
+    assert.match(s, /101\s+98\s+50M\s+0 S node sim\.js/);
+  });
+
+  it("nices a process and what's under it, and leaves Claude be", async () => {
+    const { t, did } = setup();
+    t.press("n"); // on Claude
+    assert.equal(did.length, 0);
+    assert.match(screen(t), /own process stays as it is/);
+    t.press("down");
+    t.press("n");
+    await flush();
+    assert.deepEqual(did, [{ kind: "nice", pids: [101, 102], nice: 19 }]);
+  });
+
+  it("asks before stopping, and stops nothing when told no", async () => {
+    const { t, did } = setup();
+    t.press("down");
+    t.press("k");
+    assert.match(screen(t), /Stop this\?/);
+    t.press("n");
+    assert.doesNotMatch(screen(t), /Stop this\?/);
+    t.press("k");
+    t.press("y");
+    await flush();
+    assert.deepEqual(did, [{ kind: "terminate", pids: [101, 102] }]);
+  });
+
+  it("pauses and resumes everything it started, never Claude", async () => {
+    const d = data();
+    const { t, did } = setup(d);
+    t.press("P");
+    d.work[1].state = "T";
+    t.press("P");
+    await flush();
+    assert.deepEqual(did, [
+      { kind: "signal", pids: [101, 102, 103], signal: "SIGSTOP" },
+      { kind: "signal", pids: [101, 102, 103], signal: "SIGCONT" },
+    ]);
+  });
+
+  it("wraps a question to fit a narrow pane", () => {
+    const { t } = setup();
+    t.press("K");
+    const s = screen(t);
+    assert.match(s, /Stop everything it started\?/);
+    assert.match(s, /Claude itself stays\./);
+  });
+
+  it("calls a terminal without Claude what it runs", () => {
+    const { t } = setup({ ...data(), claude: false, agent: proc(100, 1, { comm: "bash", cmd: "-bash" }) });
+    const s = screen(t);
+    assert.match(s, /○ bash/);
+    assert.match(s, /no Claude in it/);
+    assert.match(s, /bash \(terminal\)/);
+  });
+
+  it("closes on q", () => {
+    const { t, quit } = setup();
+    t.press("q");
+    assert.equal(quit(), true);
+  });
+
+  it("says when the terminal is gone", () => {
+    const { t } = setup(emptyCockpit("gone-1"));
+    assert.match(screen(t), /○ closed/);
+    assert.match(screen(t), /its terminal is closed/);
+  });
+});
+
+describe("the console", () => {
+  const term: Owner = { kind: "terminal", name: "trafficsim-277" };
+  const data = (): ConsoleData => {
+    const procs = [
+      proc(1, 0, { owner: { kind: "user", name: "root" }, user: "root", cmd: "/sbin/init" }),
+      proc(500, 1, { owner: { kind: "service", name: "admin" }, cmd: "node server.mjs", cpu: 9 }),
+      proc(600, 500, { owner: term, comm: "claude", cmd: "claude --model opus", cpu: 2 }),
+      proc(601, 600, { owner: term, cmd: "node sim.js", cpu: 780 }),
+      proc(602, 601, { owner: term, cmd: "node worker.js 1", cpu: 99 }),
+      proc(900, 500, { owner: { kind: "service", name: "admin" }, cmd: "sp" }),
+    ];
+    return {
+      ...emptyConsole(),
+      host: "box",
+      snap: {
+        at: 0,
+        cores: 16,
+        cpu: 62,
+        load: [17, 12, 8],
+        mem: { total: 32 * 1024 ** 3, available: 8 * 1024 ** 3, swapTotal: 0, swapFree: 0 },
+        uptime: 3600_000,
+        procs: new Map(procs.map((p) => [p.pid, p])),
+      },
+      services: [
+        { unit: "admin.service", description: "the admin", active: "active", sub: "running", pid: 500, memory: 1e9, cpuNs: 1e12, since: Date.now() - 60_000 },
+        { unit: "nginx.service", description: "nginx", active: "failed", sub: "failed", pid: 0, memory: Number.NaN, cpuNs: Number.NaN, since: 0 },
+      ],
+      panes: [{ session: "admin-trafficsim-277", terminal: "trafficsim-277", id: "%3", pid: 600, main: true, cockpit: false, cwd: "/opt/project/projects/trafficsim", command: "claude" }],
+      tickets: [{ id: 277, title: "Twelve workers", status: "in_progress", assignee: "trafficsim-277", claimed_until: null, assigned_at: null, project: "trafficsim" }],
+      self: new Set([900, 500, 1]),
+    };
+  };
+
+  function setup(start: Parameters<typeof consoleApp>[4] = "overview", d = data()) {
+    const did: Action[] = [];
+    const io: ConsoleIO = {
+      act: async (a) => (did.push(a), "done."),
+      du: async () => [],
+      follow: () => () => {},
+      showing: () => {},
+    };
+    const t = createTestApp({ columns: 140, rows: 30, ...consoleApp(() => d, io, () => {}, () => {}, start) });
+    return { t, did, d };
+  }
+
+  it("says who's using the box, the busiest first", () => {
+    const { t } = setup();
+    const s = screen(t);
+    assert.match(s, /load 17\.0 12\.0 8\.0 \/ 16 cores · CPU 62%/);
+    assert.match(s, /● admin {2}● nginx/);
+    const rows = t.screen().filter((l) => /^ (terminal|service|root)/.test(l));
+    assert.match(rows[0], /terminal trafficsim-277\s+881\s+150M\s+3 node sim\.js/);
+  });
+
+  it("goes from a group to its processes, and stops one with what's under it", async () => {
+    const { t, did } = setup();
+    t.press("enter");
+    let s = screen(t);
+    assert.match(s, /only terminal trafficsim-277/);
+    assert.doesNotMatch(s, /node server\.mjs/);
+    // busiest first: sim.js
+    t.press("k");
+    assert.match(screen(t), /Stop 601 and 1 under it\?/);
+    t.press("y");
+    await flush();
+    assert.deepEqual(did, [{ kind: "terminate", pids: [601, 602] }]);
+    t.press("escape");
+    s = screen(t);
+    assert.match(s, /node server\.mjs/);
+  });
+
+  it("never signals sp or what it runs in", async () => {
+    const { t, did } = setup("procs");
+    t.press("/");
+    t.type("server.mjs");
+    t.press("enter");
+    assert.match(screen(t), /matching "server\.mjs"/);
+    t.press("p");
+    await flush();
+    // the admin's server holds sp: only its other children are reached
+    assert.deepEqual(did, [{ kind: "signal", pids: [600, 601, 602], signal: "SIGSTOP" }]);
+  });
+
+  it("stops a terminal's work from Overview, never its Claude", async () => {
+    const { t, did } = setup();
+    t.press("k");
+    assert.match(screen(t), /Stop everything of terminal trafficsim-277\?/);
+    assert.match(screen(t), /2 processes/);
+    t.press("y");
+    await flush();
+    assert.deepEqual(did, [{ kind: "terminate", pids: [601, 602] }]);
+  });
+
+  it("restarts a service once asked", async () => {
+    const { t, did } = setup("services");
+    assert.match(screen(t), /nginx\.service\s+● failed/);
+    t.press("down");
+    t.press("r");
+    t.press("y");
+    await flush();
+    assert.deepEqual(did, [{ kind: "unit", unit: "nginx.service", verb: "restart" }]);
+  });
+
+  it("deploys the admin from the Services tab", async () => {
+    const { t, did } = setup("services");
+    t.press("D");
+    assert.match(screen(t), /Deploy the admin, with migrations\?/);
+    t.press("enter");
+    await flush();
+    assert.deepEqual(did, [{ kind: "deploy", migrate: true }]);
+  });
+
+  it("lists the agents with their tickets, and opens a cockpit", async () => {
+    const { t, did } = setup("agents");
+    assert.match(screen(t), /trafficsim-277\s+trafficsim\s+881\s+150M\s+3 #277 Twelve workers/);
+    t.press("c");
+    await flush();
+    assert.deepEqual(did, [{ kind: "cockpit", session: "admin-trafficsim-277", terminal: "trafficsim-277" }]);
+    t.press("n");
+    await flush();
+    assert.deepEqual(did[1], { kind: "nice", pids: [601, 602], nice: 19 }, "what it started, not Claude");
+  });
+
+  it("switches tabs by number and by brackets", () => {
+    const { t } = setup();
+    t.press("4");
+    assert.match(screen(t), /UNIT\s+STATE/);
+    t.press("]");
+    assert.match(screen(t), /No containers/);
+    t.press("[");
+    t.press("[");
+    assert.match(screen(t), /TERMINAL\s+PROJECT/);
+  });
+});

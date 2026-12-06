@@ -342,7 +342,7 @@ chown -R "$GENIE_USER":"$GENIE_USER" "$INSTALL_DIR"
 # ---------------------------------------------------------------------------
 log "Installing project dependencies (npm install)"
 begin_stage deps
-for pkg in admin tools tools/local-genie-mcp; do
+for pkg in admin tools tools/local-genie-mcp tools/sp; do
   if [[ -f "$INSTALL_DIR/$pkg/package.json" ]]; then
     log "  npm install: $pkg"
     as_genie "$INSTALL_DIR/$pkg" "npm install --no-audit --no-fund" >/dev/null
@@ -572,6 +572,14 @@ if [[ -f "$INSTALL_DIR/admin/ops/admin-ctl" ]]; then
   fi
 else
   warn "admin/ops/admin-ctl not found; UI deploy/dev controls will be unavailable."
+fi
+
+# sp: the box from a terminal (tools/sp): the break-glass console, the Home
+# widgets' twins and the agents' cockpits. On PATH, so an SSH session has it
+# with the admin down.
+if [[ -x "$INSTALL_DIR/tools/sp/bin/sp" ]]; then
+  ln -sfn "$INSTALL_DIR/tools/sp/bin/sp" /usr/local/bin/sp
+  ok "sp on PATH (tools/sp)"
 fi
 
 # Per-minute persistent stats sampler (cron). The genie-stats daemon feeds

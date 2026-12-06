@@ -307,6 +307,13 @@ export function toTarget(name: string): string {
 }
 
 /**
+ * A session's own pane, the one its program runs in: the top-left. Another pane may sit at its right, a
+ * cockpit (`sp cockpit`, toggleCockpit), and a click focuses it: a plain session target would then type into
+ * the cockpit and read its state, so whatever reads, types into or restarts a terminal targets this.
+ */
+export const mainPane = (target: string) => `${target}:.{top-left}`;
+
+/**
  * A tmux session name may itself contain dashes, so strip only the leading
  * prefix once to recover the user-facing name.
  */
@@ -381,23 +388,39 @@ export async function listTerminals(): Promise<Terminal[]> {
     if (isNoServer(err)) return [];
     throw err;
   }
+  // (each session's own pane: its top-left, whichever pane has the focus; a cockpit beside it isn't the terminal)
+  const own = new Map<string, string[]>();
+  try {
+    const panes = await tmux([
+      "list-panes",
+      "-a",
+      "-F",
+      ["#{session_name}", "#{pane_at_top}#{pane_at_left}", "#{pane_current_command}", "#{pane_current_path}", "#{pane_pid}", "#{pane_dead}"].join("\t"),
+    ]);
+    for (const p of panes.split("\n").map((l) => l.split("\t"))) if (p[1] === "11" && p[0]) own.set(p[0], p.slice(2));
+  } catch {
+    /* the session's active pane, then */
+  }
   const base = out
     .split("\n")
     .filter(Boolean)
     .map((line) => line.split("\t"))
     .filter((f) => f[0]?.startsWith(PREFIX))
-    .map((f) => ({
-      name: stripPrefix(f[0]),
-      target: f[0],
-      createdAt: (Number(f[1]) || 0) * 1000,
-      attached: f[2] === "1",
-      size: f[3] ?? "",
-      command: f[4] ?? "",
-      busy: isBusy(f[4] ?? ""),
-      cwd: f[5] ?? "",
-      panePid: Number(f[6]) || 0,
-      dead: f[7] === "1",
-    }))
+    .map((f) => {
+      const [command, cwd, pid, dead] = own.get(f[0]) ?? f.slice(4);
+      return {
+        name: stripPrefix(f[0]),
+        target: f[0],
+        createdAt: (Number(f[1]) || 0) * 1000,
+        attached: f[2] === "1",
+        size: f[3] ?? "",
+        command: command ?? "",
+        busy: isBusy(command ?? ""),
+        cwd: cwd ?? "",
+        panePid: Number(pid) || 0,
+        dead: dead === "1",
+      };
+    })
     .sort((a, b) => a.createdAt - b.createdAt);
 
   // Memory of each session's active-pane process tree (shell + whatever it's
@@ -420,7 +443,7 @@ export async function listTerminals(): Promise<Terminal[]> {
       let content: string | undefined;
       try {
         // -J joins wrapped lines, so a narrow pane can't split a prompt's text.
-        content = await tmux(["capture-pane", "-p", "-J", "-t", t.target]);
+        content = await tmux(["capture-pane", "-p", "-J", "-t", mainPane(t.target)]);
       } catch {
         /* ignore */
       }
@@ -510,10 +533,35 @@ export async function respawnTerminal(
   name: string,
   buildArgs: (target: string) => string[],
 ): Promise<void> {
-  const target = toTarget(name);
-  const args = buildArgs(target);
+  const args = buildArgs(mainPane(toTarget(name)));
   if (args[0] !== "respawn-pane") throw new Error("expected a respawn-pane command");
   await tmux(args);
+}
+
+// A terminal's cockpit (`sp cockpit`, tools/sp): a narrow pane at the right of its own, tagged so it's told apart.
+const COCKPIT = "@spiridus-cockpit";
+const COCKPIT_COLUMNS = 42;
+
+/** The id of the session's cockpit pane, or null when it has none. */
+export async function cockpitPane(name: string): Promise<string | null> {
+  const out = await tmux(["list-panes", "-t", toTarget(name), "-F", `#{pane_id}\t#{${COCKPIT}}`]).catch(() => "");
+  return out.split("\n").map((l) => l.split("\t")).find((f) => f[1] === "1")?.[0] ?? null;
+}
+
+/**
+ * Opens the terminal's cockpit (`command`, an argv run without a shell) at the right of its own pane, without the
+ * focus, or closes it: whether it's open after. Closing its program closes the pane too.
+ */
+export async function toggleCockpit(name: string, command: string[]): Promise<boolean> {
+  const target = toTarget(name);
+  const open = await cockpitPane(name);
+  if (open) {
+    await tmux(["kill-pane", "-t", open]);
+    return false;
+  }
+  const id = (await tmux(["split-window", "-h", "-d", "-l", String(COCKPIT_COLUMNS), "-t", mainPane(target), "-P", "-F", "#{pane_id}", ...command])).trim();
+  await tmux(["set-option", "-p", "-t", id, COCKPIT, "1", ";", "set-option", "-p", "-t", id, "remain-on-exit", "off"]);
+  return true;
 }
 
 export async function killTerminal(name: string): Promise<void> {
@@ -576,7 +624,7 @@ export async function captureTerminal(name: string): Promise<{
     "-S",
     `-${SCROLLBACK_LINES}`,
     "-t",
-    target,
+    mainPane(target),
   ]);
   // tmux pads the capture with blank lines to the full pane height; drop the
   // trailing blanks so the prompt isn't pushed against a scroll region.
@@ -590,7 +638,7 @@ export async function captureTerminal(name: string): Promise<{
         "display-message",
         "-p",
         "-t",
-        target,
+        mainPane(target),
         "#{window_width}x#{window_height}\t#{pane_current_command}",
       ])
     ).trim();
@@ -602,7 +650,7 @@ export async function captureTerminal(name: string): Promise<{
   // stale "esc to interrupt" scrolled off the top can't make an idle Claude
   // read as "working". This matches how listTerminals() classifies.
   try {
-    visible = await tmux(["capture-pane", "-p", "-J", "-t", target]);
+    visible = await tmux(["capture-pane", "-p", "-J", "-t", mainPane(target)]);
   } catch {
     /* ignore */
   }
@@ -661,7 +709,7 @@ export function isNamedKey(k: string): boolean {
 export async function sendText(name: string, text: string): Promise<void> {
   const target = toTarget(name);
   // `-l` = literal, `--` stops option parsing so text starting with `-` is safe.
-  await tmux(["send-keys", "-t", target, "-l", "--", text]);
+  await tmux(["send-keys", "-t", mainPane(target), "-l", "--", text]);
 }
 
 // Pasted screenshots land here (shared temp dir, absolute paths). Kept out of
@@ -702,7 +750,7 @@ export async function saveTerminalImage(
 export async function sendKey(name: string, key: string): Promise<void> {
   if (!isNamedKey(key)) throw new Error(`unsupported key: ${key}`);
   const target = toTarget(name);
-  await tmux(["send-keys", "-t", target, key]);
+  await tmux(["send-keys", "-t", mainPane(target), key]);
 }
 
 /** Resize the (detached) window so capture width matches the viewport. */

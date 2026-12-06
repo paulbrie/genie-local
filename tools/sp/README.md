@@ -1,0 +1,113 @@
+# sp: the box from a terminal
+
+`sp` shows the box and acts on it from any terminal (an SSH session, an admin
+terminal, a phone's SSH app), with the admin up or down, and with the CPUs
+pegged too. It reads `/proc`, tmux, systemd, Docker and the admin's files and
+database itself. It is built on [tui](https://github.com/vercel-labs/tui)
+(0.2.1, experimental) and runs on Node 24, which runs the TypeScript as it is.
+
+```console
+$ sp                    # the console, on Overview
+$ sp procs              # …or on any tab: overview procs agents services docker logs load memory disk
+$ sp top                # the console on Load
+$ sp cockpit carsim-284 # an agent's cockpit (the admin opens it beside the terminal)
+```
+
+`/usr/local/bin/sp` links to `bin/sp` (install.sh sets it up).
+
+## The console
+
+Keys: `1`-`9` or `[` `]` switch tabs, `↑↓` pick a row, `q` quits. Each tab
+lists its own keys at the bottom. Anything that stops something asks first
+(`y` or Enter does it, `n` or Escape cancels).
+
+- **Overview**: CPU, memory, swap and disk, the last 5 minutes of CPU, the
+  services as dots, and **who's using the box**: processes added up by who they
+  belong to. That is an admin terminal (everything under its pane), a service,
+  one of the admin's runs (their `spiridus-*` scope), a container, a project
+  (by working directory), or a user. `↵` lists that owner's processes. `n`
+  nices them all (19, or back to 0), `p` pauses or resumes them, and `k` stops
+  them (SIGTERM, then SIGKILL after 3 s). A terminal's own shell, its Claude
+  and the cockpits are left out, so the terminal survives.
+- **Processes**: all of them, busiest first (`m` by memory, `t` as a tree), with
+  who each is for. `/` filters and Escape clears it. `n` `p` `k` act on the
+  process and everything under it, and `K` kills it at once. sp itself and what
+  it runs in are never signalled. Other users' processes go through `sudo -n`.
+- **Agents**: the admin's terminals with their project, CPU, memory, process
+  count and ticket. `c` opens or closes the terminal's cockpit, and `↵` lists
+  its processes. `n` `p` `k` act on what it started; Claude itself is left alone.
+- **Services**: admin, admin-dev, nginx, PostgreSQL, Docker, genie-stats and
+  code-server, with state, memory, CPU time and uptime. `r` restarts, `s` stops
+  or starts, and `l` shows the unit's log. `d` deploys the admin (`admin-ctl
+  deploy`) and `D` does it with migrations.
+- **Docker**: containers with their CPU and memory (`docker stats`, in the
+  background). `r`, `s` and `l` work as on Services.
+- **Logs**: the services' journals, the admin's deploy log and nginx's error
+  log, plus any unit or container opened with `l`. Tab moves between the list
+  and the log, and the log follows its end.
+- **Load**: CPU and memory over 1h, 24h, 7d or 30d (`←→`, or `h d w m`), from
+  the stats history (`.stats-history/history.jsonl`, one line a minute).
+- **Memory**: RAM and swap, each project's memory (its processes and its
+  agents', from the history, with the 24 h peak), and live memory by owner.
+- **Disk**: the disks, Docker's own use, and a folder's contents by size, as a
+  list or a squarified map (`v`). `↵` opens a folder and `⌫` goes up. `du`
+  runs at the lowest CPU and I/O priority, as root when sudo allows, so the
+  first look at `/` takes a minute or two. Results are kept for 2 minutes.
+
+## The cockpit
+
+`sp cockpit <terminal>` is the narrow pane (42 columns) the admin opens at the
+right of a terminal from the gauge button in its title bar (the Agents tab's
+`c` does the same). It shows:
+
+- the ticket the agent holds, its project and status, and how the claim holds
+  (while the terminal is open, or the lease left);
+- the model and effort (Claude's own `--model` / `--effort`, else what its pane
+  last said, else the ticket's "Delegated to …" line);
+- the tokens the admin has counted for the session;
+- how the review of the project's last push went, or one under way;
+- the CPU of everything it started (as a share of the box, with a sparkline),
+  memory, and how many processes are niced or paused;
+- the processes, busiest first.
+
+Keys: `n` nices the picked process and what's under it, `p` pauses or resumes
+them, and `k` stops them. `N` `P` `K` do the same to everything the agent
+started, and Claude itself is never touched. `q` closes the pane.
+
+The pane carries the tmux option `@spiridus-cockpit`. Everything the admin types
+into a terminal or reads from it goes to its top-left pane (`mainPane` in
+`admin/src/lib/terminals.ts`), so a brief never lands in the cockpit.
+
+## How it reads the box
+
+- Processes: `/proc/<pid>/stat` every 2 s; command, user, working directory and
+  cgroup once per process.
+- Terminals: `tmux list-panes -a` on the default server, so it sees the admin's
+  `admin-<name>` sessions.
+- Tickets: the admin's database through `psql`. `DATABASE_URL` comes from
+  `admin/.env.local` (or the environment) and is handed to psql as `PG*`
+  variables, so the password never appears in a process list.
+- Tokens: `/tmp/projects/terminal-tokens.json`. Reviews: `.review/results` and
+  `.review/live`.
+- Services: `systemctl show`. Docker: `docker ps` / `stats` / `system df`.
+
+## Projects: tui for their own CLIs
+
+`TUI.md` covers when and how a project's CLI or long job should use tui.
+`templates/batch-job/` is a starting point for a long parallel job that plays
+fair on this shared box.
+
+## Developing
+
+```console
+$ npm test                                       # core, the screens (createTestApp), the template
+$ ../../admin/node_modules/.bin/tsc -p .         # types, with the admin's TypeScript
+```
+
+The screens are plain functions over their data (`consoleApp`, `cockpitApp`),
+so the tests draw them on a screen of their own with made-up data and press
+keys. `src/core.ts` holds the parsing and the sums and is tested on its own.
+
+A native build (`scriptc build sp.ts`, about 2 ms to start instead of Node's
+~100 ms) needs clang and scriptc. scriptc's npm install script fetches its
+compiler, so it isn't run without someone approving it.

@@ -283,6 +283,15 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   The Kokoro container is provisioned by `deploy/install.sh` (§11b, `INSTALL_TTS`,
   Docker `--restart unless-stopped` — no systemd unit). Curated voice list +
   picker: `KOKORO_VOICES` in `src/store/voice.ts`, `terminal-voice-controls.tsx`.
+- **sp and the cockpit** (`tools/sp`, its README). `sp` is the box from a terminal (on PATH, with the admin down
+  too): who's using it by terminal / service / project / container, processes, agents, services, Docker, logs, and
+  the Home widgets' twins (Load, Memory, Disk), with nice / pause / stop, restarts and `admin-ctl deploy`. A terminal
+  window's gauge button (terminal-dock.tsx) opens `sp cockpit <name>` at the right of its pane
+  (`/api/terminals/[name]/cockpit`, `toggleCockpit` in terminals.ts): a 42-column tmux pane tagged
+  `@spiridus-cockpit` with the agent's ticket, claim, model, effort, tokens, last review and what it started. A
+  terminal can have two panes now, so whatever reads, types into or restarts one targets its own, top-left pane
+  (`mainPane`): keep it so for anything new. tools/sp has packages of its own (`fastForward` reinstalls them when
+  its lockfile moves; install.sh installs them and links `/usr/local/bin/sp`).
 - **Slack bot** (`src/lib/slack/`, docs in `docs/slack.md`). Runs in the prod
   process only, started by `src/instrumentation.ts` (`SLACK_ON_DEV=1` runs it on
   dev). It uses Socket Mode over `ws` with `fetch` for the Web API, no Slack SDK

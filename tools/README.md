@@ -3,6 +3,10 @@
 Server-wide tooling for verifying any project under `/opt/project` — not tied to
 one app. Persistent (survives reboots), unlike anything left in `/tmp`.
 
+- `sp/`: `sp`, the box from a terminal (the break-glass console, the agents'
+  cockpits) and the template for long jobs. See its README.
+- `local-genie-mcp/`: the tasks MCP server.
+
 ## Headless browser (Playwright + Chromium)
 
 Use it to check things `curl` can't: client hydration, JS console/network
