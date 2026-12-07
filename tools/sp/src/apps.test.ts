@@ -32,6 +32,9 @@ const proc = (pid: number, ppid: number, o: Partial<Proc> = {}): Proc => ({
   ...o,
 });
 
+/** Targets as the apps make them (the made-up processes all started at 0). */
+const tg = (...pids: number[]) => pids.map((pid) => ({ pid, start: 0 }));
+
 const flush = () => new Promise((r) => setImmediate(r));
 const screen = (t: { screen: () => string[] }) => t.screen().join("\n");
 
@@ -91,7 +94,7 @@ describe("the cockpit", () => {
     t.press("down");
     t.press("n");
     await flush();
-    assert.deepEqual(did, [{ kind: "nice", pids: [101, 102], nice: 19 }]);
+    assert.deepEqual(did, [{ kind: "nice", targets: tg(101, 102), nice: 19 }]);
   });
 
   it("asks before stopping, and stops nothing when told no", async () => {
@@ -104,7 +107,7 @@ describe("the cockpit", () => {
     t.press("k");
     t.press("y");
     await flush();
-    assert.deepEqual(did, [{ kind: "terminate", pids: [101, 102] }]);
+    assert.deepEqual(did, [{ kind: "terminate", targets: tg(101, 102) }]);
   });
 
   it("pauses and resumes everything it started, never Claude", async () => {
@@ -115,8 +118,8 @@ describe("the cockpit", () => {
     t.press("P");
     await flush();
     assert.deepEqual(did, [
-      { kind: "signal", pids: [101, 102, 103], signal: "SIGSTOP" },
-      { kind: "signal", pids: [101, 102, 103], signal: "SIGCONT" },
+      { kind: "signal", targets: tg(101, 102, 103), signal: "SIGSTOP" },
+      { kind: "signal", targets: tg(101, 102, 103), signal: "SIGCONT" },
     ]);
   });
 
@@ -214,7 +217,7 @@ describe("the console", () => {
     assert.match(screen(t), /Stop 601 and 1 under it\?/);
     t.press("y");
     await flush();
-    assert.deepEqual(did, [{ kind: "terminate", pids: [601, 602] }]);
+    assert.deepEqual(did, [{ kind: "terminate", targets: tg(601, 602) }]);
     t.press("escape");
     s = screen(t);
     assert.match(s, /node server\.mjs/);
@@ -229,7 +232,7 @@ describe("the console", () => {
     t.press("p");
     await flush();
     // the admin's server holds sp: only its other children are reached
-    assert.deepEqual(did, [{ kind: "signal", pids: [600, 601, 602], signal: "SIGSTOP" }]);
+    assert.deepEqual(did, [{ kind: "signal", targets: tg(600, 601, 602), signal: "SIGSTOP" }]);
   });
 
   it("stops a terminal's work from Overview, never its Claude", async () => {
@@ -239,7 +242,7 @@ describe("the console", () => {
     assert.match(screen(t), /2 processes/);
     t.press("y");
     await flush();
-    assert.deepEqual(did, [{ kind: "terminate", pids: [601, 602] }]);
+    assert.deepEqual(did, [{ kind: "terminate", targets: tg(601, 602) }]);
   });
 
   it("restarts a service once asked", async () => {
@@ -269,7 +272,7 @@ describe("the console", () => {
     assert.deepEqual(did, [{ kind: "cockpit", session: "admin-trafficsim-277", terminal: "trafficsim-277" }]);
     t.press("n");
     await flush();
-    assert.deepEqual(did[1], { kind: "nice", pids: [601, 602], nice: 19 }, "what it started, not Claude");
+    assert.deepEqual(did[1], { kind: "nice", targets: tg(601, 602), nice: 19 }, "what it started, not Claude");
   });
 
   it("switches tabs by number and by brackets", () => {

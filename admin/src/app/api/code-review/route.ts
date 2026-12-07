@@ -36,6 +36,7 @@ const bodySchema = z.object({
     effort: z.enum(["low", "medium", "high"]),
     skip: z.array(pattern).max(100),
     timeoutSec: z.number().int().min(30).max(1800),
+    deepsec: z.boolean().default(false),
   }),
 });
 

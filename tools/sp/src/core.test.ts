@@ -17,6 +17,7 @@ import {
   fmtTokens,
   modelEffort,
   shortCmd,
+  targetsOf,
   type Owner,
   paneState,
   parseCpuTotals,
@@ -222,6 +223,16 @@ describe("who started what", () => {
       ],
     );
     assert.equal(rows[0].cpu, 211);
+  });
+});
+
+describe("targets", () => {
+  it("are the pids with when they started, the ones the reading has", () => {
+    const procs = new Map([proc(10, 1, { startTicks: 500 }), proc(11, 10, { startTicks: 900 })].map((p) => [p.pid, p]));
+    assert.deepEqual(targetsOf(procs, [11, 10, 12]), [
+      { pid: 11, start: 900 },
+      { pid: 10, start: 500 },
+    ]);
   });
 });
 

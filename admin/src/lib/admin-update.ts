@@ -1,6 +1,7 @@
 import "server-only";
 
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { promisify } from "node:util";
 
 import { DEPLOY_LOG, deployStatus, startDeploy } from "@/lib/deploy";
@@ -149,6 +150,11 @@ export async function fastForward(): Promise<{ ok: boolean; steps: string[]; err
     if (changed.includes("tools/sp/package-lock.json")) {
       await pexec("npm", ["ci", "--no-audit", "--no-fund"], { cwd: `${REPO}/tools/sp`, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 });
       steps.push("sp's packages reinstalled.");
+    }
+    // deepsec (tools/deepsec, the review before push's security scan): only where a project turned it on and it's there
+    if (changed.includes("tools/deepsec/package-lock.json") && existsSync(`${REPO}/tools/deepsec/node_modules/deepsec`)) {
+      await pexec("npm", ["ci", "--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund"], { cwd: `${REPO}/tools/deepsec`, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 });
+      steps.push("deepsec reinstalled.");
     }
     if (changed.includes("admin/package-lock.json")) {
       steps.push("Lockfile changed — reinstalling packages…");

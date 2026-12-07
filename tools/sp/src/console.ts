@@ -43,6 +43,7 @@ import {
   protectedPids,
   reach,
   shortCmd,
+  targetsOf,
 } from "./core.ts";
 import {
   type Action,
@@ -197,6 +198,8 @@ export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => vo
     return true;
   };
   const confirm = (title: string, lines: string[], a: Action) => ((v.ask = { title, lines, run: () => io.act(a) }), true);
+  /** Pids as targets, from the reading they were picked in. */
+  const tg = (pids: number[]) => targetsOf(get().snap?.procs ?? new Map(), pids);
 
   function open(tab: TabId) {
     v.tab = tab;
@@ -289,11 +292,11 @@ export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => vo
     if (!pids.length && ["n", "p", "k"].includes(k)) return say(`Nothing of ${who(g.owner)} to act on: a terminal's own shell and Claude stay.`);
     const procs = get().snap?.procs;
     const label = who(g.owner);
-    if (k === "n") return later(io.act({ kind: "nice", pids, nice: pids.every((p) => (procs?.get(p)?.nice ?? 0) >= 19) ? 0 : 19 }));
-    if (k === "p") return later(io.act({ kind: "signal", pids, signal: g.stopped ? "SIGCONT" : "SIGSTOP" }));
+    if (k === "n") return later(io.act({ kind: "nice", targets: tg(pids), nice: pids.every((p) => (procs?.get(p)?.nice ?? 0) >= 19) ? 0 : 19 }));
+    if (k === "p") return later(io.act({ kind: "signal", targets: tg(pids), signal: g.stopped ? "SIGCONT" : "SIGSTOP" }));
     if (k === "k") {
       if (g.owner.kind === "service") return say(`${label} is a service: restart or stop it on the Services tab.`);
-      return confirm(`Stop everything of ${label}?`, [`${pids.length} process${pids.length === 1 ? "" : "es"}: SIGTERM, then SIGKILL after 3 s.`], { kind: "terminate", pids });
+      return confirm(`Stop everything of ${label}?`, [`${pids.length} process${pids.length === 1 ? "" : "es"}: SIGTERM, then SIGKILL after 3 s.`], { kind: "terminate", targets: tg(pids) });
     }
     return false;
   }
@@ -304,12 +307,12 @@ export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => vo
     const pids = reach(procs, p.pid, { self: d.self });
     if (!pids.length) return say("That's sp itself, or what it runs in.");
     const many = pids.length > 1 ? ` and ${pids.length - 1} under it` : "";
-    if (k === "n") return later(io.act({ kind: "nice", pids, nice: p.nice < 19 ? 19 : 0 }));
-    if (k === "p") return later(io.act({ kind: "signal", pids, signal: p.state === "T" ? "SIGCONT" : "SIGSTOP" }));
+    if (k === "n") return later(io.act({ kind: "nice", targets: tg(pids), nice: p.nice < 19 ? 19 : 0 }));
+    if (k === "p") return later(io.act({ kind: "signal", targets: tg(pids), signal: p.state === "T" ? "SIGCONT" : "SIGSTOP" }));
     // a terminal's own shell or its Claude: said, since stopping it closes the terminal
     const own = protectedPids(procs, d.panes).has(p.pid) ? [`It's ${who(p.owner)}'s own: its terminal goes with it.`] : [];
-    if (k === "k") return confirm(`Stop ${p.pid}${many}?`, [truncate(p.cmd, 70, "…"), ...own, "SIGTERM, then SIGKILL after 3 s."], { kind: "terminate", pids });
-    if (k === "K") return confirm(`Kill ${p.pid}${many} now?`, [truncate(p.cmd, 70, "…"), ...own, "SIGKILL: no chance to clean up."], { kind: "signal", pids, signal: "SIGKILL" });
+    if (k === "k") return confirm(`Stop ${p.pid}${many}?`, [truncate(p.cmd, 70, "…"), ...own, "SIGTERM, then SIGKILL after 3 s."], { kind: "terminate", targets: tg(pids) });
+    if (k === "K") return confirm(`Kill ${p.pid}${many} now?`, [truncate(p.cmd, 70, "…"), ...own, "SIGKILL: no chance to clean up."], { kind: "signal", targets: tg(pids), signal: "SIGKILL" });
     return false;
   }
 
@@ -327,9 +330,9 @@ export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => vo
       return true;
     }
     if (!pids.length) return say(`${a.pane.terminal} hasn't started anything.`);
-    if (k === "n") return later(io.act({ kind: "nice", pids, nice: pids.every((p) => (procs.get(p)?.nice ?? 0) >= 19) ? 0 : 19 }));
-    if (k === "p") return later(io.act({ kind: "signal", pids, signal: pids.some((p) => procs.get(p)?.state === "T") ? "SIGCONT" : "SIGSTOP" }));
-    if (k === "k") return confirm(`Stop what ${a.pane.terminal} started?`, [`${pids.length} process${pids.length === 1 ? "" : "es"}; Claude itself stays.`, "SIGTERM, then SIGKILL after 3 s."], { kind: "terminate", pids });
+    if (k === "n") return later(io.act({ kind: "nice", targets: tg(pids), nice: pids.every((p) => (procs.get(p)?.nice ?? 0) >= 19) ? 0 : 19 }));
+    if (k === "p") return later(io.act({ kind: "signal", targets: tg(pids), signal: pids.some((p) => procs.get(p)?.state === "T") ? "SIGCONT" : "SIGSTOP" }));
+    if (k === "k") return confirm(`Stop what ${a.pane.terminal} started?`, [`${pids.length} process${pids.length === 1 ? "" : "es"}; Claude itself stays.`, "SIGTERM, then SIGKILL after 3 s."], { kind: "terminate", targets: tg(pids) });
     return false;
   }
 

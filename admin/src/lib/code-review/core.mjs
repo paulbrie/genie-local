@@ -20,6 +20,8 @@ export const DEFAULT_SETTINGS = {
   skip: ["package-lock.json", "**/package-lock.json", "*.lock", "**/*.lock", "pnpm-lock.yaml", "**/dist/**", "**/*.min.js", "**/*.map"],
   // past this the push goes through, with a note
   timeoutSec: 240,
+  // also a security scan of the changed files with deepsec (tools/deepsec), alongside Claude's review
+  deepsec: false,
 };
 
 export function withDefaults(s) {
@@ -178,4 +180,61 @@ export function describeReviewStep(block, repo = "") {
  */
 export function pushBudgetMs(settings) {
   return settings?.enabled ? (2 * settings.timeoutSec + 60) * 1000 : 120_000;
+}
+
+// ── deepsec (https://deepsec.sh): a security scan of the changed files, alongside Claude's review ──
+
+/** The files a push changed that deepsec looks at, at most `max` (each one is an investigation of its own). */
+export function deepsecFiles(changed, skip, max = 25) {
+  const out = changed.map((f) => f.trim()).filter((f) => f && !skip.some((g) => globToRegExp(g).test(f)));
+  return { files: out.slice(0, max), of: out.length };
+}
+
+const DEEPSEC_SEVERITY = { CRITICAL: "high", HIGH: "high", MEDIUM: "medium", HIGH_BUG: "medium", BUG: "low", LOW: "low" };
+
+/** How hard deepsec's agent thinks, from the review's effort. */
+export const deepsecThinking = (effort) => (effort === "low" ? "low" : effort === "high" ? "high" : "medium");
+
+/**
+ * deepsec's findings from one run (`runId`), as the review's: from its file records (data/<project>/files/<path>.json),
+ * the findings that run produced, a severity of ours (critical and high → high, medium and high-bug → medium, bug and
+ * low → low), the fix after what's wrong, marked as deepsec's.
+ */
+export function deepsecFindings(records, runId) {
+  const out = [];
+  for (const r of records) {
+    if (!r || !Array.isArray(r.findings)) continue;
+    const ran = Array.isArray(r.analysisHistory) && r.analysisHistory.at(-1)?.runId === runId;
+    for (const f of r.findings) {
+      if (f.producedByRunId ? f.producedByRunId !== runId : !ran) continue;
+      const detail = [String(f.description ?? "").trim(), f.recommendation ? `Fix: ${String(f.recommendation).trim()}` : "", f.confidence === "low" ? "(deepsec isn't sure of this one: low confidence.)" : ""];
+      out.push({
+        severity: DEEPSEC_SEVERITY[f.severity] ?? "low",
+        file: r.filePath,
+        ...(Array.isArray(f.lineNumbers) && f.lineNumbers.length ? { line: Math.min(...f.lineNumbers) } : {}),
+        title: String(f.title ?? f.vulnSlug ?? "deepsec finding"),
+        detail: detail.filter(Boolean).join("\n\n"),
+        source: "deepsec",
+      });
+    }
+  }
+  return out.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+}
+
+const ANSI = /\x1b\[[0-9;]*m/g;
+
+/** The run deepsec's output names ("Run: <id>"), or null. */
+export function deepsecRunId(output) {
+  return /Run:\s+(\d{14}-[0-9a-f]+)/.exec(String(output).replace(ANSI, ""))?.[1] ?? null;
+}
+
+/** What deepsec is doing, from a line of its output, for the review's progress; null for what isn't worth showing. */
+export function describeDeepsecLine(line) {
+  const l = String(line).replace(ANSI, "").trim();
+  let m;
+  if ((m = /^tool:\s*(\w+):\s*(.+)$/.exec(l))) return `deepsec · ${m[1] === "Read" ? "reading" : m[1] === "Grep" ? "searching" : m[1] === "Bash" ? "running" : m[1].toLowerCase()} ${m[2].slice(0, 120)}`;
+  if ((m = /^Investigation complete \(([\d.]+)s/.exec(l))) return `deepsec · a file done in ${Math.round(Number(m[1]))} s`;
+  if ((m = /^Batch (\d+)\/(\d+) complete: .*?(\d+) findings?/.exec(l))) return `deepsec · batch ${m[1]} of ${m[2]} done: ${m[3]} finding${m[3] === "1" ? "" : "s"} so far`;
+  if ((m = /^Scanning (\d+) file/.exec(l))) return `deepsec · scanning ${m[1]} file${m[1] === "1" ? "" : "s"}`;
+  return null;
 }

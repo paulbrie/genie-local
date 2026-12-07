@@ -6,6 +6,8 @@ one app. Persistent (survives reboots), unlike anything left in `/tmp`.
 - `sp/`: `sp`, the box from a terminal (the break-glass console, the agents'
   cockpits) and the template for long jobs. See its README.
 - `local-genie-mcp/`: the tasks MCP server.
+- `deepsec/`: the review before push's security scan, installed when a project
+  turns it on. See its README.
 
 ## Headless browser (Playwright + Chromium)
 

@@ -38,17 +38,19 @@ export function CodeReviewPanel({ slug }: { slug: string }) {
     setData(d);
     setDraft((cur) => cur ?? d.settings);
   }, [slug]);
-  // (every 20 s, to catch a push from a terminal; every 2 s while a review is under way, to follow it)
+  // (every 20 s, to catch a push from a terminal; every 2 s while a review is under way, to follow it; every 5 s
+  // while deepsec installs)
   const busy = !!data?.live.length;
+  const installing = data?.deepsec === "installing";
   useEffect(() => {
     // (off the mount tick, like the update button; then as pushes happen)
     const first = setTimeout(load, 0);
-    const id = setInterval(load, busy ? 2000 : 20_000);
+    const id = setInterval(load, busy ? 2000 : installing ? 5000 : 20_000);
     return () => {
       clearTimeout(first);
       clearInterval(id);
     };
-  }, [load, busy]);
+  }, [load, busy, installing]);
 
   const save = async (next: ReviewSettings) => {
     setSaving(true);
@@ -79,7 +81,7 @@ export function CodeReviewPanel({ slug }: { slug: string }) {
         <span className="font-medium">Review before push</span>
         <span className="truncate text-muted-foreground">
           {s.enabled
-            ? `on for ${s.branches.join(", ") || "no branch"} · stops at ${s.blockAt === "never" ? "nothing (warns only)" : `${s.blockAt} findings`} · ${s.who === "both" ? "everyone" : s.who}`
+            ? `on for ${s.branches.join(", ") || "no branch"} · stops at ${s.blockAt === "never" ? "nothing (warns only)" : `${s.blockAt} findings`} · ${s.who === "both" ? "everyone" : s.who}${s.deepsec ? " · with deepsec" : ""}`
             : "off"}
         </span>
         {last && (
@@ -152,6 +154,29 @@ export function CodeReviewPanel({ slug }: { slug: string }) {
               <span className="text-xs text-muted-foreground">Give up after (seconds), and let the push through</span>
               <Input type="number" min={30} max={1800} value={draft.timeoutSec} onChange={(e) => set({ timeoutSec: Number(e.target.value) || 240 })} className="h-8" />
             </label>
+            <label className="flex items-start gap-2 sm:col-span-2">
+              <input type="checkbox" className="mt-1" checked={draft.deepsec} onChange={(e) => set({ deepsec: e.target.checked })} />
+              <span>
+                A security scan with{" "}
+                <a href="https://deepsec.sh/docs/getting-started" target="_blank" rel="noreferrer" className="underline">
+                  deepsec
+                </a>{" "}
+                too
+                <span className="block text-xs text-muted-foreground">
+                  Alongside Claude&apos;s review, deepsec&apos;s own agent looks for vulnerabilities in each file the push changed
+                  (the first 25), at the pushed commit, on this box&apos;s Claude login, within the same time. Its findings join
+                  Claude&apos;s and stop the push the same way. Slower, and it uses more of the plan: each file is an
+                  investigation of its own.{" "}
+                  {data.deepsec === "installed"
+                    ? "It's installed."
+                    : data.deepsec === "installing"
+                      ? "Installing it now (270 MB, once for the box)…"
+                      : data.deepsec === "failed"
+                        ? "Its install failed (/tmp/projects/deepsec-install.log): saving tries again."
+                        : "Saving installs it (270 MB, once for the box)."}
+                </span>
+              </span>
+            </label>
             <div className="flex items-center gap-2 sm:col-span-2">
               <Button size="sm" type="submit" disabled={saving || !dirty}>
                 Save
@@ -204,7 +229,7 @@ export function CodeReviewPanel({ slug }: { slug: string }) {
                     <div className="mt-1 space-y-1 pl-2 text-xs">
                       {r.summary && <p>{r.summary}</p>}
                       {r.note && <p className="text-muted-foreground">{r.note}</p>}
-                      <Findings findings={r.findings} />
+                      <Findings findings={r.findings} project={r.project} id={r.id} />
                       <p className="text-muted-foreground">
                         {r.base ? `${r.base.slice(0, 8)}..` : ""}{r.head.slice(0, 8)} · {(r.durationMs / 1000).toFixed(1)} s{r.cached ? " · reviewed before" : ""}{r.costUsd != null ? ` · $${r.costUsd.toFixed(3)}` : ""}
                       </p>

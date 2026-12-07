@@ -1,12 +1,14 @@
 "use client";
 
-import { Loader2, ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Loader2, ShieldCheck, Ticket } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { Finding, LiveReview, ReviewResult } from "@/lib/code-review";
+import { BASE_PATH } from "@/lib/config";
 import { cn } from "@/lib/utils";
 
 /** A review's verdict, as the Git tab says it. */
@@ -19,24 +21,113 @@ export const VERDICT: Record<ReviewResult["verdict"], { label: string; className
   error: { label: "not reviewed", className: "bg-muted text-muted-foreground" },
 };
 
-/** A review's findings: each one's severity, where, what, and the failure it means. */
-export function Findings({ findings }: { findings: Finding[] }) {
+const TICKETS_API = `${BASE_PATH}/api/code-review/tickets`;
+
+/**
+ * Which of a review's findings have a ticket open in the project's Tasks (by their place in it), and making them: one,
+ * or one for each. A finding with a ticket open from an earlier push keeps that one (src/lib/code-review/tickets.ts).
+ */
+function useFindingTickets(slug: string | undefined, resultId: string | undefined) {
+  const [tickets, setTickets] = useState<Record<number, number>>({});
+  const [busy, setBusy] = useState<number | "all" | null>(null);
+  useEffect(() => {
+    if (!slug || !resultId) return;
+    let live = true;
+    fetch(`${TICKETS_API}?slug=${encodeURIComponent(slug)}&id=${encodeURIComponent(resultId)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { tickets?: Record<number, number> } | null) => {
+        if (live && j?.tickets) setTickets(j.tickets);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [slug, resultId]);
+  const create = useCallback(
+    async (finding: number | "all") => {
+      if (!slug || !resultId) return;
+      setBusy(finding);
+      try {
+        const r = await fetch(TICKETS_API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug, id: resultId, finding }) });
+        const j = (await r.json().catch(() => ({}))) as { tickets?: Record<number, number>; created?: number; error?: string };
+        if (!r.ok || !j.tickets) throw new Error(j.error ?? `HTTP ${r.status}`);
+        setTickets(j.tickets);
+        if (finding === "all") toast.success(j.created ? `${j.created} ticket${j.created === 1 ? "" : "s"} created in Tasks` : "They all have a ticket already");
+        else toast.success(j.created ? `Ticket #${j.tickets[finding]} created in Tasks` : `Already open as ticket #${j.tickets[finding]}`);
+      } catch (e) {
+        toast.error(`Couldn't create the ticket: ${(e as Error).message}`);
+      } finally {
+        setBusy(null);
+      }
+    },
+    [slug, resultId],
+  );
+  return { tickets, busy, create };
+}
+
+/**
+ * A review's findings: each one's severity, where, what, and the failure it means. Given the review (`project`, `id`),
+ * each can become a ticket in the project's Tasks, or all of them at once.
+ */
+export function Findings({ findings, project, id }: { findings: Finding[]; project?: string; id?: string }) {
+  const { tickets, busy, create } = useFindingTickets(findings.length ? project : undefined, id);
+  const canTicket = !!project && !!id;
+  const href = (task: number) => `${BASE_PATH}/projects/${encodeURIComponent(project ?? "")}/tasks?task=${task}`;
+  const without = findings.filter((_, i) => !tickets[i]).length;
   return (
     <>
+      {canTicket && findings.length > 1 && without > 0 && (
+        <div className="flex justify-end">
+          <Button size="sm" variant="outline" className="h-7" disabled={busy !== null} onClick={() => create("all")}>
+            {busy === "all" ? <Loader2 className="size-3.5 animate-spin" /> : <Ticket className="size-3.5" />}
+            {without === findings.length ? "A ticket for each" : `Tickets for the other ${without}`}
+          </Button>
+        </div>
+      )}
       {findings.map((f, i) => (
         <div key={i} className="rounded border p-1.5">
-          <div className="flex items-center gap-2">
+          <div className="flex items-start gap-2">
             <Badge variant={f.severity === "high" ? "destructive" : "secondary"}>{f.severity}</Badge>
+            {f.source === "deepsec" && (
+              <Badge variant="outline" title="Found by deepsec's security scan">
+                deepsec
+              </Badge>
+            )}
             <span className="font-mono">
               {f.file}
               {f.line ? `:${f.line}` : ""}
             </span>
-            <span className="font-medium">{f.title}</span>
+            <span className="min-w-0 flex-1 font-medium">{f.title}</span>
+            {canTicket &&
+              (tickets[i] ? (
+                <a href={href(tickets[i])} className="shrink-0 font-medium hover:underline">
+                  Ticket #{tickets[i]}
+                </a>
+              ) : (
+                <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" disabled={busy !== null} onClick={() => create(i)}>
+                  {busy === i || busy === "all" ? <Loader2 className="size-3 animate-spin" /> : <Ticket className="size-3" />}
+                  Create ticket
+                </Button>
+              ))}
           </div>
           <p className="mt-1 whitespace-pre-line text-muted-foreground">{f.detail}</p>
         </div>
       ))}
     </>
+  );
+}
+
+/** What deepsec's security scan did in a review. */
+export function DeepsecLine({ d }: { d: NonNullable<ReviewResult["deepsec"]> }) {
+  const files = `${d.files} file${d.files === 1 ? "" : "s"}${d.of > d.files ? ` (the first of ${d.of} changed)` : ""}`;
+  return (
+    <p className={cn("text-muted-foreground", d.error && "text-amber-700 dark:text-amber-400")}>
+      {d.error
+        ? `deepsec couldn't scan: ${d.error}`
+        : !d.files
+          ? "deepsec: nothing to scan (only skipped or deleted files changed)."
+          : `deepsec scanned ${files}${d.cached ? ", as before" : ` in ${(d.durationMs / 1000).toFixed(0)} s`}: ${d.findings ? `${d.findings} finding${d.findings === 1 ? "" : "s"}, below` : "nothing found"}.`}
+    </p>
   );
 }
 
@@ -79,7 +170,8 @@ export function ReviewProgress({ live, result }: { live?: LiveReview | null; res
         </div>
         {result.summary && <p>{result.summary}</p>}
         {result.note && <p className="text-muted-foreground">{result.note}</p>}
-        <Findings findings={result.findings} />
+        {result.deepsec && <DeepsecLine d={result.deepsec} />}
+        <Findings findings={result.findings} project={result.project} id={result.id} />
       </div>
     );
   }
@@ -109,6 +201,7 @@ export function ReviewProgress({ live, result }: { live?: LiveReview | null; res
           <span className="text-destructive">−{live.removed}</span>
           {live.truncated ? " (the diff is cut short for size)" : ""} · {live.effort === "low" ? "a quick look" : live.effort === "high" ? "a thorough look" : "a normal look"}
           {live.pusher === "agent" ? " · an agent's push" : ""}
+          {live.deepsec ? ` · deepsec is scanning ${live.deepsec.files} of the files` : ""}
         </p>
       )}
       {n > 0 && (

@@ -89,6 +89,7 @@ export const API_ROUTES = [
   "/api/claude/sessions",
   "/api/claude/sessions/transcript",
   "/api/code-review",
+  "/api/code-review/tickets",
   "/api/db/[id]/databases",
   "/api/db/[id]/queries",
   "/api/db/[id]/query",

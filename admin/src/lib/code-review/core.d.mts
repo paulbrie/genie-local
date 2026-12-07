@@ -10,9 +10,11 @@ export type ReviewSettings = {
   effort: "low" | "medium" | "high";
   skip: string[];
   timeoutSec: number;
+  deepsec: boolean;
 };
 
-export type Finding = { severity: Severity; file: string; line?: number; title: string; detail: string };
+/** A review's finding: Claude's, or deepsec's (`source`). */
+export type Finding = { severity: Severity; file: string; line?: number; title: string; detail: string; source?: "deepsec" };
 
 export type PushLine = { localRef: string; localSha: string; remoteRef: string; branch: string; remoteSha: string | null };
 
@@ -29,3 +31,8 @@ export function reviewPrompt(o: { project: string; branch: string; commits: stri
 export function diffStats(diff: string): { files: number; added: number; removed: number };
 export function describeReviewStep(block: unknown, repo?: string): string | null;
 export function pushBudgetMs(settings: ReviewSettings | null | undefined): number;
+export function deepsecFiles(changed: string[], skip: string[], max?: number): { files: string[]; of: number };
+export function deepsecThinking(effort: ReviewSettings["effort"]): "low" | "medium" | "high";
+export function deepsecFindings(records: unknown[], runId: string): Finding[];
+export function deepsecRunId(output: string): string | null;
+export function describeDeepsecLine(line: string): string | null;

@@ -528,6 +528,17 @@ export function pgEnv(url: string): Record<string, string> | null {
 
 // ── Acting on processes ─────────────────────────────────────────────────────
 
+/** A process to act on: its pid and when it started (clock ticks after boot), so a pid reused since is left alone. */
+export type Target = { pid: number; start: number };
+
+/** The targets for some pids, from the reading they were picked in (a pid it doesn't have is dropped). */
+export function targetsOf(procs: ReadonlyMap<number, { startTicks: number }>, pids: readonly number[]): Target[] {
+  return pids.flatMap((pid) => {
+    const p = procs.get(pid);
+    return p ? [{ pid, start: p.startTicks }] : [];
+  });
+}
+
 /** Whether a process is Claude Code. */
 export const isClaude = (p: { cmd: string; comm: string }) => p.comm === "claude" || /(^|\/)claude(\s|$)/.test(p.cmd);
 

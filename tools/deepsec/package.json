@@ -1,0 +1,10 @@
+{
+  "name": "spiridus-deepsec",
+  "private": true,
+  "version": "1.0.0",
+  "description": "deepsec for the review before push (admin/scripts/review-hook.mjs). Installed when a project turns it on: npm ci --ignore-scripts --omit=optional.",
+  "type": "module",
+  "dependencies": {
+    "deepsec": "2.3.16"
+  }
+}

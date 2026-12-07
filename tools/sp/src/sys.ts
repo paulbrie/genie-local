@@ -29,6 +29,7 @@ import {
   pgEnv,
   type Proc,
   type ProcStat,
+  type Target,
 } from "./core.ts";
 
 /** The repo sp is part of (tools/sp/src/ → the root), where the admin, the projects and their history live. */
@@ -491,11 +492,13 @@ export function follow(src: LogSource, onLines: (lines: string[]) => void): () =
 
 // ── Acting ──────────────────────────────────────────────────────────────────
 
+// Processes are acted on as targets (a pid and when it started), checked again just before each signal: one that's
+// gone since it was picked, its pid now someone else's, is left alone (as root too, through sudo).
 export type Action =
-  | { kind: "signal"; pids: number[]; signal: "SIGTERM" | "SIGKILL" | "SIGSTOP" | "SIGCONT" }
-  /** SIGTERM, then SIGKILL for what's still there 3 s later. */
-  | { kind: "terminate"; pids: number[] }
-  | { kind: "nice"; pids: number[]; nice: number }
+  | { kind: "signal"; targets: Target[]; signal: "SIGTERM" | "SIGKILL" | "SIGSTOP" | "SIGCONT" }
+  /** SIGTERM, then SIGKILL for what's still the same process 3 s later. */
+  | { kind: "terminate"; targets: Target[] }
+  | { kind: "nice"; targets: Target[]; nice: number }
   | { kind: "unit"; unit: string; verb: "restart" | "stop" | "start" }
   | { kind: "deploy"; migrate: boolean }
   | { kind: "container"; id: string; verb: "restart" | "stop" | "start" }
@@ -509,20 +512,18 @@ const own = (pid: number) => {
   }
 };
 
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
+/** Whether a target is still the process it was: there, and started when it did. */
+export function sameProcess(t: Target): boolean {
+  const s = read(`/proc/${t.pid}/stat`);
+  const p = s ? parseStat(t.pid, s) : null;
+  return !!p && p.startTicks === t.start;
+}
 
-async function signal(pids: readonly number[], sig: NodeJS.Signals): Promise<{ done: number; failed: string[] }> {
+async function signal(targets: readonly Target[], sig: NodeJS.Signals): Promise<{ done: number; failed: string[] }> {
   let done = 0;
   const failed: string[] = [];
   const others: number[] = [];
-  for (const pid of pids) {
+  for (const { pid } of targets.filter(sameProcess)) {
     if (!own(pid)) {
       others.push(pid);
       continue;
@@ -546,22 +547,26 @@ async function signal(pids: readonly number[], sig: NodeJS.Signals): Promise<{ d
 export async function act(a: Action, sp = `${ROOT}/tools/sp/bin/sp`): Promise<string> {
   switch (a.kind) {
     case "signal": {
-      const r = await signal(a.pids, a.signal);
+      const r = await signal(a.targets, a.signal);
       const verb = { SIGTERM: "Asked to stop", SIGKILL: "Killed", SIGSTOP: "Paused", SIGCONT: "Resumed" }[a.signal];
       return r.failed.length ? `${verb} ${r.done}; ${r.failed[0]}` : `${verb} ${r.done} process${r.done === 1 ? "" : "es"}.`;
     }
     case "terminate": {
-      const first = await signal(a.pids, "SIGTERM");
+      const live = a.targets.filter(sameProcess);
+      const gone = a.targets.length - live.length;
+      if (!live.length) return `Nothing to stop: ${gone === 1 ? "it had" : "they had all"} gone already.`;
+      const first = await signal(live, "SIGTERM");
       await new Promise((res) => setTimeout(res, 3000));
-      const left = a.pids.filter(alive);
+      const left = live.filter(sameProcess);
       if (left.length) await signal(left, "SIGKILL");
-      return `Stopped ${a.pids.length - left.length} of ${a.pids.length} at once${left.length ? `, killed ${left.length} that held on` : ""}.${first.failed[0] ? ` ${first.failed[0]}` : ""}`;
+      const more = [left.length ? `killed ${left.length} that held on` : "", gone ? `${gone} had gone already` : ""].filter(Boolean).join(", ");
+      return `Stopped ${live.length - left.length} of ${live.length} at once${more ? `, ${more}` : ""}.${first.failed[0] ? ` ${first.failed[0]}` : ""}`;
     }
     case "nice": {
       // Raising one's own processes' nice needs nothing; lowering it, or someone else's, needs root.
       const mine: number[] = [];
       const rest: number[] = [];
-      for (const pid of a.pids) {
+      for (const { pid } of a.targets.filter(sameProcess)) {
         if (a.nice > 0 && own(pid)) mine.push(pid);
         else rest.push(pid);
       }

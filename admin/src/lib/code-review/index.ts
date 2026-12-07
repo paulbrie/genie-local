@@ -1,7 +1,7 @@
 import "server-only";
 
-import { execFile } from "node:child_process";
-import { promises as fs } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, openSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -55,6 +55,8 @@ export type ReviewResult = {
   cached: boolean;
   durationMs: number;
   costUsd: number | null;
+  /** deepsec's part, when the settings asked for it: the files it scanned (of those changed), its findings among them. */
+  deepsec?: { files: number; of: number; findings: number; durationMs: number; costUsd: number | null; error: string | null; cached: boolean } | null;
 };
 
 /** A review under way: where it's at, what it's looking at, what Claude has done so far (the hook's live file). */
@@ -76,11 +78,45 @@ export type LiveReview = {
   truncated: boolean;
   effort: ReviewSettings["effort"];
   timeoutSec: number;
+  /** deepsec scanning alongside: how many of the changed files. */
+  deepsec?: { files: number; of: number } | null;
   steps: { at: string; text: string }[];
   updatedAt: string;
 };
 
-export type ProjectReview = { settings: ReviewSettings; hooks: HookState[]; results: ReviewResult[]; live: LiveReview[] };
+export type ProjectReview = { settings: ReviewSettings; hooks: HookState[]; results: ReviewResult[]; live: LiveReview[]; deepsec: DeepsecState };
+
+// deepsec (tools/deepsec, https://deepsec.sh): 270 MB once installed, so only when a project turns it on. Without its
+// install scripts (nothing of its own needs one) and its optional binaries (Codex's, and a copy of claude: the hook
+// runs the box's own).
+const DEEPSEC_DIR = path.join(process.env.ADMIN_REPO || path.resolve(process.cwd(), ".."), "tools", "deepsec");
+const DEEPSEC_INSTALLING = path.join(DEEPSEC_DIR, ".installing");
+const DEEPSEC_LOG = "/tmp/projects/deepsec-install.log";
+
+/** Whether deepsec is there for the hook: installed, being installed, or not (`failed`: the last try's log says why). */
+export type DeepsecState = "installed" | "installing" | "missing" | "failed";
+
+export async function deepsecState(): Promise<DeepsecState> {
+  if (existsSync(path.join(DEEPSEC_DIR, "node_modules", "deepsec", "dist", "cli.mjs"))) return "installed";
+  const pid = Number(await fs.readFile(DEEPSEC_INSTALLING, "utf8").catch(() => "0"));
+  if (pid && alive(pid)) return "installing";
+  return pid ? "failed" : "missing";
+}
+
+/** Installs deepsec in the background (npm ci from tools/deepsec's lockfile), once; its log in DEEPSEC_LOG. */
+export async function installDeepsec(): Promise<DeepsecState> {
+  const state = await deepsecState();
+  if (state === "installed" || state === "installing") return state;
+  await fs.mkdir(path.dirname(DEEPSEC_LOG), { recursive: true });
+  const log = openSync(DEEPSEC_LOG, "w");
+  const child = spawn("npm", ["ci", "--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund"], { cwd: DEEPSEC_DIR, detached: true, stdio: ["ignore", log, log] });
+  child.on("exit", (code) => {
+    if (code === 0) void fs.rm(DEEPSEC_INSTALLING, { force: true });
+  });
+  child.unref();
+  await fs.writeFile(DEEPSEC_INSTALLING, String(child.pid));
+  return "installing";
+}
 
 async function readConfig(): Promise<Config> {
   try {
@@ -174,6 +210,15 @@ async function results(pick: (r: ReviewResult) => boolean, limit = 30, scan = In
   return out;
 }
 
+/** A review's result by its id (results are named `<at>-<id>.json`); null: none. */
+export async function resultById(id: string): Promise<ReviewResult | null> {
+  if (!/^[\w-]{4,64}$/.test(id)) return null;
+  const name = (await fs.readdir(RESULTS).catch(() => [] as string[])).find((n) => n.endsWith(`-${id}.json`));
+  if (!name) return null;
+  const r = JSON.parse(await fs.readFile(path.join(RESULTS, name), "utf8").catch(() => "null")) as ReviewResult | null;
+  return r?.id === id ? r : null;
+}
+
 /** The review of a push from `dir` to `branch` begun since `since` (an ISO time), once it's done; null: none. */
 export async function pushReview(dir: string, branch: string, since: string): Promise<ReviewResult | null> {
   return (await results((r) => r.repo === dir && r.branch === branch && r.at >= since, 1, 50))[0] ?? null;
@@ -219,6 +264,7 @@ export async function projectReview(slug: string): Promise<ProjectReview | null>
     hooks: await Promise.all(repos.map(hookState)),
     results: await results((r) => r.project === slug),
     live: await liveReviews((r) => r.project === slug),
+    deepsec: await deepsecState(),
   };
 }
 
@@ -230,5 +276,6 @@ export async function saveProjectReview(slug: string, settings: ReviewSettings):
   for (const repo of repos) config.repos[repo] = { project: slug, settings };
   await writeConfig(config);
   for (const repo of repos) await (settings.enabled ? install(repo) : uninstall(repo));
+  if (settings.enabled && settings.deepsec) await installDeepsec();
   return projectReview(slug);
 }

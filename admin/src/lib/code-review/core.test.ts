@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { branchSelected, describeReviewStep, diffStats, globToRegExp, parsePushLines, pushBudgetMs, pusherSelected, verdictFor, withDefaults } from "./core.mjs";
+import { branchSelected, deepsecFiles, deepsecFindings, deepsecRunId, deepsecThinking, describeDeepsecLine, describeReviewStep, diffStats, globToRegExp, parsePushLines, pushBudgetMs, pusherSelected, verdictFor, withDefaults } from "./core.mjs";
 
 describe("branchSelected", () => {
   it("matches names and globs, and leaves out !patterns", () => {
@@ -109,5 +109,53 @@ describe("pushBudgetMs", () => {
     assert.equal(pushBudgetMs({ ...withDefaults({}), enabled: true, timeoutSec: 240 }), 540_000);
     assert.equal(pushBudgetMs(withDefaults({})), 120_000);
     assert.equal(pushBudgetMs(null), 120_000);
+  });
+});
+
+describe("deepsec", () => {
+  it("looks at the changed files the settings don't skip, at most so many", () => {
+    assert.deepEqual(deepsecFiles(["src/a.ts", "package-lock.json", "dist/x.js", " src/b.ts ", ""], ["package-lock.json", "dist/**"], 25), { files: ["src/a.ts", "src/b.ts"], of: 2 });
+    assert.deepEqual(deepsecFiles(["a", "b", "c"], [], 2), { files: ["a", "b"], of: 3 });
+  });
+
+  it("takes the findings its run produced, in our severities, worst first", () => {
+    const records = [
+      {
+        filePath: "src/api/auth.ts",
+        analysisHistory: [{ runId: "old" }, { runId: "r1" }],
+        findings: [
+          { severity: "BUG", title: "Off by one", description: "It skips the last.", lineNumbers: [40, 12], recommendation: "Use <=.", confidence: "low", producedByRunId: "r1" },
+          { severity: "CRITICAL", title: "No auth check", description: "Anyone can call it.", lineNumbers: [], recommendation: "", confidence: "high", producedByRunId: "r1" },
+          { severity: "HIGH", title: "From an older run", description: "", producedByRunId: "old" },
+        ],
+      },
+      // a record without producedByRunId: its findings count when its last analysis is this run's
+      { filePath: "src/b.ts", analysisHistory: [{ runId: "r1" }], findings: [{ severity: "HIGH_BUG", title: "Crash", description: "Null.", lineNumbers: [3] }] },
+      { filePath: "src/c.ts", analysisHistory: [{ runId: "old" }], findings: [{ severity: "HIGH", title: "Stale", description: "" }] },
+      null,
+    ];
+    assert.deepEqual(deepsecFindings(records, "r1"), [
+      { severity: "high", file: "src/api/auth.ts", title: "No auth check", detail: "Anyone can call it.", source: "deepsec" },
+      { severity: "medium", file: "src/b.ts", line: 3, title: "Crash", detail: "Null.", source: "deepsec" },
+      { severity: "low", file: "src/api/auth.ts", line: 12, title: "Off by one", detail: "It skips the last.\n\nFix: Use <=.\n\n(deepsec isn't sure of this one: low confidence.)", source: "deepsec" },
+    ]);
+  });
+
+  it("finds its run in its output, colours and all", () => {
+    assert.equal(deepsecRunId("\x1b[32mProcessing complete.\x1b[0m Run: \x1b[1m20261207163225-eab754b5214b4c6d\x1b[0m\n"), "20261207163225-eab754b5214b4c6d");
+    assert.equal(deepsecRunId("nothing"), null);
+  });
+
+  it("says what it's doing, in a few words", () => {
+    assert.equal(describeDeepsecLine("\x1b[36m  tool:\x1b[0m Read: code-review/tickets/route.ts"), "deepsec · reading code-review/tickets/route.ts");
+    assert.equal(describeDeepsecLine("  \x1b[32m  Investigation complete (15.6s, 6 turns, 3 tool calls $0.434 1196 tokens)\x1b[0m"), "deepsec · a file done in 16 s");
+    assert.equal(describeDeepsecLine("  Batch 1/2 complete: 1 analyses, 1 findings (0 in flight, 1/1 done)"), "deepsec · batch 1 of 2 done: 1 finding so far");
+    assert.equal(describeDeepsecLine("  Turn 2 (4s, 1 tool calls)"), null);
+  });
+
+  it("thinks as hard as the review looks", () => {
+    assert.equal(deepsecThinking("low"), "low");
+    assert.equal(deepsecThinking("medium"), "medium");
+    assert.equal(deepsecThinking("high"), "high");
   });
 });

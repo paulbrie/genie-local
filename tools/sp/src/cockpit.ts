@@ -4,7 +4,7 @@
 
 import { type AppOptions, drawSparkline, type Frame, type Key, matchesShortcut, runApp, text, truncate, widthOf, wrap } from "tui";
 
-import { agentWork, claimText, fmtBytes, fmtTokens, isClaude, modelEffort, paneState, type Proc, projectOf, reach, reviewText, shortCmd } from "./core.ts";
+import { agentWork, claimText, fmtBytes, fmtTokens, isClaude, modelEffort, paneState, type Proc, projectOf, reach, reviewText, shortCmd, targetsOf } from "./core.ts";
 import {
   type Action,
   act,
@@ -81,6 +81,8 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
       (e: Error) => ((v.note = note(`failed: ${e.message}`)), redraw()),
     );
   const isAgent = (p: Proc) => get().agent?.pid === p.pid;
+  /** Pids as targets, from the reading they were picked in. */
+  const tg = (pids: number[]) => targetsOf(new Map(rows().map((x) => [x.pid, x])), pids);
   const all = () => get().work.map((p) => p.pid);
 
   function view(frame: Frame) {
@@ -207,27 +209,27 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
         if (!p) return true;
         if (isAgent(p)) return say("The terminal's own process stays as it is: N nices everything it started.");
         const nice = p.nice < 19 ? 19 : 0;
-        sayLater(doIt({ kind: "nice", pids: tree(p), nice }));
+        sayLater(doIt({ kind: "nice", targets: tg(tree(p)), nice }));
         return true;
       }
       case "N": {
         const pids = all();
         if (!pids.length) return say("It hasn't started anything.");
         const nice = get().work.every((x) => x.nice >= 19) ? 0 : 19;
-        sayLater(doIt({ kind: "nice", pids, nice }));
+        sayLater(doIt({ kind: "nice", targets: tg(pids), nice }));
         return true;
       }
       case "p": {
         if (!p) return true;
         if (isAgent(p)) return say("Pausing it would freeze the terminal: P pauses what it started.");
-        sayLater(doIt({ kind: "signal", pids: tree(p), signal: p.state === "T" ? "SIGCONT" : "SIGSTOP" }));
+        sayLater(doIt({ kind: "signal", targets: tg(tree(p)), signal: p.state === "T" ? "SIGCONT" : "SIGSTOP" }));
         return true;
       }
       case "P": {
         const pids = all();
         if (!pids.length) return say("It hasn't started anything.");
         const paused = get().work.some((x) => x.state === "T");
-        sayLater(doIt({ kind: "signal", pids, signal: paused ? "SIGCONT" : "SIGSTOP" }));
+        sayLater(doIt({ kind: "signal", targets: tg(pids), signal: paused ? "SIGCONT" : "SIGSTOP" }));
         return true;
       }
       case "k": {
@@ -237,7 +239,7 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
         v.ask = {
           title: "Stop this?",
           lines: [truncate(p.cmd, 60, "…"), `${pids.length} process${pids.length === 1 ? "" : "es"}: SIGTERM, then SIGKILL after 3 s.`],
-          run: () => doIt({ kind: "terminate", pids }),
+          run: () => doIt({ kind: "terminate", targets: tg(pids) }),
         };
         return true;
       }
@@ -247,7 +249,7 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
         v.ask = {
           title: "Stop everything it started?",
           lines: [`${pids.length} process${pids.length === 1 ? "" : "es"} under ${get().terminal}; ${get().claude ? "Claude" : "the terminal"} itself stays.`, "SIGTERM, then SIGKILL after 3 s."],
-          run: () => doIt({ kind: "terminate", pids }),
+          run: () => doIt({ kind: "terminate", targets: tg(pids) }),
         };
         return true;
       }

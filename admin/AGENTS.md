@@ -327,6 +327,16 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   answer after 300 s), then the push with the review's result, followed in a dialog
   (`review-progress.tsx`), kept up when it found something. git push gets time for the review and
   a wait for a free slot (`pushBudgetMs`). Hook test: `code-review/hook.test.ts`.
+  Each finding (the push dialog's, the Git tab's latest reviews') is a ticket away: Create ticket, or A ticket for
+  each (`/api/code-review/tickets`, `code-review/tickets.ts`, pure parts in `tickets-core.ts`, tested). A finding is
+  known by its file and title (`findingKey`, its line moves), so one already open for it, from an earlier push,
+  stands; the ticket's last line marks it.
+  **deepsec** (`tools/deepsec`, its README): with the setting's `deepsec` on, the hook has deepsec scan the push's
+  changed files (the first 25, at the pushed commit, a throwaway worktree when that isn't checked out) alongside
+  Claude, in the same slot and time, on the box's `claude` login (its local route, `CLAUDE_CODE_EXECUTABLE`). Its
+  findings join Claude's (`source: "deepsec"`, severities mapped in core's `deepsecFindings`), and the result's
+  `deepsec` says what it scanned. 270 MB, so saving the setting installs it (`installDeepsec`, in the background,
+  `npm ci --ignore-scripts --omit=optional`).
 - **A project's Railway tab** (`/projects/<slug>/railway`, as its Vercel tab): the Railway project and
   environment it shows (`project_railway`), its services, deployments with build / deploy / HTTP logs
   (`src/lib/railway-project.ts`, pure parts in `railway-core.ts`, tested), and production issues

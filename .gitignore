@@ -37,6 +37,8 @@ Thumbs.db
 
 # review-before-push settings, results and cache (admin/src/lib/code-review)
 /.review/
+# deepsec being installed for it (tools/deepsec)
+/tools/deepsec/.installing
 # this server's genie identity for Sign in with Genie (written by genie, not secret)
 /.genie-instance.json
 # the Slack bot's threads (message → terminal) and muted terminals (admin/src/lib/slack)

@@ -4,7 +4,8 @@
 export type Item = { id: string; n: number };
 
 export async function items(): Promise<Item[]> {
-  return Array.from({ length: 200 }, (_, i) => ({ id: `item-${i + 1}`, n: i + 1 }));
+  // (the sample's size: ITEMS=5000 for a longer look)
+  return Array.from({ length: Number(process.env.ITEMS) || 200 }, (_, i) => ({ id: `item-${i + 1}`, n: i + 1 }));
 }
 
 export async function work(item: Item): Promise<void> {
