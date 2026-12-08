@@ -620,7 +620,10 @@ function Chat({ api, project }: { api: Api; project: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages, busy]);
+  // (in a block: scrollIntoView returns a promise in current Chrome, which React would take for the effect's cleanup)
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [messages, busy]);
 
   const ask = async () => {
     const question = text.trim();
