@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Camera, Loader2, MessageCircle, Paperclip, Play, Plus, ScrollText, Send, X } from "lucide-react";
+import { ArrowLeft, Camera, Loader2, Paperclip, Play, Plus, ScrollText, Send, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Markdown } from "@/components/markdown";
@@ -211,7 +211,7 @@ function Join({ error, onToken }: { error: string | null; onToken: (t: string) =
   );
 }
 
-type View = { at: "list" } | { at: "new"; page?: PageShot } | { at: "ticket"; id: number } | { at: "chat" } | { at: "logs" };
+type View = { at: "list" } | { at: "new"; page?: PageShot } | { at: "ticket"; id: number } | { at: "logs" };
 
 /** What the project has in memory on the server, refreshed with the list; nothing until the first answer. */
 function useMemory(api: Api): Memory | null {
@@ -313,18 +313,13 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
             <ScrollText className="size-4" /> Logs
           </Button>
         )}
-        {view.at === "list" && me.can.chat && (
-          <Button variant="outline" size="sm" onClick={() => setView({ at: "chat" })}>
-            <MessageCircle className="size-4" /> Ask
-          </Button>
-        )}
         {view.at === "list" && canTicket && (
           <Button size="sm" onClick={() => setView({ at: "new" })}>
             <Plus className="size-4" /> New request
           </Button>
         )}
       </header>
-      <main className="flex min-h-0 flex-1 flex-col px-4 py-4">
+      <main className="flex min-h-0 flex-1 flex-col px-4 py-4 pb-20">
         {view.at === "list" && (
           <div className="mb-4 space-y-1">
             <LinksLine links={me.links} />
@@ -334,9 +329,9 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
         {view.at === "list" && <TicketList api={api} canStart={me.can.start} onOpen={(id) => setView({ at: "ticket", id })} />}
         {view.at === "new" && <NewRequest key={view.page?.url ?? ""} api={api} page={view.page} onDone={(id) => setView({ at: "ticket", id })} />}
         {view.at === "ticket" && <TicketView api={api} id={view.id} me={me} />}
-        {view.at === "chat" && <Chat api={api} project={me.project.name} />}
         {view.at === "logs" && <Logs api={api} shared={me.links.logs} />}
       </main>
+      {me.can.chat && <AskBubble api={api} project={me.project.name} />}
       {view.at === "list" && (
         <footer className="px-4 pb-4 text-center text-xs text-muted-foreground">
           <button type="button" className="underline-offset-2 hover:underline" onClick={() => confirm("Forget your invitation on this device? You'll need the link again.") && onLeave()}>
@@ -684,12 +679,63 @@ function TicketView({ api, id, me }: { api: Api; id: number; me: Me }) {
   );
 }
 
-function Chat({ api, project }: { api: Api; project: string }) {
+/**
+ * The chat, as a Spiridus bubble at the bottom right of every view: a click opens it in a floating panel, another
+ * (or its X, or Escape) closes it; the conversation stays while the panel is closed.
+ */
+function AskBubble({ api, project }: { api: Api; project: string }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  return (
+    <>
+      <div
+        role="dialog"
+        aria-label={`Ask about ${project}`}
+        hidden={!open}
+        className="fixed right-4 bottom-20 z-30 flex h-[min(70dvh,560px)] w-[min(420px,calc(100vw-2rem))] flex-col rounded-xl border bg-background shadow-xl"
+      >
+        <div className="flex items-center gap-2 border-b px-3 py-2">
+          {/* eslint-disable-next-line @next/next/no-img-element -- the app's own icon, as the manifest serves it */}
+          <img src={`${BASE_PATH}/icon.svg`} alt="" className="size-5" />
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold">Ask about {project}</span>
+          <Button variant="ghost" size="icon" className="size-7" aria-label="Close the chat" onClick={() => setOpen(false)}>
+            <X className="size-4" />
+          </Button>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3">
+          <Chat api={api} project={project} active={open} />
+        </div>
+      </div>
+      <button
+        type="button"
+        aria-label={open ? "Close the chat" : `Ask about ${project}`}
+        aria-expanded={open}
+        title="Ask a question about the project"
+        onClick={() => setOpen((o) => !o)}
+        className="fixed right-4 bottom-4 z-30 flex size-14 items-center justify-center rounded-full border bg-background shadow-lg transition hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element -- the app's own icon */}
+        <img src={`${BASE_PATH}/icon.svg`} alt="" className="size-8" />
+      </button>
+    </>
+  );
+}
+
+function Chat({ api, project, active }: { api: Api; project: string; active: boolean }) {
   const [messages, setMessages] = useState<{ role: "user" | "assistant"; text: string }[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (active) input.current?.focus();
+  }, [active]);
   // (in a block: scrollIntoView returns a promise in current Chrome, which React would take for the effect's cleanup)
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -738,10 +784,10 @@ function Chat({ api, project }: { api: Api; project: string }) {
             e.preventDefault();
             setNote("The chat takes words only. A picture goes on a request: New request, then paste it there.");
           }}
+          ref={input}
           maxLength={2000}
           placeholder="Your question"
           aria-label="Your question"
-          autoFocus
         />
         <Button type="submit" disabled={busy || !text.trim()} aria-label="Ask"><Send className="size-4" /></Button>
       </form>
