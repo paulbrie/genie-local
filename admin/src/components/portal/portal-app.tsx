@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Camera, Loader2, MessageCircle, Paperclip, Plus, Send, X } from "lucide-react";
+import { ArrowLeft, Camera, Loader2, MessageCircle, Paperclip, Play, Plus, Send, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Markdown } from "@/components/markdown";
@@ -276,7 +276,7 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
             <MemoryLine memory={memory} />
           </div>
         )}
-        {view.at === "list" && <TicketList api={api} onOpen={(id) => setView({ at: "ticket", id })} />}
+        {view.at === "list" && <TicketList api={api} canStart={me.can.start} onOpen={(id) => setView({ at: "ticket", id })} />}
         {view.at === "new" && <NewRequest key={view.page?.url ?? ""} api={api} page={view.page} onDone={(id) => setView({ at: "ticket", id })} />}
         {view.at === "ticket" && <TicketView api={api} id={view.id} me={me} />}
         {view.at === "chat" && <Chat api={api} project={me.project.name} />}
@@ -292,29 +292,64 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
   );
 }
 
-function TicketList({ api, onOpen }: { api: Api; onOpen: (id: number) => void }) {
+/** A row's right-click menu: where it was opened, for which request. */
+type RowMenu = { id: number; status: PlainStatus; x: number; y: number };
+
+function TicketList({ api, canStart, onOpen }: { api: Api; canStart: boolean; onOpen: (id: number) => void }) {
   const [tickets, setTickets] = useState<TicketLine[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let off = false;
-    const load = () =>
+  const [menu, setMenu] = useState<RowMenu | null>(null);
+  const [starting, setStarting] = useState<number | null>(null);
+  const load = useCallback(
+    () =>
       api<{ tickets: TicketLine[] }>("tickets")
-        .then((r) => !off && (setTickets(r.tickets), setError(null)))
-        .catch((e: Error) => !off && setError(e.message));
-    load();
+        .then((r) => (setTickets(r.tickets), setError(null)))
+        .catch((e: Error) => setError(e.message)),
+    [api],
+  );
+  useEffect(() => {
+    void load();
     // (only while the page shows)
-    const t = setInterval(() => document.visibilityState === "visible" && load(), 15_000);
+    const t = setInterval(() => document.visibilityState === "visible" && void load(), 15_000);
+    return () => clearInterval(t);
+  }, [load]);
+  // the menu closes on any click elsewhere, Escape, or scrolling away
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
     return () => {
-      off = true;
-      clearInterval(t);
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
     };
-  }, [api]);
+  }, [menu]);
+
+  /** Start work on a request (someone who may): the row moves to Being built, or says why not. */
+  const start = async (id: number) => {
+    setMenu(null);
+    setStarting(id);
+    setError(null);
+    try {
+      await api(`tickets/${id}/start`, { method: "POST" });
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setStarting(null);
+    }
+  };
+  const startable = (t: { status: PlainStatus }) => canStart && t.status === "requested";
 
   if (!tickets) return error ? <p className="text-sm text-destructive">{error}</p> : <Loader2 className="mx-auto mt-10 size-5 animate-spin text-muted-foreground" />;
   if (!tickets.length) return <p className="mt-10 text-center text-sm text-muted-foreground">Nothing has been asked for yet.</p>;
   const groups: PlainStatus[] = ["building", "requested", "done"];
   return (
     <div className="space-y-6">
+      {error && <p className="text-sm text-destructive">{error}</p>}
       {groups.map((g) => {
         const rows = tickets.filter((t) => t.status === g);
         if (!rows.length) return null;
@@ -325,8 +360,15 @@ function TicketList({ api, onOpen }: { api: Api; onOpen: (id: number) => void })
             </h2>
             <ul className="divide-y rounded-lg border">
               {rows.map((t) => (
-                <li key={t.id}>
-                  <button type="button" onClick={() => onOpen(t.id)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-muted/50">
+                <li
+                  key={t.id}
+                  className="flex items-center gap-2 pr-3 hover:bg-muted/50"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setMenu({ id: t.id, status: t.status, x: e.clientX, y: e.clientY });
+                  }}
+                >
+                  <button type="button" onClick={() => onOpen(t.id)} className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left">
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{t.title}</span>
                       <span className="block text-xs text-muted-foreground">
@@ -334,14 +376,36 @@ function TicketList({ api, onOpen }: { api: Api; onOpen: (id: number) => void })
                         {t.comments > 0 && ` · ${t.comments} message${t.comments === 1 ? "" : "s"}`}
                       </span>
                     </span>
-                    <StatusPill status={t.status} />
                   </button>
+                  {startable(t) && (
+                    <Button size="sm" variant="outline" className="shrink-0" disabled={starting !== null} onClick={() => start(t.id)} title="Someone starts on this request now">
+                      {starting === t.id ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />} Start work
+                    </Button>
+                  )}
+                  <StatusPill status={t.status} />
                 </li>
               ))}
             </ul>
           </section>
         );
       })}
+      {menu && (
+        <div
+          role="menu"
+          className="fixed z-20 min-w-40 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md"
+          style={{ left: Math.min(menu.x, window.innerWidth - 180), top: Math.min(menu.y, window.innerHeight - 90) }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted" onClick={() => { setMenu(null); onOpen(menu.id); }}>
+            Open
+          </button>
+          {startable(menu) && (
+            <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted" onClick={() => start(menu.id)}>
+              <Play className="size-4" /> Start work on it
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
