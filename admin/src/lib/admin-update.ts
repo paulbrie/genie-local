@@ -5,8 +5,15 @@ import { existsSync } from "node:fs";
 import { promisify } from "node:util";
 
 import { DEPLOY_LOG, deployStatus, startDeploy } from "@/lib/deploy";
+import { unshielded } from "@/lib/oom-shield.mjs";
 
 const pexec = promisify(execFile);
+
+/** `npm ci …` at the box's normal OOM standing, not the admin's (src/lib/oom-shield.mjs). */
+function npmCi(args: string[], opts: { cwd: string; env?: NodeJS.ProcessEnv; timeout: number; maxBuffer: number }) {
+  const [file, ...argv] = unshielded(["npm", "ci", ...args]);
+  return pexec(file, argv, opts);
+}
 
 /**
  * Updating the admin from GitHub: tell whether origin has anything we don't,
@@ -148,12 +155,12 @@ export async function fastForward(): Promise<{ ok: boolean; steps: string[]; err
     const changed = (await git(["diff", "--name-only", before, "HEAD"])).split("\n");
     // sp (tools/sp: the terminals' cockpits, the console) has packages of its own, and nothing to build
     if (changed.includes("tools/sp/package-lock.json")) {
-      await pexec("npm", ["ci", "--no-audit", "--no-fund"], { cwd: `${REPO}/tools/sp`, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 });
+      await npmCi(["--no-audit", "--no-fund"], { cwd: `${REPO}/tools/sp`, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 });
       steps.push("sp's packages reinstalled.");
     }
     // deepsec (tools/deepsec, the review before push's security scan): only where a project turned it on and it's there
     if (changed.includes("tools/deepsec/package-lock.json") && existsSync(`${REPO}/tools/deepsec/node_modules/deepsec`)) {
-      await pexec("npm", ["ci", "--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund"], { cwd: `${REPO}/tools/deepsec`, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 });
+      await npmCi(["--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund"], { cwd: `${REPO}/tools/deepsec`, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 });
       steps.push("deepsec reinstalled.");
     }
     if (changed.includes("admin/package-lock.json")) {
@@ -162,7 +169,7 @@ export async function fastForward(): Promise<{ ok: boolean; steps: string[]; err
       // very packages the build needs.
       const env: NodeJS.ProcessEnv = { ...process.env };
       for (const key of ["NODE_ENV"]) delete env[key];
-      await pexec("npm", ["ci", "--no-audit", "--no-fund"], {
+      await npmCi(["--no-audit", "--no-fund"], {
         cwd: `${REPO}/admin`,
         env,
         timeout: 600_000,

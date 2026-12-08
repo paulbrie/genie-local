@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 import { cleanEnv, staleTmuxEnvKeys } from "@/lib/clean-env.mjs";
+import { unshielded } from "@/lib/oom-shield.mjs";
 import { memBytesByProcessTree } from "@/lib/runner";
 
 const exec = promisify(execFile);
@@ -335,6 +336,13 @@ function isNoServer(err: unknown): boolean {
 // project's `npm run dev` typed in a terminal then picked up).
 const tmuxEnv = () => cleanEnv();
 
+// The first client that needs the server starts it, and every pane (every agent) descends from that server: a
+// client runs at the box's normal OOM standing, never the admin's (src/lib/oom-shield.mjs).
+function execTmux(args: string[], opts: { env: NodeJS.ProcessEnv; timeout: number; maxBuffer: number }) {
+  const [file, ...argv] = unshielded(["tmux", ...args]);
+  return exec(file, argv, opts);
+}
+
 // A server started before that (by an older admin) keeps what it was given for
 // as long as it runs. Once per admin process, take the admin's variables out of
 // its global environment: shells already open keep theirs, every new terminal
@@ -345,21 +353,21 @@ function scrubTmuxEnv(): Promise<void> {
     const opts = { env: tmuxEnv(), timeout: 5000, maxBuffer: 4 * 1024 * 1024 };
     let out: string;
     try {
-      ({ stdout: out } = await exec("tmux", ["show-environment", "-g"], opts));
+      ({ stdout: out } = await execTmux(["show-environment", "-g"], opts));
     } catch {
       return;
     }
     // "KEY=value", or "-KEY" for one already unset
     const keys = out.split("\n").filter((l) => l.includes("=") && !l.startsWith("-")).map((l) => l.slice(0, l.indexOf("=")));
     for (const key of staleTmuxEnvKeys(keys)) {
-      await exec("tmux", ["set-environment", "-g", "-u", key], opts).catch(() => {});
+      await execTmux(["set-environment", "-g", "-u", key], opts).catch(() => {});
     }
   })());
 }
 
 async function tmux(args: string[]): Promise<string> {
   await scrubTmuxEnv();
-  const { stdout } = await exec("tmux", args, {
+  const { stdout } = await execTmux(args, {
     env: tmuxEnv(),
     timeout: 5000,
     maxBuffer: 4 * 1024 * 1024,

@@ -55,6 +55,15 @@ nice 10, live progress on a terminal, log lines elsewhere). If it needs more,
 say so on the ticket. For a project CLI that people watch, use tui
 (`tools/sp/TUI.md`).
 
+**Memory** is guarded at the box level (`deploy/README.md`, "Box guard"):
+everything agents run — panes, apps, jobs — shares `user.slice`'s cap (RAM
+less a quarter); past it the kernel kills the largest process among them, and
+the admin stays up. A job that may grow still belongs in a capped scope of its
+own, so only it dies, at its own size:
+`XDG_RUNTIME_DIR=/run/user/$(id -u) systemd-run --user --scope -q --unit=<name> -p MemoryMax=4G -p OOMPolicy=kill -- <command>`
+(`OOMPolicy=kill`: the whole scope goes with the first process killed, so no
+half-dead pool; append `echo exit=$?`, never judge a job through `tee`).
+
 ## Tooling: agent-browser (browser for agents)
 
 **`agent-browser`** (Vercel, https://agent-browser.dev) is a Rust CLI that

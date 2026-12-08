@@ -12,6 +12,7 @@ import type {
   RunSummary,
 } from "@/lib/agent-run-types";
 import { AGENTS_ROOT, type Agent, type Pipeline } from "@/lib/agents";
+import { unshielded } from "@/lib/oom-shield.mjs";
 import { runSlug } from "@/lib/run-slug";
 import { AGENT_RUNS_PREFIX, AGENT_RUNS_ROOT } from "@/lib/run-paths";
 import type { RunStatus } from "@/lib/runner";
@@ -231,7 +232,9 @@ async function spawnRun(spec: Spec): Promise<string> {
 
   const fd = openSync(logPathFor(runId), "a");
   try {
-    const child = spawn(process.execPath, [ORCHESTRATOR, specPathFor(runId)], {
+    // at the box's normal OOM standing, not the admin's (src/lib/oom-shield.mjs)
+    const [file, ...args] = unshielded([process.execPath, ORCHESTRATOR, specPathFor(runId)]);
+    const child = spawn(file, args, {
       detached: true,
       stdio: ["ignore", fd, fd],
       env: childEnv(),

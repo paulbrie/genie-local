@@ -5,6 +5,7 @@ import { existsSync, openSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { unshielded } from "@/lib/oom-shield.mjs";
 import { getProjectDetail } from "@/lib/scan";
 
 import { pushBudgetMs, withDefaults, type Finding, type ReviewSettings } from "./core.mjs";
@@ -109,7 +110,8 @@ export async function installDeepsec(): Promise<DeepsecState> {
   if (state === "installed" || state === "installing") return state;
   await fs.mkdir(path.dirname(DEEPSEC_LOG), { recursive: true });
   const log = openSync(DEEPSEC_LOG, "w");
-  const child = spawn("npm", ["ci", "--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund"], { cwd: DEEPSEC_DIR, detached: true, stdio: ["ignore", log, log] });
+  const [file, ...args] = unshielded(["npm", "ci", "--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund"]);
+  const child = spawn(file, args, { cwd: DEEPSEC_DIR, detached: true, stdio: ["ignore", log, log] });
   child.on("exit", (code) => {
     if (code === 0) void fs.rm(DEEPSEC_INSTALLING, { force: true });
   });

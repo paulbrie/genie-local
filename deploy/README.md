@@ -46,6 +46,48 @@ cloning), `INSTALL_DIR`, `PG_MAJOR`, `INSTALL_CODE_SERVER`, `START_SERVICES`,
 After it finishes, edit `/opt/project/.mcp.json` and replace
 `REPLACE_WITH_GENIE_VPS_TOKEN` with the server's real Genie API token.
 
+## Box guard
+
+`install.sh` ends its units step with `deploy/box-guard.sh` (idempotent; on a box
+already installed: `sudo deploy/box-guard.sh`), so the admin keeps running when
+the box runs out of memory. On 2026-12-06 that needed root to recover from, twice:
+the kernel's OOM killer picks one process by size and standing, anywhere on the
+box, and it picked a job in the admin's cgroup (systemd restarted the admin over
+it), then genie's user manager (every project's app went with it). The layers:
+
+- **A cap on everything but the admin.** `user.slice` — genie's user manager
+  (every terminal and agent pane, every project's app and job) and the SSH
+  sessions — is capped at RAM less a reserve (a quarter, 4 GB at least: 24 GB of
+  32). Docker containers go to `spiridus-containers.slice` (a quarter of RAM;
+  `cgroup-parent` in `/etc/docker/daemon.json`, with `live-restore` so a daemon
+  restart keeps them running), code-server to 3 GB. Running out in one of them
+  kills the largest process *in it*: the admin, nginx and PostgreSQL in
+  `system.slice` never come up.
+- **The OOM killer's order**, for when it still runs box-wide: `admin.service`
+  (`OOMScoreAdjust=-900`) and the user manager (systemd's default of 100 is why
+  it was the one killed) go last; what they start runs at 0
+  (`admin/src/lib/oom-shield.mjs` wraps the admin's children — tmux's server, a
+  run, claude, npm ci, the deploy's build; `DefaultOOMScoreAdjust=0` for the
+  manager's services). A child killed in the admin's cgroup is not the admin
+  failing (`OOMPolicy=continue`; the default, stop, restarted it), and it comes
+  back whatever happened (`Restart=always`).
+- **Its share**: `MemoryMin=512M` / `MemoryLow=1G` keep its working set from
+  reclaim (`system.slice` carries the same: a parent bounds its children's
+  protection), `CPUWeight=1000` / `IOWeight=1000` give it ten times its
+  siblings' share under contention.
+- **systemd-oomd** (apt; `INSTALL_OOMD=0` skips it): when memory pressure under
+  the user manager stays over 50% for 20 s — the thrashing that comes before the
+  OOM killer — it kills the scope behind it (one pane, one app).
+
+A project's app runs in a scope of its own with `OOMPolicy=kill` (the whole run
+goes when one of its processes does) and the caps its settings give it. A heavy
+job still belongs in a capped scope of its own (`AGENTS.MD`): the slice cap is
+the box's guard, not the job's.
+
+Knobs: `GUARD_DOCKER=0` leaves Docker alone, `GUARD_LIVE=0` the running user
+managers (their `oom_score_adj`, a `daemon-reexec`). The admin's own settings
+live in its unit and apply at its next restart (a deploy).
+
 ## Test in Docker
 
 ```bash

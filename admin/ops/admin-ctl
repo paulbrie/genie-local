@@ -43,6 +43,9 @@ require_root() {
 # The detached deploy worker. Holds a lock so two clicks can't build concurrently.
 do_worker() {
   local migrate="$1"
+  # The admin runs shielded from the OOM killer (OOMScoreAdjust in admin.service) and this worker is its child: the
+  # build is the first thing to go when memory runs out, not the last (admin/src/lib/oom-shield.mjs does the same).
+  echo 0 > /proc/self/oom_score_adj 2>/dev/null || true
   exec 9>"$LOCK"
   flock -n 9 || { echo "admin-ctl: a deploy is already running" >&2; exit 1; }
   runuser -u "$RUN_USER" -- mkdir -p "$LOGDIR"

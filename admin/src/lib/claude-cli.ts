@@ -2,6 +2,8 @@ import "server-only";
 
 import { spawn } from "node:child_process";
 
+import { unshielded } from "@/lib/oom-shield.mjs";
+
 /**
  * Run the server's already-authenticated Claude Code CLI headlessly and return
  * its result text. No API key — it uses the host's OAuth/subscription session
@@ -20,9 +22,12 @@ export function runClaude(
   opts: { model?: string; timeoutMs?: number } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    // at the box's normal OOM standing, not the admin's (src/lib/oom-shield.mjs)
+    const [file, ...head] = unshielded(["claude"]);
     const child = spawn(
-      "claude",
+      file,
       [
+        ...head,
         "-p",
         prompt,
         "--model",

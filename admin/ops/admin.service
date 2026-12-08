@@ -28,8 +28,22 @@ ExecStart=/usr/bin/node /opt/project/admin/server.mjs
 # KillMode=process so restarting admin (e.g. on deploy) does NOT kill the
 # project dev servers launched from the UI (they live in this unit's cgroup).
 KillMode=process
-Restart=on-failure
+# --- Box guard (deploy/box-guard.sh, deploy/README.md): the admin is the last thing to go when memory runs out ---
+# Something in this cgroup taken by the kernel's OOM killer (a build, a review's claude, a tmux client) isn't the
+# admin failing: it stays up instead of restarting over it (the default, stop, restarted it twice on 2026-12-06).
+OOMPolicy=continue
+# Back whatever happened, a clean exit included.
+Restart=always
 RestartSec=3
+# The OOM killer takes the admin last (-1000 would exempt it outright: a box with nothing else to kill would hang).
+# Its children put themselves back to 0 (src/lib/oom-shield.mjs): a terminal, an app, a build, a claude go first.
+OOMScoreAdjust=-900
+# Its working set stays in memory when the box is under pressure (system.slice carries the same, so it's effective).
+MemoryMin=512M
+MemoryLow=1G
+# Ten times its siblings' share of the CPU and the disk under contention (the default weight is 100).
+CPUWeight=1000
+IOWeight=1000
 
 [Install]
 WantedBy=multi-user.target

@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 const execFileP = promisify(execFile);
 
 import { cleanEnv } from "@/lib/clean-env.mjs";
+import { unshielded } from "@/lib/oom-shield.mjs";
 import { runSlug } from "@/lib/run-slug";
 import {
   cgroupMemBytes,
@@ -487,7 +488,7 @@ export async function startApp(opts: StartOpts): Promise<RunStatus> {
     await fs.writeFile(unitPathFor(slug), unit);
     how = `in ${unit}`;
   } else {
-    [cmd, ...args] = npm;
+    [cmd, ...args] = unshielded(npm);
     how = "on the box";
     if (run.memMaxMb || run.cpus) how += " (caps not applied: no systemd user manager, `sudo loginctl enable-linger genie`)";
   }

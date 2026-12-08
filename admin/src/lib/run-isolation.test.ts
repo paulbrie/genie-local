@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { unshielded } from "./oom-shield.mjs";
 import {
   cgroupMemBytes,
   containerEnvKeys,
@@ -41,17 +42,17 @@ describe("scopeArgs", () => {
       "--collect",
       "--unit=spiridus-a-dev-1.scope",
       "--description=Spiridus spiridus-a-dev-1.scope",
+      "-p",
+      "OOMPolicy=kill",
       "--",
-      "npm",
-      "run",
-      "dev",
+      ...unshielded(["npm", "run", "dev"]),
     ]);
   });
 
   it("caps memory (no swap) and CPU", () => {
     const args = scopeArgs("u.scope", { memMaxMb: 1024, cpus: 1.5 }, ["npm", "run", "dev"]);
-    assert.deepEqual(args.slice(5, 11), ["-p", "MemoryMax=1024M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=150%"]);
-    assert.deepEqual(args.slice(-4), ["--", "npm", "run", "dev"]);
+    assert.deepEqual(args.slice(7, 13), ["-p", "MemoryMax=1024M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=150%"]);
+    assert.deepEqual(args.slice(-8), ["--", ...unshielded(["npm", "run", "dev"])]);
   });
 
   it("each run's scope is its own", () => {

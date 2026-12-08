@@ -22,6 +22,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { describeBoard } from "../src/lib/boards/core.mjs";
+import { unshielded } from "../src/lib/oom-shield.mjs";
 
 const DISALLOWED = [
   "Bash",
@@ -171,9 +172,12 @@ export function runClaudeCli(prompt, { timeoutMs, tools = "none", onStep, signal
     // shell in hand this is tidiness, not a boundary: .env.local is readable.
     for (const k of Object.keys(env)) if (k.startsWith("__NEXT") || k === "TURBOPACK") delete env[k];
     for (const k of SECRET_ENV) delete env[k];
+    // At the box's normal OOM standing, not the admin's (src/lib/oom-shield.mjs): the browser it opens is big.
+    const [file, ...head] = unshielded(["claude"]);
     const child = spawn(
-      "claude",
+      file,
       [
+        ...head,
         "-p",
         prompt,
         // Streamed so the board can show what Claude is doing while it works;

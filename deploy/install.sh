@@ -515,8 +515,22 @@ ExecStart=/usr/bin/node $INSTALL_DIR/admin/node_modules/next/dist/bin/next start
 # KillMode=process so restarting admin (e.g. on deploy) does NOT kill the
 # project dev servers launched from the UI (they live in this unit's cgroup).
 KillMode=process
-Restart=on-failure
+# --- Box guard (deploy/box-guard.sh, deploy/README.md): the admin is the last thing to go when memory runs out ---
+# Something in this cgroup taken by the kernel's OOM killer (a build, a review's claude, a tmux client) isn't the
+# admin failing: it stays up instead of restarting over it (the default, stop, restarted it twice on 2026-12-06).
+OOMPolicy=continue
+# Back whatever happened, a clean exit included.
+Restart=always
 RestartSec=3
+# The OOM killer takes the admin last (-1000 would exempt it outright: a box with nothing else to kill would hang).
+# Its children put themselves back to 0 (src/lib/oom-shield.mjs): a terminal, an app, a build, a claude go first.
+OOMScoreAdjust=-900
+# Its working set stays in memory when the box is under pressure (system.slice carries the same, so it's effective).
+MemoryMin=512M
+MemoryLow=1G
+# Ten times its siblings' share of the CPU and the disk under contention (the default weight is 100).
+CPUWeight=1000
+IOWeight=1000
 
 [Install]
 WantedBy=multi-user.target
@@ -543,6 +557,8 @@ Environment=NEXT_PUBLIC_BASE_PATH=/admin-dev
 Environment=APP_DIST_DIR=.next-dev
 ExecStart=/usr/bin/node $INSTALL_DIR/admin/node_modules/next/dist/bin/next dev -p 3003 -H 127.0.0.1
 KillMode=process
+# A child of the dev instance taken by the OOM killer isn't the instance failing (see admin.service).
+OOMPolicy=continue
 Restart=on-failure
 RestartSec=3
 EOF
@@ -633,6 +649,14 @@ WantedBy=multi-user.target
 EOF
     ok "code-server.service"
   fi
+fi
+
+# Box guard: the admin keeps running when the box runs out of memory (a cap on
+# everything else, the OOM killer's order, systemd-oomd). Idempotent; on its
+# own too: `sudo deploy/box-guard.sh`.
+if [[ -f "$INSTALL_DIR/deploy/box-guard.sh" ]]; then
+  GENIE_USER="$GENIE_USER" bash "$INSTALL_DIR/deploy/box-guard.sh" \
+    || warn "box-guard.sh failed: the admin runs without its memory guard (rerun it: sudo deploy/box-guard.sh)"
 fi
 
 systemctl daemon-reload

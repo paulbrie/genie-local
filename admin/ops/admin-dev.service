@@ -23,5 +23,7 @@ Environment=APP_DIST_DIR=.next-dev
 ExecStart=/usr/bin/node /opt/project/admin/server.mjs
 # Don't kill project dev servers launched from the UI on stop/restart.
 KillMode=process
+# A child of the dev instance taken by the OOM killer isn't the instance failing (see admin.service).
+OOMPolicy=continue
 Restart=on-failure
 RestartSec=3

@@ -8,6 +8,8 @@
 //    PORT, the databases on localhost and the nginx route stay as they are), running as genie, so what it writes is
 //    genie's. Only the environment and the system libraries are the container's.
 
+import { unshielded } from "@/lib/oom-shield.mjs";
+
 export const RUN_ISOLATIONS = ["process", "docker"] as const;
 export type RunIsolation = (typeof RUN_ISOLATIONS)[number];
 
@@ -47,12 +49,17 @@ export function scopeUnit(slug: string, now = Date.now()): string {
   return `spiridus-${slug}-${now.toString(36)}.scope`;
 }
 
-/** `systemd-run` arguments running `argv` in a user scope with the caps. */
+/**
+ * `systemd-run` arguments running `argv` in a user scope with the caps. OOMPolicy=kill: when the kernel's OOM killer
+ * takes one of its processes (at its own cap, or the box's), the whole scope goes, so a run is either up or stopped,
+ * never `npm` alone with its server gone. The command runs at the box's normal OOM standing, not the admin's
+ * (src/lib/oom-shield.mjs).
+ */
 export function scopeArgs(unit: string, s: Pick<RunSettings, "memMaxMb" | "cpus">, argv: string[]): string[] {
-  const props: string[] = [];
+  const props: string[] = ["-p", "OOMPolicy=kill"];
   if (s.memMaxMb) props.push("-p", `MemoryMax=${s.memMaxMb}M`, "-p", "MemorySwapMax=0");
   if (s.cpus) props.push("-p", `CPUQuota=${Math.round(s.cpus * 100)}%`);
-  return ["--user", "--scope", "--collect", `--unit=${unit}`, `--description=Spiridus ${unit}`, ...props, "--", ...argv];
+  return ["--user", "--scope", "--collect", `--unit=${unit}`, `--description=Spiridus ${unit}`, ...props, "--", ...unshielded(argv)];
 }
 
 /** The container a run gets ("spiridus-shop-app-dev"): one per app and script. */
