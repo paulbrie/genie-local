@@ -84,6 +84,8 @@ git("commit", "-q", "-m", "Add the forecast for tomorrow");
 
 const [{ id: projectId }] = await q("insert into projects (slug, path, name) values ($1, $2, $3) returning id", [`portal-e2e-${run}`, dir, "Portal E2E"]);
 const [{ id: otherId }] = await q("insert into projects (slug, path, name) values ($1, $2, $3) returning id", [`portal-e2e-other-${run}`, dir, "Another project"]);
+await q("insert into project_production (project_id, url, notes) values ($1, 'https://weather.example/', '')", [projectId]);
+await q("insert into apps (project_id, slug, path, name, is_git, port, run_isolation) values ($1, '', $2, null, false, 4321, 'process'), ($1, 'docs', $2, 'Docs', false, null, 'process')", [projectId, dir]);
 const [{ id: otherTask }] = await q("insert into tasks (project_id, title, description) values ($1, $2, $3) returning id", [otherId, "Not yours", "secret of another project"]);
 const [{ id: otherFile }] = await q("insert into task_attachments (task_id, name, mime, size, path) values ($1, 'x.png', 'image/png', 1, 'none/x.png') returning id", [otherTask]);
 const [{ id: doneTask }] = await q("insert into tasks (project_id, title, status, done) values ($1, 'Already done', 'done', true) returning id", [projectId]);
@@ -112,6 +114,7 @@ try {
   check("reader: may look and chat, not ask, comment or start", r.body.can?.chat === true && r.body.can.ticket === false && r.body.can.comment === false && r.body.can.start === false);
   r = await call(users.Lead.token, "me");
   check("lead: may do all", r.body.can?.start === true && r.body.can.ticket === true);
+  check("where to see the project: the live site, and each app with a port at its public path", r.body.links?.live === "https://weather.example/" && JSON.stringify(r.body.links.dev) === JSON.stringify([{ name: `portal-e2e-${run}`, url: `/projects/portal-e2e-${run}/` }]), JSON.stringify(r.body.links));
   check("answers aren't cached", (r.headers.get("cache-control") ?? "").includes("no-store"));
   r = await call(users.Reader.token, "memory");
   check("reader: the project's memory, figures only", r.status === 200 && typeof r.body.bytes === "number" && r.body.bytes >= 0 && r.body.peakDayBytes >= r.body.bytes && !("projects" in r.body) && !("groups" in r.body), JSON.stringify(r.body));

@@ -19,7 +19,12 @@ import { cn } from "@/lib/utils";
 
 const TOKEN_KEY = "spiridus-portal-token";
 
-type Me = { user: { name: string; role: string }; project: { name: string }; can: { ticket: boolean; comment: boolean; start: boolean; chat: boolean } };
+type Me = {
+  user: { name: string; role: string };
+  project: { name: string };
+  can: { ticket: boolean; comment: boolean; start: boolean; chat: boolean };
+  links: { live: string | null; dev: { name: string; url: string }[] };
+};
 type Memory = { bytes: number; agentBytes: number; peakDayBytes: number };
 type TicketLine = { id: number; title: string; status: PlainStatus; comments: number; updatedAt: string };
 type FileRef = { id: number; name: string; size: number; image: boolean };
@@ -218,6 +223,32 @@ function useMemory(api: Api): Memory | null {
   return memory;
 }
 
+/** Where the project can be seen: the live site when the owner set one, and its test version(s) on this server. */
+function LinksLine({ links }: { links: Me["links"] }) {
+  if (!links.live && !links.dev.length) return null;
+  const a = (href: string, label: string) => (
+    <a key={href} href={href} target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-2 break-all hover:no-underline">
+      {label}
+    </a>
+  );
+  return (
+    <p className="text-xs text-muted-foreground">
+      {links.live && <>Live: {a(links.live, links.live.replace(/^https?:\/\//, ""))}</>}
+      {links.live && links.dev.length > 0 && " · "}
+      {links.dev.length > 0 && (
+        <>
+          Test version: {links.dev.map((d, i) => (
+            <span key={d.url}>
+              {i > 0 && ", "}
+              {a(d.url, links.dev.length > 1 ? d.name : d.url)}
+            </span>
+          ))}
+        </>
+      )}
+    </p>
+  );
+}
+
 function MemoryLine({ memory }: { memory: Memory | null }) {
   if (!memory) return null;
   const peak = memory.peakDayBytes > memory.bytes * 1.1 ? ` · up to ${formatBytes(memory.peakDayBytes)} today` : "";
@@ -281,7 +312,8 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
       </header>
       <main className="flex min-h-0 flex-1 flex-col px-4 py-4">
         {view.at === "list" && (
-          <div className="mb-4">
+          <div className="mb-4 space-y-1">
+            <LinksLine links={me.links} />
             <MemoryLine memory={memory} />
           </div>
         )}
