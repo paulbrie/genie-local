@@ -711,6 +711,13 @@ server {
     server_name $PUBLIC_HOST _;
     absolute_redirect off;   # relative redirects -> resolve to public https origin
 
+    # Behind the cloud's ingress (a 10.x address), the visitor's address arrives in X-Forwarded-For: taken from
+    # there when the connection is the private network's, so the app (its logins log, the portal's audit and
+    # limits) sees the visitor and not the ingress.
+    set_real_ip_from  10.0.0.0/8;
+    real_ip_header    X-Forwarded-For;
+    real_ip_recursive on;
+
     proxy_http_version 1.1;
     proxy_set_header Host              \$host;
     proxy_set_header X-Real-IP         \$remote_addr;
