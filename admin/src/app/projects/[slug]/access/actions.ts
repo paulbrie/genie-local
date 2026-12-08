@@ -70,9 +70,9 @@ export async function relinkAction(slug: string, id: number): Promise<{ link: st
 
 
 /** What the portal shows besides the requests: the live site's link and log, the test version's link and log. */
-export async function setSharingAction(slug: string, patch: { showLive?: boolean; showDev?: boolean; liveLogs?: boolean; devLogs?: boolean }): Promise<void> {
+export async function setSharingAction(slug: string, patch: { showLive?: boolean; showDev?: boolean; liveLogs?: boolean; devLogs?: boolean; devRestart?: boolean }): Promise<void> {
   const { projectId } = await owner(slug);
-  const parsed = z.object({ showLive: z.boolean().optional(), showDev: z.boolean().optional(), liveLogs: z.boolean().optional(), devLogs: z.boolean().optional() }).parse(patch);
+  const parsed = z.object({ showLive: z.boolean().optional(), showDev: z.boolean().optional(), liveLogs: z.boolean().optional(), devLogs: z.boolean().optional(), devRestart: z.boolean().optional() }).parse(patch);
   await setPortalSharing(projectId, parsed);
   done();
 }

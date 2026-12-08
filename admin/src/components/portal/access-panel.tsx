@@ -15,7 +15,7 @@ import { PORTAL_ROLE_HELP, PORTAL_ROLE_LABELS, PORTAL_ROLES, type PortalRole } f
 
 type User = { id: number; name: string; email: string | null; role: string; createdBy: string | null; createdAt: string; lastSeenAt: string | null; revokedAt: string | null };
 type Audit = { id: number; at: string; action: string; taskId: number | null; detail: string | null; ip: string | null; who: string | null };
-type Sharing = { showLive: boolean; showDev: boolean; liveLogs: boolean; devLogs: boolean };
+type Sharing = { showLive: boolean; showDev: boolean; liveLogs: boolean; devLogs: boolean; devRestart: boolean };
 /** What each switch would show, as things stand: the live URL, the test version's path(s), where live logs come from. */
 type Shown = { live: string | null; dev: string[]; liveLogSources: string[] };
 
@@ -25,6 +25,8 @@ const ACTIONS: Record<string, string> = {
   start: "started an agent",
   chat: "asked the chat",
   message: "wrote to",
+  delete: "deleted their request",
+  restart: "restarted the test version",
   limited: "was slowed down (too many)",
   invited: "Invited",
   role: "Role changed",
@@ -249,6 +251,13 @@ export function AccessPanel({ slug, users, audit, sharing, shown }: { slug: stri
                 key: "devLogs",
                 label: "The test version's log",
                 hint: "The output of the dev run on this server, its last lines. Obvious secrets are masked, but a log can say a lot: for people you trust.",
+              },
+              {
+                key: "devRestart",
+                label: "Let them restart the test version",
+                hint: shown.dev.length
+                  ? "A button on the portal, for the people who can file requests: it stops the dev run, clears its build cache (.next) and starts it again, for when the test version is stuck. A few times an hour each."
+                  : "No app has a port yet (the Scripts tab): there's no dev run to restart.",
               },
             ] as { key: keyof Sharing; label: string; hint: string }[]
           ).map((row) => (

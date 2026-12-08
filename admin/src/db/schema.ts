@@ -621,6 +621,8 @@ export const portalSettings = pgTable("portal_settings", {
   showDev: boolean("show_dev").notNull().default(false),
   liveLogs: boolean("live_logs").notNull().default(false),
   devLogs: boolean("dev_logs").notNull().default(false),
+  // Whether the people who can file requests may restart the test version (clear its build cache, run dev again).
+  devRestart: boolean("dev_restart").notNull().default(false),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

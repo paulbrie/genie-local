@@ -117,9 +117,21 @@ try {
   check("nothing of the project is shown until the owner turns it on", r.body.links?.live === null && r.body.links.dev.length === 0 && r.body.links.logs.live === false && r.body.links.logs.dev === false, JSON.stringify(r.body.links));
   r = await call(users.Lead.token, "logs?which=dev");
   check("…nor its logs (403)", r.status === 403, r.status);
-  await q("insert into portal_settings (project_id, show_live, show_dev, live_logs, dev_logs) values ($1, true, true, true, true)", [projectId]);
+  r = await call(users.Asker.token, "restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  check("…nor may they restart the test version (403)", r.status === 403 && /owner/.test(r.body.error), JSON.stringify(r.body));
+  await q("insert into portal_settings (project_id, show_live, show_dev, live_logs, dev_logs, dev_restart) values ($1, true, true, true, true, true)", [projectId]);
   r = await call(users.Lead.token, "me");
   check("turned on: the live site, each app with a port at its public path, and the logs", r.body.links?.live === "https://weather.example/" && JSON.stringify(r.body.links.dev) === JSON.stringify([{ name: `portal-e2e-${run}`, url: `/projects/portal-e2e-${run}/` }]) && r.body.links.logs.live === true && r.body.links.logs.dev === true, JSON.stringify(r.body.links));
+  check("…and the test version to restart", r.body.can?.restart === true && JSON.stringify(r.body.links.restart) === JSON.stringify([{ name: `portal-e2e-${run}`, app: "" }]), JSON.stringify(r.body.links.restart));
+  r = await call(users.Reader.token, "me");
+  check("reader: may not restart it (the role)", r.body.can?.restart === false);
+  r = await call(users.Reader.token, "restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  check("reader: restart → 403", r.status === 403, r.status);
+  r = await call(users.Asker.token, "restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app: "nope" }) });
+  check("asker: a test version that isn't one → 404", r.status === 404, JSON.stringify(r.body));
+  r = await call(users.Asker.token, "restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  check("asker: this one has no dev run (its folder is outside the projects' root, so nothing is touched) → 409", r.status === 409 && /no dev run/.test(r.body.error), JSON.stringify(r.body));
+  check("…and the owner's log has no restart", !(await q("select 1 from portal_audit where project_id = $1 and action = 'restart'", [projectId])).length);
   const runLog = path.join(process.env.RUN_LOG_ROOT ?? "/tmp/projects", `portal-e2e-${run}-dev.log`);
   writeFileSync(runLog, "ready on :4321\nDATABASE_URL=postgresql://app:s3cret@localhost/db\nGET / 200\n");
   r = await call(users.Reader.token, "logs?which=dev");
@@ -250,6 +262,37 @@ try {
   r = await call(users.Lead.token, `tickets/${busyTask}/start`, { method: "POST" });
   check("lead: a request someone is on → 409", r.status === 409, JSON.stringify(r.body));
   // (a real start launches an agent on the box: not here)
+
+  // --- delete one's own request ---
+  r = await call(users.Asker.token, "tickets", { method: "POST", body: form({ title: "Delete me please", details: "Filed by mistake." }, [{ name: "oops.png", type: "image/png", data: PNG }]) });
+  check("asker: files a request to delete", r.status === 200, JSON.stringify(r.body));
+  const mineTask = r.body.id;
+  madeTasks.push(mineTask);
+  r = await call(users.Asker.token, "tickets?q=Delete%20me");
+  check("asker: the list says which requests are theirs", r.body.tickets?.[0]?.id === mineTask && r.body.tickets[0].mine === true, JSON.stringify(r.body.tickets));
+  r = await call(users.Lead.token, "tickets?q=Delete%20me");
+  check("lead: not theirs", r.body.tickets?.[0]?.mine === false, JSON.stringify(r.body.tickets));
+  r = await call(users.Lead.token, `tickets/${mineTask}`);
+  check("…on the request too", r.body.ticket?.mine === false);
+  r = await call(users.Reader.token, `tickets/${mineTask}`, { method: "DELETE" });
+  check("reader: can't delete (403, the role)", r.status === 403, r.status);
+  r = await call(users.Lead.token, `tickets/${mineTask}`, { method: "DELETE" });
+  check("lead: can't delete someone else's (403)", r.status === 403 && /filed/.test(r.body.error), JSON.stringify(r.body));
+  r = await call(users.Asker.token, `tickets/${busyTask}`, { method: "DELETE" });
+  check("asker: not someone else's either, even one being built", r.status === 403, r.status);
+  await q("update tasks set status = 'in_progress', assignee = 'portal-e2e-x' where id = $1", [mineTask]);
+  r = await call(users.Asker.token, `tickets/${mineTask}`, { method: "DELETE" });
+  check("asker: not their own while someone is on it (409)", r.status === 409 && /working on it/.test(r.body.error), JSON.stringify(r.body));
+  await q("update tasks set status = 'open', assignee = null where id = $1", [mineTask]);
+  const mineFile = (await q("select id from task_attachments where task_id = $1", [mineTask]))[0]?.id;
+  r = await call(users.Asker.token, `tickets/${mineTask}`, { method: "DELETE" });
+  check("asker: deletes their own request", r.status === 200 && r.body.ok === true, JSON.stringify(r.body));
+  r = await call(users.Asker.token, `tickets/${mineTask}`);
+  check("…and it's gone (404)", r.status === 404, r.status);
+  check("…with its file", mineFile !== undefined && !(await q("select 1 from task_attachments where id = $1", [mineFile])).length && !existsSync(path.join(ATTACHMENTS, String(mineTask))));
+  check("…noted in the owner's log", (await q("select detail from portal_audit where project_id = $1 and action = 'delete' and task_id = $2", [projectId, mineTask]))[0]?.detail === "Delete me please");
+  r = await call(users.Asker.token, `tickets/${mineTask}`, { method: "DELETE" });
+  check("deleting it again → 404", r.status === 404, r.status);
 
   // --- chat ---
   if (flag("--chat")) {

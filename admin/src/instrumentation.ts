@@ -25,6 +25,12 @@ export async function register() {
     const { startRailwayCollector } = await import("./lib/railway-collector");
     startRailwayCollector();
   }
+  // The progress note on the requests that came from the portal, from the screens of the agents on them, every half
+  // minute (src/lib/portal/progress.ts): the live admin's, the one whose terminals the agents run in.
+  if (process.env.NODE_ENV === "production" || process.env.PORTAL_PROGRESS_ON_DEV === "1") {
+    const { startPortalProgress } = await import("./lib/portal/progress");
+    startPortalProgress();
+  }
   if (process.env.NODE_ENV !== "production" && process.env.SLACK_ON_DEV !== "1") return;
   // Should ws ever be bundled again (next.config.ts), its bufferutil stub would break every frame the bot sends:
   // this makes ws skip bufferutil altogether. Read when ws loads, so before the import.

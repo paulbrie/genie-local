@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Loader2, Paperclip, Play, Plus, ScrollText, Search, Send, Users, X } from "lucide-react";
+import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Loader2, Paperclip, Play, Plus, RotateCw, ScrollText, Search, Send, Trash2, Users, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Wisp } from "@/components/brand/wisp";
@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { BASE_PATH } from "@/lib/config";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
 import { PLAIN_STATUS_LABELS, type PlainStatus, PORTAL_TOKEN_RE } from "@/lib/portal/core";
+import { progressLines } from "@/lib/portal/progress-core";
 import { cn } from "@/lib/utils";
 
 // The project portal's page (/portal): what someone outside the server sees of a project. Requests (the project's
@@ -23,14 +24,14 @@ const TOKEN_KEY = "spiridus-portal-token";
 type Me = {
   user: { name: string; role: string };
   project: { name: string };
-  can: { ticket: boolean; comment: boolean; start: boolean; chat: boolean };
-  links: { live: string | null; dev: { name: string; url: string }[]; logs: { live: boolean; dev: boolean } };
+  can: { ticket: boolean; comment: boolean; start: boolean; chat: boolean; delete: boolean; restart: boolean };
+  links: { live: string | null; dev: { name: string; url: string }[]; logs: { live: boolean; dev: boolean }; restart: { name: string; app: string }[] };
 };
 type Log = { which: "live" | "dev"; source: string | null; lines: string[]; at: number };
 type Person = { id: number; name: string; role: string; lastSeenAt: string | null; unread: number };
 type Thread = { with: { id: number; name: string }; messages: { id: number; mine: boolean; body: string; at: string }[] };
 type Memory = { bytes: number; agentBytes: number; peakDayBytes: number };
-type TicketLine = { id: number; title: string; status: PlainStatus; comments: number; updatedAt: string };
+type TicketLine = { id: number; title: string; status: PlainStatus; comments: number; mine: boolean; updatedAt: string };
 type TicketPage = { tickets: TicketLine[]; total: number; page: number; perPage: number; q: string };
 type FileRef = { id: number; name: string; size: number; image: boolean };
 type Ticket = {
@@ -38,9 +39,11 @@ type Ticket = {
   title: string;
   description: string | null;
   status: PlainStatus;
+  /** Filed by this person, from the portal: theirs to delete. */
+  mine: boolean;
   createdAt: string;
   files: FileRef[];
-  comments: { id: number; who: string; mine: boolean; body: string; at: string; files: FileRef[] }[];
+  comments: { id: number; who: string; mine: boolean; progress: boolean; body: string; at: string; files: FileRef[] }[];
 };
 /** The page the person is on, handed over by the extension's side panel. */
 type PageShot = { url: string; title: string; screenshot: File | null };
@@ -262,6 +265,39 @@ function LinksLine({ links }: { links: Me["links"] }) {
   );
 }
 
+/**
+ * Restart the test version (where the owner turned it on, src/lib/portal/restart.ts): one button for the one app,
+ * or one per app; a confirmation first, since whoever is trying it out loses it for a minute.
+ */
+function RestartLine({ api, apps }: { api: Api; apps: { name: string; app: string }[] }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const restart = async (a: { name: string; app: string }) => {
+    if (!confirm(`Restart the test version${apps.length > 1 ? ` (${a.name})` : ""}? It will be unavailable for a minute while it starts again.`)) return;
+    setBusy(a.app);
+    setNote(null);
+    try {
+      await api("restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(apps.length > 1 ? { app: a.app } : {}) });
+      setNote("Restarting: give it a minute, then reload the test version.");
+    } catch (e) {
+      setNote((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      {apps.map((a) => (
+        <button key={a.app} type="button" className="inline-flex items-center gap-1 font-medium text-primary underline-offset-2 hover:underline disabled:opacity-60" disabled={busy !== null} onClick={() => void restart(a)} title="Stops the test version, clears its build cache and starts it again">
+          {busy === a.app ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCw className="size-3.5" />}
+          Restart the test version{apps.length > 1 ? ` (${a.name})` : ""}
+        </button>
+      ))}
+      {note && <span>{note}</span>}
+    </p>
+  );
+}
+
 function MemoryLine({ memory }: { memory: Memory | null }) {
   if (!memory) return null;
   const peak = memory.peakDayBytes > memory.bytes * 1.1 ? ` · up to ${formatBytes(memory.peakDayBytes)} today` : "";
@@ -355,11 +391,12 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
           <div className="mb-4 space-y-1">
             <LinksLine links={me.links} />
             <MemoryLine memory={memory} />
+            {me.can.restart && <RestartLine api={api} apps={me.links.restart} />}
           </div>
         )}
-        {view.at === "list" && <TicketList api={api} canStart={me.can.start} onOpen={(id) => setView({ at: "ticket", id })} />}
+        {view.at === "list" && <TicketList api={api} canStart={me.can.start} canDelete={me.can.delete} onOpen={(id) => setView({ at: "ticket", id })} />}
         {view.at === "new" && <NewRequest key={view.page?.url ?? ""} api={api} page={view.page} onDone={(id) => setView({ at: "ticket", id })} />}
-        {view.at === "ticket" && <TicketView api={api} id={view.id} me={me} />}
+        {view.at === "ticket" && <TicketView api={api} id={view.id} me={me} onDeleted={() => setView({ at: "list" })} />}
         {view.at === "logs" && <Logs api={api} shared={me.links.logs} />}
         {view.at === "people" && <People people={people ?? []} onOpen={(p) => setView({ at: "message", id: p.id, name: p.name })} />}
         {view.at === "message" && <Thread api={api} withId={view.id} name={view.name} />}
@@ -377,9 +414,9 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
 }
 
 /** A row's right-click menu: where it was opened, for which request. */
-type RowMenu = { id: number; status: PlainStatus; x: number; y: number };
+type RowMenu = { id: number; status: PlainStatus; mine: boolean; x: number; y: number };
 
-function TicketList({ api, canStart, onOpen }: { api: Api; canStart: boolean; onOpen: (id: number) => void }) {
+function TicketList({ api, canStart, canDelete, onOpen }: { api: Api; canStart: boolean; canDelete: boolean; onOpen: (id: number) => void }) {
   const [result, setResult] = useState<TicketPage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<RowMenu | null>(null);
@@ -439,6 +476,19 @@ function TicketList({ api, canStart, onOpen }: { api: Api; canStart: boolean; on
     }
   };
   const startable = (t: { status: PlainStatus }) => canStart && t.status === "requested";
+  // (one's own request, while nobody is on it: the route refuses the rest)
+  const deletable = (t: { status: PlainStatus; mine: boolean }) => canDelete && t.mine && t.status !== "building";
+  const remove = async (id: number) => {
+    setMenu(null);
+    if (!confirm("Delete this request, with its messages and files? This can't be undone.")) return;
+    setError(null);
+    try {
+      await api(`tickets/${id}`, { method: "DELETE" });
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
   const groups: PlainStatus[] = ["building", "requested", "done"];
   const pages = result ? Math.max(1, Math.ceil(result.total / result.perPage)) : 1;
@@ -476,7 +526,7 @@ function TicketList({ api, canStart, onOpen }: { api: Api; canStart: boolean; on
                   className="flex items-center gap-2 pr-3 hover:bg-muted/50"
                   onContextMenu={(e) => {
                     e.preventDefault();
-                    setMenu({ id: t.id, status: t.status, x: e.clientX, y: e.clientY });
+                    setMenu({ id: t.id, status: t.status, mine: t.mine, x: e.clientX, y: e.clientY });
                   }}
                 >
                   <button type="button" onClick={() => onOpen(t.id)} className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left">
@@ -528,6 +578,11 @@ function TicketList({ api, canStart, onOpen }: { api: Api; canStart: boolean; on
           {startable(menu) && (
             <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted" onClick={() => start(menu.id)}>
               <Play className="size-4" /> Start work on it
+            </button>
+          )}
+          {deletable(menu) && (
+            <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-destructive hover:bg-muted" onClick={() => void remove(menu.id)}>
+              <Trash2 className="size-4" /> Delete it
             </button>
           )}
         </div>
@@ -658,7 +713,7 @@ function Files({ api, files }: { api: Api; files: FileRef[] }) {
   );
 }
 
-function TicketView({ api, id, me }: { api: Api; id: number; me: Me }) {
+function TicketView({ api, id, me, onDeleted }: { api: Api; id: number; me: Me; onDeleted: () => void }) {
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [body, setBody] = useState("");
@@ -725,17 +780,39 @@ function TicketView({ api, id, me }: { api: Api; id: number; me: Me }) {
           <Button size="sm" disabled={busy} onClick={() => act(() => api(`tickets/${id}/start`, { method: "POST" }))}>Start work on it</Button>
         </div>
       )}
+      {me.can.delete && ticket.mine && ticket.status !== "building" && (
+        <p className="text-right">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:text-destructive hover:underline"
+            disabled={busy}
+            onClick={() => {
+              if (!confirm("Delete this request, with its messages and files? This can't be undone.")) return;
+              void act(async () => {
+                await api(`tickets/${id}`, { method: "DELETE" });
+                onDeleted();
+              });
+            }}
+          >
+            <Trash2 className="size-3.5" /> Delete this request
+          </button>
+        </p>
+      )}
 
       <section className="space-y-3">
-        {ticket.comments.map((c) => (
-          <div key={c.id} className={cn("rounded-lg border p-3", c.mine && "bg-muted/40")}>
-            <p className="mb-1 text-xs text-muted-foreground">
-              <span className="font-semibold text-foreground">{c.who}</span> · {formatRelativeTime(c.at)}
-            </p>
-            <div className="text-sm"><Markdown source={c.body} /></div>
-            <Files api={api} files={c.files} />
-          </div>
-        ))}
+        {ticket.comments.map((c) =>
+          c.progress ? (
+            <Progress key={c.id} body={c.body} live={ticket.status === "building"} />
+          ) : (
+            <div key={c.id} className={cn("rounded-lg border p-3", c.mine && "bg-muted/40")}>
+              <p className="mb-1 text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">{c.who}</span> · {formatRelativeTime(c.at)}
+              </p>
+              <div className="text-sm"><Markdown source={c.body} /></div>
+              <Files api={api} files={c.files} />
+            </div>
+          ),
+        )}
       </section>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
@@ -750,6 +827,40 @@ function TicketView({ api, id, me }: { api: Api; id: number; me: Me }) {
           </div>
         </form>
       )}
+    </div>
+  );
+}
+
+/**
+ * The request's progress (the note the admin keeps up to date every half minute while an agent is on it,
+ * src/lib/portal/progress.ts): a line per step with when it began, the latest first; the one under way is marked while
+ * the request is being built.
+ */
+function Progress({ body, live }: { body: string; live: boolean }) {
+  const lines = progressLines(body);
+  if (!lines.length) return null;
+  const latest = lines[lines.length - 1];
+  const since = latest.to ?? latest.from;
+  const at = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const day = (iso: string) => new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
+  const startDay = day(lines[0].from);
+  return (
+    <div className="rounded-lg border border-dashed p-3" aria-live="polite">
+      <p className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+        {live && <span className="size-2 animate-pulse rounded-full bg-emerald-500" aria-hidden />}
+        <span className="font-semibold text-foreground">Progress</span>
+        <span>· {live ? `brought up to date ${formatRelativeTime(since)}` : `${startDay}, ${at(lines[0].from)} to ${at(since)}`}</span>
+      </p>
+      <ol className="space-y-1 text-sm">
+        {[...lines].reverse().map((l, i) => (
+          <li key={`${l.from}-${i}`} className={cn("flex gap-2", i > 0 && "text-muted-foreground")}>
+            <span className="shrink-0 tabular-nums text-xs leading-5 text-muted-foreground" title={day(l.from) !== startDay ? day(l.from) : undefined}>
+              {at(l.from)}
+            </span>
+            <span className="min-w-0 break-words">{l.text}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

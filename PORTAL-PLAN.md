@@ -49,8 +49,16 @@ the link stops at once, checked in a browser. Shipping needs `admin-ctl deploy -
 | `POST tickets/[id]/start` | delegate | a new agent on the ticket, 2 at most per project |
 | `POST chat` | read | Claude with **no tools**, fed the README, tickets and recent changes only, so no file (`.env`) can leak |
 | `GET files/[id]` | read | a ticket's attachments |
+| `DELETE tickets/[id]` | ticket | one's own request (its note names them), unless someone is building it |
+| `POST restart` | ticket | the test version: stop its dev run, clear `.next`, start it again; only where the owner's switch is on (`src/lib/portal/restart.ts`) |
 
 Guards: per-user rate limits per action, a bad-token limit per address, every action in the audit log.
+
+Progress for the outside user: while an agent is on a request that came from the portal, the live admin reads the
+agent's screen every half minute and keeps one comment on the ticket up to date (author `progress`,
+`src/lib/portal/progress.ts`, the words in `progress-core.ts`: the last tool call in plain words, or the first
+sentence of the agent's own words, masked; a line per step, the step that goes on one line). The portal draws it as
+the request's progress, the owner sees it on the ticket; a finished ticket gets a last line.
 
 Done: typecheck and lint clean; `scripts/portal-e2e.mjs` (run it against a test instance: `--chat` asks the chat,
 `--limits` spends an address's allowances) covers wrong / revoked / relinked tokens, an archived project, each role,

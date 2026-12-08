@@ -11,8 +11,9 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { taskAttachments, taskComments, tasks } from "@/db/schema";
 
-import { authorLabel, isDelegationNote, plainStatus, portalAuthor, withoutPortalNote } from "./core";
+import { authorLabel, filedBy, filedByLike, isDelegationNote, plainStatus, portalAuthor, withoutPortalNote } from "./core";
 import { PortalError, type PortalSession } from "./db";
+import { isProgressNote } from "./progress-core";
 
 const run = promisify(execFile);
 const noStore = { "Cache-Control": "no-store" };
@@ -53,8 +54,9 @@ export async function portalTickets(s: PortalSession, opts: { q?: string; page?:
   const where = needle ? and(eq(tasks.projectId, s.project.id), or(ilike(tasks.title, needle), ilike(tasks.description, needle))) : eq(tasks.projectId, s.project.id);
   // Spelled out: in a field of a one-table select, drizzle renders `${tasks.id}` as a bare "id", which inside the
   // subquery is the comment's own id (every ticket then had one comment, and never a latest one).
-  // (less the admin's delegation notes, which stay on this side: isDelegationNote)
-  const theirComments = `task_comments c where c.task_id = "tasks"."id" and not (c.author = 'user' and c.body like 'Delegated to %')`;
+  // (less the admin's delegation notes, which stay on this side: isDelegationNote; and the progress note, shown
+  // apart from the messages: isProgressNote)
+  const theirComments = `task_comments c where c.task_id = "tasks"."id" and not (c.author = 'user' and c.body like 'Delegated to %') and c.author <> 'progress'`;
   const activity = sql<string>`greatest("tasks"."updated_at", coalesce((select max(c.created_at) from ${sql.raw(theirComments)}), "tasks"."updated_at"))`;
   const [rows, [{ total }]] = await Promise.all([
     db
@@ -66,6 +68,8 @@ export async function portalTickets(s: PortalSession, opts: { q?: string; page?:
         createdAt: tasks.createdAt,
         updatedAt: activity,
         comments: sql<number>`(select count(*)::int from ${sql.raw(theirComments)})`,
+        // (filed by this person, from the portal: theirs to delete)
+        mine: sql<boolean>`coalesce("tasks"."description" like ${filedByLike(s.user.name)}, false)`,
       })
       .from(tasks)
       .where(where)
@@ -75,7 +79,7 @@ export async function portalTickets(s: PortalSession, opts: { q?: string; page?:
     db.select({ total: sql<number>`count(*)::int` }).from(tasks).where(where),
   ]);
   return {
-    tickets: rows.map((t) => ({ id: t.id, title: t.title, status: plainStatus(t), comments: t.comments, createdAt: t.createdAt, updatedAt: new Date(t.updatedAt) })),
+    tickets: rows.map((t) => ({ id: t.id, title: t.title, status: plainStatus(t), comments: t.comments, mine: t.mine, createdAt: t.createdAt, updatedAt: new Date(t.updatedAt) })),
     total,
     page,
     perPage: TICKETS_PER_PAGE,
@@ -104,6 +108,7 @@ export async function portalTicket(s: PortalSession, id: number) {
     title: task.title,
     description: withoutPortalNote(task.description),
     status: plainStatus(task),
+    mine: filedBy(task.description, s.user.name),
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     files: files.filter((f) => f.commentId == null).map(file),
@@ -111,6 +116,8 @@ export async function portalTicket(s: PortalSession, id: number) {
       id: c.id,
       who: c.author === me ? "You" : authorLabel(c.author, "The team"),
       mine: c.author === me,
+      // (the progress note, progress-core.ts: the page draws its lines as the request's progress)
+      progress: isProgressNote(c),
       body: c.body,
       at: c.createdAt,
       files: files.filter((f) => f.commentId === c.id).map(file),
@@ -134,7 +141,7 @@ export async function chatMaterial(s: PortalSession) {
       .from(taskComments)
       .where(inArray(taskComments.taskId, ids))
       .orderBy(asc(taskComments.createdAt), asc(taskComments.id));
-    for (const c of cs) if (!isDelegationNote({ author: c.author, body: c.body })) last.set(c.taskId, c.body);
+    for (const c of cs) if (!isDelegationNote({ author: c.author, body: c.body }) && !isProgressNote(c)) last.set(c.taskId, c.body);
   }
   let readme = "";
   for (const name of ["README.md", "README.MD", "readme.md"]) {

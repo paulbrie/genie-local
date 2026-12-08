@@ -1,0 +1,1 @@
+ALTER TABLE "portal_settings" ADD COLUMN "dev_restart" boolean DEFAULT false NOT NULL;

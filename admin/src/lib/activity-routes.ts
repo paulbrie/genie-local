@@ -145,6 +145,7 @@ export const API_ROUTES = [
   "/api/portal/memory",
   "/api/portal/messages",
   "/api/portal/people",
+  "/api/portal/restart",
   "/api/portal/tickets",
   "/api/portal/tickets/[id]",
   "/api/portal/tickets/[id]/comments",

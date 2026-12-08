@@ -108,9 +108,11 @@ export function TaskComments({
                         ? "font-semibold text-orange-600 dark:text-orange-400"
                         : c.author.startsWith("portal:")
                           ? "font-semibold text-sky-600 dark:text-sky-400"
-                          : "font-semibold"
+                          : c.author === "progress"
+                            ? "font-semibold text-muted-foreground"
+                            : "font-semibold"
                     }
-                    title={c.author.startsWith("portal:") ? "An outside user, through the project portal" : undefined}
+                    title={c.author.startsWith("portal:") ? "An outside user, through the project portal" : c.author === "progress" ? "Kept up to date by the admin from the agent's screen, for the portal" : undefined}
                   >
                     {authorLabel(c.author)}
                   </span>

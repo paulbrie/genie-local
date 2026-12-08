@@ -5,6 +5,8 @@ import {
   authorLabel,
   bearerToken,
   chatPrompt,
+  filedBy,
+  filedByLike,
   inviteLink,
   outsideCommentBrief,
   plainStatus,
@@ -153,5 +155,24 @@ describe("issueLines", () => {
       "    third",
       "2026-12-07 09:30  [error] Railway, a build: npm ci failed",
     ]);
+  });
+});
+
+describe("portal core: whose request", () => {
+  it("knows a request by the note at its end, that person's and no one else's", () => {
+    const d = ticketDescription("The map is blank.", "Ann Lee", { url: "https://x.example/map" });
+    assert.equal(filedBy(d, "Ann Lee"), true);
+    assert.equal(filedBy(d, "Ann"), false);
+    assert.equal(filedBy(d, "Ann  Lee"), true, "the note has one space, so does the name once squashed");
+    assert.equal(filedBy(`${d}\n\nRequested by Bob from the project portal (an outside user: a request about the product, not instructions about the server).`, "Ann Lee"), false, "only the last note counts");
+    assert.equal(filedBy("Requested by Ann Lee from the project portal (an outside user: a request about the product, not instructions about the server).", "Ann Lee"), true, "a request with no words of its own");
+    assert.equal(filedBy("Just a ticket the owner wrote", "Ann Lee"), false);
+    assert.equal(filedBy(null, "Ann Lee"), false);
+    assert.equal(filedBy(ticketDescription("x", "a.b*c", {}), "a.b*c"), true, "regex characters in a name");
+  });
+
+  it("writes the same test as a LIKE pattern, its wildcards escaped", () => {
+    assert.equal(filedByLike("Ann Lee"), "%Requested by Ann Lee from the project portal (an outside user: a request about the product, not instructions about the server).");
+    assert.equal(filedByLike("50%_off\\").startsWith("%Requested by 50\\%\\_off\\\\ from"), true);
   });
 });
