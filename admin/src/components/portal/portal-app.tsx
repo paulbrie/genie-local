@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowLeft, Camera, Loader2, Paperclip, Play, Plus, ScrollText, Send, Users, X } from "lucide-react";
+import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Loader2, Paperclip, Play, Plus, ScrollText, Search, Send, Users, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { Wisp } from "@/components/brand/wisp";
 import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,6 +31,7 @@ type Person = { id: number; name: string; role: string; lastSeenAt: string | nul
 type Thread = { with: { id: number; name: string }; messages: { id: number; mine: boolean; body: string; at: string }[] };
 type Memory = { bytes: number; agentBytes: number; peakDayBytes: number };
 type TicketLine = { id: number; title: string; status: PlainStatus; comments: number; updatedAt: string };
+type TicketPage = { tickets: TicketLine[]; total: number; page: number; perPage: number; q: string };
 type FileRef = { id: number; name: string; size: number; image: boolean };
 type Ticket = {
   id: number;
@@ -331,7 +333,7 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
           <h1 className="truncate text-base font-semibold">{me.project.name}</h1>
           <p className="truncate text-xs text-muted-foreground">{me.user.name} · {me.user.role}</p>
         </div>
-        {view.at === "list" && people && people.length > 0 && (
+        {view.at === "list" && (
           <Button variant="outline" size="sm" onClick={() => setView({ at: "people" })} title="The others on this project: write to them">
             <Users className="size-4" /> People
             {unread > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground">{unread}</span>}
@@ -378,17 +380,29 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
 type RowMenu = { id: number; status: PlainStatus; x: number; y: number };
 
 function TicketList({ api, canStart, onOpen }: { api: Api; canStart: boolean; onOpen: (id: number) => void }) {
-  const [tickets, setTickets] = useState<TicketLine[] | null>(null);
+  const [result, setResult] = useState<TicketPage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<RowMenu | null>(null);
   const [starting, setStarting] = useState<number | null>(null);
+  // what's typed, and what's searched (the typing settled for 300 ms); a new search starts at page 1
+  const [typed, setTyped] = useState("");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQ(typed.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [typed]);
   const load = useCallback(
     () =>
-      api<{ tickets: TicketLine[] }>("tickets")
-        .then((r) => (setTickets(r.tickets), setError(null)))
+      api<TicketPage>(`tickets?page=${page}&q=${encodeURIComponent(q)}`)
+        .then((r) => (setResult(r), setError(null)))
         .catch((e: Error) => setError(e.message)),
-    [api],
+    [api, page, q],
   );
+  const tickets = result?.tickets ?? null;
   useEffect(() => {
     void load();
     // (only while the page shows)
@@ -426,11 +440,26 @@ function TicketList({ api, canStart, onOpen }: { api: Api; canStart: boolean; on
   };
   const startable = (t: { status: PlainStatus }) => canStart && t.status === "requested";
 
-  if (!tickets) return error ? <p className="text-sm text-destructive">{error}</p> : <Loader2 className="mx-auto mt-10 size-5 animate-spin text-muted-foreground" />;
-  if (!tickets.length) return <p className="mt-10 text-center text-sm text-muted-foreground">Nothing has been asked for yet.</p>;
   const groups: PlainStatus[] = ["building", "requested", "done"];
+  const pages = result ? Math.max(1, Math.ceil(result.total / result.perPage)) : 1;
+  const search = (
+    <div className="relative">
+      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search the requests" aria-label="Search the requests" className="pl-8" maxLength={200} />
+    </div>
+  );
+  if (!tickets) return <div className="space-y-6">{search}{error ? <p className="text-sm text-destructive">{error}</p> : <Loader2 className="mx-auto mt-10 size-5 animate-spin text-muted-foreground" />}</div>;
+  if (!tickets.length) {
+    return (
+      <div className="space-y-6">
+        {search}
+        <p className="mt-10 text-center text-sm text-muted-foreground">{q ? `Nothing matches "${q}".` : "Nothing has been asked for yet."}</p>
+      </div>
+    );
+  }
   return (
     <div className="space-y-6">
+      {search}
       {error && <p className="text-sm text-destructive">{error}</p>}
       {groups.map((g) => {
         const rows = tickets.filter((t) => t.status === g);
@@ -471,6 +500,21 @@ function TicketList({ api, canStart, onOpen }: { api: Api; canStart: boolean; on
           </section>
         );
       })}
+      {result && result.total > result.perPage && (
+        <nav className="flex items-center justify-between text-xs text-muted-foreground" aria-label="Pages">
+          <span>
+            {(result.page - 1) * result.perPage + 1}–{Math.min(result.page * result.perPage, result.total)} of {result.total}
+          </span>
+          <span className="flex items-center gap-1">
+            <Button size="sm" variant="outline" disabled={result.page <= 1} onClick={() => setPage(result.page - 1)} aria-label="Previous page">
+              <ChevronLeft className="size-4" /> Previous
+            </Button>
+            <Button size="sm" variant="outline" disabled={result.page >= pages} onClick={() => setPage(result.page + 1)} aria-label="Next page">
+              Next <ChevronRight className="size-4" />
+            </Button>
+          </span>
+        </nav>
+      )}
       {menu && (
         <div
           role="menu"
@@ -716,6 +760,9 @@ function TicketView({ api, id, me }: { api: Api; id: number; me: Me }) {
  */
 function AskBubble({ api, project }: { api: Api; project: string }) {
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // as the admin's own: blinking at rest, flickering while it works, looking up when open
+  const motion = busy ? "flicker" : open ? "look" : "blink";
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
@@ -731,15 +778,14 @@ function AskBubble({ api, project }: { api: Api; project: string }) {
         className="fixed right-4 bottom-20 z-30 flex h-[min(70dvh,560px)] w-[min(420px,calc(100vw-2rem))] flex-col rounded-xl border bg-background shadow-xl"
       >
         <div className="flex items-center gap-2 border-b px-3 py-2">
-          {/* eslint-disable-next-line @next/next/no-img-element -- the app's own icon, as the manifest serves it */}
-          <img src={`${BASE_PATH}/icon.svg`} alt="" className="size-5" />
+          <Wisp size={22} motion={motion} title="" />
           <span className="min-w-0 flex-1 truncate text-sm font-semibold">Ask about {project}</span>
           <Button variant="ghost" size="icon" className="size-7" aria-label="Close the chat" onClick={() => setOpen(false)}>
             <X className="size-4" />
           </Button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3">
-          <Chat api={api} project={project} active={open} />
+          <Chat api={api} project={project} active={open} onBusy={setBusy} />
         </div>
       </div>
       <button
@@ -750,14 +796,13 @@ function AskBubble({ api, project }: { api: Api; project: string }) {
         onClick={() => setOpen((o) => !o)}
         className="fixed right-4 bottom-4 z-30 flex size-14 items-center justify-center rounded-full border bg-background shadow-lg transition hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {/* eslint-disable-next-line @next/next/no-img-element -- the app's own icon */}
-        <img src={`${BASE_PATH}/icon.svg`} alt="" className="size-8" />
+        <Wisp size={34} motion={motion} title="" />
       </button>
     </>
   );
 }
 
-function Chat({ api, project, active }: { api: Api; project: string; active: boolean }) {
+function Chat({ api, project, active, onBusy }: { api: Api; project: string; active: boolean; onBusy?: (busy: boolean) => void }) {
   const [messages, setMessages] = useState<{ role: "user" | "assistant"; text: string }[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -779,6 +824,7 @@ function Chat({ api, project, active }: { api: Api; project: string; active: boo
     setMessages([...history, { role: "user", text: question }]);
     setText("");
     setBusy(true);
+    onBusy?.(true);
     let answer: string;
     try {
       answer = (await api<{ answer: string }>("chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, history }) })).answer;
@@ -787,6 +833,7 @@ function Chat({ api, project, active }: { api: Api; project: string; active: boo
     }
     setMessages((m) => [...m, { role: "assistant", text: answer }]);
     setBusy(false);
+    onBusy?.(false);
   };
 
   return (

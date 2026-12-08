@@ -21,11 +21,12 @@ function filesOf(form: FormData): File[] {
   return files;
 }
 
-/** The project's requests. */
+/** A page of the project's requests (`?page=`), those matching `?q=` when given. */
 export const GET = (req: Request) =>
   portalRoute(async () => {
     const s = await portalSession(req, "view");
-    return { tickets: await portalTickets(s) };
+    const url = new URL(req.url);
+    return await portalTickets(s, { q: url.searchParams.get("q") ?? "", page: Number(url.searchParams.get("page") ?? 1) || 1 });
   });
 
 /**

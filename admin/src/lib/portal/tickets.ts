@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 import { db } from "@/db";
@@ -39,40 +39,48 @@ export function ticketId(raw: string): number {
   return id;
 }
 
-/** The project's tickets as an outside user sees them: newest activity first. */
-export async function portalTickets(s: PortalSession) {
-  const rows = await db
-    .select({
-      id: tasks.id,
-      title: tasks.title,
-      status: tasks.status,
-      assignee: tasks.assignee,
-      createdAt: tasks.createdAt,
-      updatedAt: tasks.updatedAt,
-      // Spelled out: in a field of a one-table select, drizzle renders `${tasks.id}` as a bare "id", which inside the
-      // subquery is the comment's own id (every ticket then had one comment, and never a latest one).
-      // (less the admin's delegation notes, which stay on this side: isDelegationNote)
-      comments: sql<number>`(select count(*)::int from task_comments c where c.task_id = "tasks"."id" and not (c.author = 'user' and c.body like 'Delegated to %'))`,
-      lastCommentAt: sql<string | null>`(select max(c.created_at) from task_comments c where c.task_id = "tasks"."id" and not (c.author = 'user' and c.body like 'Delegated to %'))`,
-    })
-    .from(tasks)
-    .where(eq(tasks.projectId, s.project.id))
-    .orderBy(desc(tasks.updatedAt))
-    .limit(300);
-  return rows
-    .map((t) => {
-      const last = t.lastCommentAt ? new Date(t.lastCommentAt) : null;
-      return {
-        id: t.id,
-        title: t.title,
-        status: plainStatus(t),
-        comments: t.comments,
-        createdAt: t.createdAt,
-        updatedAt: last && last > t.updatedAt ? last : t.updatedAt,
-      };
-    })
-    // a comment is activity too: the ticket's row only moves when the ticket itself changes
-    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+export const TICKETS_PER_PAGE = 20;
+
+/**
+ * A page of the project's tickets as an outside user sees them, newest activity first (a comment is activity too),
+ * and how many there are; with `q`, those whose title or text has it (case doesn't matter).
+ */
+export async function portalTickets(s: PortalSession, opts: { q?: string; page?: number } = {}) {
+  const page = Math.max(1, Math.floor(opts.page ?? 1));
+  const q = (opts.q ?? "").trim().slice(0, 200);
+  // (`%` and `_` in the search are letters, not wildcards)
+  const needle = q ? `%${q.replace(/[\\%_]/g, "\\$&")}%` : null;
+  const where = needle ? and(eq(tasks.projectId, s.project.id), or(ilike(tasks.title, needle), ilike(tasks.description, needle))) : eq(tasks.projectId, s.project.id);
+  // Spelled out: in a field of a one-table select, drizzle renders `${tasks.id}` as a bare "id", which inside the
+  // subquery is the comment's own id (every ticket then had one comment, and never a latest one).
+  // (less the admin's delegation notes, which stay on this side: isDelegationNote)
+  const theirComments = `task_comments c where c.task_id = "tasks"."id" and not (c.author = 'user' and c.body like 'Delegated to %')`;
+  const activity = sql<string>`greatest("tasks"."updated_at", coalesce((select max(c.created_at) from ${sql.raw(theirComments)}), "tasks"."updated_at"))`;
+  const [rows, [{ total }]] = await Promise.all([
+    db
+      .select({
+        id: tasks.id,
+        title: tasks.title,
+        status: tasks.status,
+        assignee: tasks.assignee,
+        createdAt: tasks.createdAt,
+        updatedAt: activity,
+        comments: sql<number>`(select count(*)::int from ${sql.raw(theirComments)})`,
+      })
+      .from(tasks)
+      .where(where)
+      .orderBy(desc(activity), desc(tasks.id))
+      .limit(TICKETS_PER_PAGE)
+      .offset((page - 1) * TICKETS_PER_PAGE),
+    db.select({ total: sql<number>`count(*)::int` }).from(tasks).where(where),
+  ]);
+  return {
+    tickets: rows.map((t) => ({ id: t.id, title: t.title, status: plainStatus(t), comments: t.comments, createdAt: t.createdAt, updatedAt: new Date(t.updatedAt) })),
+    total,
+    page,
+    perPage: TICKETS_PER_PAGE,
+    q,
+  };
 }
 
 /** The ticket's row if it is in the session's project, or 404. */

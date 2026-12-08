@@ -139,7 +139,7 @@ try {
 
   // --- requests ---
   r = await call(users.Reader.token, "tickets");
-  check("reader: lists the project's requests in plain status", r.status === 200 && r.body.tickets.length === 2 && r.body.tickets.every((t) => ["requested", "building", "done"].includes(t.status)), JSON.stringify(r.body).slice(0, 200));
+  check("reader: lists the project's requests in plain status, with the count", r.status === 200 && r.body.tickets.length === 2 && r.body.total === 2 && r.body.page === 1 && r.body.tickets.every((t) => ["requested", "building", "done"].includes(t.status)), JSON.stringify(r.body).slice(0, 200));
   check("…with no assignee, claim or column", !JSON.stringify(r.body).match(/assignee|claimed|position|portal-e2e-x/));
   r = await call(users.Reader.token, "tickets", { method: "POST", body: form({ title: "nope" }) });
   check("reader: can't file a request (403)", r.status === 403, r.status);
@@ -224,6 +224,23 @@ try {
   check("stored as portal:<name>", authors[0] === "portal:Asker" && authors[1] === "portal:Lead", authors.join());
   r = await call(users.Reader.token, "tickets");
   check("the list counts messages and sorts by the latest", r.body.tickets[0].id === t1 && r.body.tickets[0].comments === 4, JSON.stringify(r.body.tickets[0]));
+  // pages, and a search
+  const many = [];
+  for (let i = 1; i <= 23; i++) many.push(`($1, 'Filler request ${i}', 'about the ${i % 2 ? "Footer" : "header"} colour')`);
+  await q(`insert into tasks (project_id, title, description) values ${many.join(", ")}`, [projectId]);
+  r = await call(users.Reader.token, "tickets");
+  check("20 requests a page, the total known", r.body.tickets.length === 20 && r.body.total === 27 && r.body.perPage === 20, `${r.body.tickets?.length} of ${r.body.total}`);
+  r = await call(users.Reader.token, "tickets?page=2");
+  check("the second page has the rest, no overlap", r.body.tickets.length === 7 && r.body.page === 2, `${r.body.tickets?.length}`);
+  r = await call(users.Reader.token, "tickets?page=9");
+  check("a page past the end is empty, not an error", r.status === 200 && r.body.tickets.length === 0 && r.body.total === 27, r.status);
+  r = await call(users.Reader.token, "tickets?q=FOOTER");
+  check("a search finds the words in the text, case aside", r.body.total === 12 && r.body.tickets.every((t) => /^Filler request \d*[13579]$/.test(t.title)), JSON.stringify(r.body.tickets.map((t) => t.title)));
+  r = await call(users.Reader.token, "tickets?q=map%20is%20blank");
+  check("…and in the title", r.body.total === 1 && r.body.tickets[0].id === t1, JSON.stringify(r.body));
+  r = await call(users.Reader.token, "tickets?q=100%25");
+  check("a % in the search is a letter, not a wildcard", r.body.total === 0, r.body.total);
+  await q("delete from tasks where project_id = $1 and title like 'Filler request %'", [projectId]);
 
   // --- start ---
   r = await call(users.Asker.token, `tickets/${t1}/start`, { method: "POST" });
