@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Camera, Loader2, MessageCircle, Paperclip, Play, Plus, Send, X } from "lucide-react";
+import { ArrowLeft, Camera, Loader2, MessageCircle, Paperclip, Play, Plus, ScrollText, Send, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Markdown } from "@/components/markdown";
@@ -23,8 +23,9 @@ type Me = {
   user: { name: string; role: string };
   project: { name: string };
   can: { ticket: boolean; comment: boolean; start: boolean; chat: boolean };
-  links: { live: string | null; dev: { name: string; url: string }[] };
+  links: { live: string | null; dev: { name: string; url: string }[]; logs: { live: boolean; dev: boolean } };
 };
+type Log = { which: "live" | "dev"; source: string | null; lines: string[]; at: number };
 type Memory = { bytes: number; agentBytes: number; peakDayBytes: number };
 type TicketLine = { id: number; title: string; status: PlainStatus; comments: number; updatedAt: string };
 type FileRef = { id: number; name: string; size: number; image: boolean };
@@ -202,7 +203,7 @@ function Join({ error, onToken }: { error: string | null; onToken: (t: string) =
   );
 }
 
-type View = { at: "list" } | { at: "new"; page?: PageShot } | { at: "ticket"; id: number } | { at: "chat" };
+type View = { at: "list" } | { at: "new"; page?: PageShot } | { at: "ticket"; id: number } | { at: "chat" } | { at: "logs" };
 
 /** What the project has in memory on the server, refreshed with the list; nothing until the first answer. */
 function useMemory(api: Api): Memory | null {
@@ -299,6 +300,11 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
           <h1 className="truncate text-base font-semibold">{me.project.name}</h1>
           <p className="truncate text-xs text-muted-foreground">{me.user.name} · {me.user.role}</p>
         </div>
+        {view.at === "list" && (me.links.logs.live || me.links.logs.dev) && (
+          <Button variant="outline" size="sm" onClick={() => setView({ at: "logs" })} title="The project's logs, as its owner shares them">
+            <ScrollText className="size-4" /> Logs
+          </Button>
+        )}
         {view.at === "list" && me.can.chat && (
           <Button variant="outline" size="sm" onClick={() => setView({ at: "chat" })}>
             <MessageCircle className="size-4" /> Ask
@@ -321,6 +327,7 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
         {view.at === "new" && <NewRequest key={view.page?.url ?? ""} api={api} page={view.page} onDone={(id) => setView({ at: "ticket", id })} />}
         {view.at === "ticket" && <TicketView api={api} id={view.id} me={me} />}
         {view.at === "chat" && <Chat api={api} project={me.project.name} />}
+        {view.at === "logs" && <Logs api={api} shared={me.links.logs} />}
       </main>
       {view.at === "list" && (
         <footer className="px-4 pb-4 text-center text-xs text-muted-foreground">
@@ -704,5 +711,55 @@ function Chat({ api, project }: { api: Api; project: string }) {
         <Button type="submit" disabled={busy || !text.trim()} aria-label="Ask"><Send className="size-4" /></Button>
       </form>
     </div>
+  );
+}
+
+
+/** The project's logs, as the owner shares them: the live site's (what its hosting reports) and the test version's. */
+function Logs({ api, shared }: { api: Api; shared: { live: boolean; dev: boolean } }) {
+  const [which, setWhich] = useState<"live" | "dev">(shared.live ? "live" : "dev");
+  const tabs = [shared.live && (["live", "Live site"] as const), shared.dev && (["dev", "Test version"] as const)].filter(Boolean) as (readonly ["live" | "dev", string])[];
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        {tabs.map(([k, label]) => (
+          <Button key={k} size="sm" variant={which === k ? "default" : "outline"} onClick={() => setWhich(k)}>
+            {label}
+          </Button>
+        ))}
+      </div>
+      {/* (keyed: a new pane per log, so it starts empty and loads its own) */}
+      <LogPane key={which} api={api} which={which} />
+    </div>
+  );
+}
+
+function LogPane({ api, which }: { api: Api; which: "live" | "dev" }) {
+  const [log, setLog] = useState<Log | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let off = false;
+    const load = () =>
+      api<Log>(`logs?which=${which}`)
+        .then((l) => !off && (setLog(l), setError(null)))
+        .catch((e: Error) => !off && setError(e.message));
+    load();
+    const t = setInterval(() => document.visibilityState === "visible" && load(), 10_000);
+    return () => {
+      off = true;
+      clearInterval(t);
+    };
+  }, [api, which]);
+  if (error) return <p className="text-sm text-destructive">{error}</p>;
+  if (!log) return <Loader2 className="mx-auto mt-10 size-5 animate-spin text-muted-foreground" />;
+  return (
+    <>
+      <p className="text-xs text-muted-foreground">{log.source ? `From ${log.source}.` : "Nothing reported yet."} Refreshes by itself.</p>
+      {log.lines.length > 0 ? (
+        <pre className="max-h-[70dvh] overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words">{log.lines.join("\n")}</pre>
+      ) : (
+        <p className="mt-6 text-center text-sm text-muted-foreground">{which === "live" ? "No problems reported from the live site." : "The test version hasn't written anything yet."}</p>
+      )}
+    </>
   );
 }

@@ -200,3 +200,36 @@ export function chatPrompt(input: {
     `## Their question\n${cut(input.question.trim(), 2000)}`,
   ].join("\n");
 }
+
+// --- logs shared through the portal ---
+
+const SECRET_NAMES = /(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie|session|credential)/i;
+const KEY_VALUE = /([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie|session|credential)[A-Za-z0-9_.-]*["']?\s*[=:]\s*)(["']?)([^\s"',;&]+)\2/gi;
+const URL_CREDENTIALS = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)([^\s@/]+)@/gi;
+const BEARER = /(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+/gi;
+const OPAQUE = /\b[A-Za-z0-9_-]{40,}\b/g;
+
+/**
+ * A log line as an outside user may see it: the value of anything named like a secret, the password of a URL, a
+ * bearer token and any long opaque string are masked. A guard for the obvious, not a proof: the owner turns log
+ * sharing on knowingly.
+ */
+export function redactLogLine(line: string): string {
+  let out = line.replace(URL_CREDENTIALS, "$1•••@");
+  // ("Authorization: Bearer <token>": the scheme stays, the token goes below)
+  if (SECRET_NAMES.test(out)) out = out.replace(KEY_VALUE, (m, head: string, q: string, value: string) => (/^(bearer|basic)$/i.test(value) ? m : `${head}${q}•••${q}`));
+  return out.replace(BEARER, "$1•••").replace(OPAQUE, "•••");
+}
+
+type IssueLike = { where: string; level: string; kind: string; title: string; count: number; lastSeen: Date; sample: string };
+
+/** Production issues as log lines: when, how often, what; the sample's first lines, masked. */
+export function issueLines(issues: IssueLike[]): string[] {
+  const out: string[] = [];
+  for (const i of issues.slice(0, 50)) {
+    const when = i.lastSeen.toISOString().replace("T", " ").slice(0, 16);
+    out.push(`${when}  [${i.level}] ${i.where}${i.kind === "build" ? ", a build" : ""}: ${oneLine(i.title).slice(0, 200)}${i.count > 1 ? ` (${i.count} times)` : ""}`);
+    for (const l of i.sample.split("\n").filter((l) => l.trim()).slice(0, 3)) out.push(`    ${redactLogLine(l).slice(0, 300)}`);
+  }
+  return out;
+}

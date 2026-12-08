@@ -1,7 +1,14 @@
 import { notFound } from "next/navigation";
 
+import { and, eq, isNotNull } from "drizzle-orm";
+
 import { AccessPanel } from "@/components/portal/access-panel";
+import { db } from "@/db";
+import { apps, projectRailway, projectVercel } from "@/db/schema";
+import { getProduction } from "@/lib/data";
+import { mountPath } from "@/lib/nginx";
 import { listPortalAudit, listPortalUsers } from "@/lib/portal/db";
+import { getPortalSharing } from "@/lib/portal/settings";
 import { getProject } from "@/lib/project-page";
 
 export const dynamic = "force-dynamic";
@@ -11,12 +18,28 @@ export default async function ProjectAccessPage({ params }: { params: Promise<{ 
   const { slug } = await params;
   const detail = await getProject(slug);
   if (!detail) notFound();
-  const [users, audit] = await Promise.all([listPortalUsers(detail.project.id), listPortalAudit(detail.project.id)]);
+  const id = detail.project.id;
+  const [users, audit, sharing, production, routed, vercel, railway] = await Promise.all([
+    listPortalUsers(id),
+    listPortalAudit(id),
+    getPortalSharing(id),
+    getProduction(id),
+    db.select({ slug: apps.slug }).from(apps).where(and(eq(apps.projectId, id), isNotNull(apps.port))).orderBy(apps.slug),
+    db.select({ id: projectVercel.projectId }).from(projectVercel).where(eq(projectVercel.projectId, id)),
+    db.select({ id: projectRailway.projectId }).from(projectRailway).where(eq(projectRailway.projectId, id)),
+  ]);
+  const liveLogSources = [vercel.length ? "Vercel" : "", railway.length ? "Railway" : ""].filter(Boolean);
   return (
     <AccessPanel
       slug={detail.project.slug}
       users={users.map((u) => ({ ...u, createdAt: u.createdAt.toISOString(), lastSeenAt: u.lastSeenAt?.toISOString() ?? null, revokedAt: u.revokedAt?.toISOString() ?? null }))}
       audit={audit.map((a) => ({ ...a, at: a.at.toISOString() }))}
+      sharing={sharing}
+      shown={{
+        live: production?.url ?? null,
+        dev: routed.map((a) => `${mountPath(detail.project.slug, a.slug, routed.length === 1)}/`),
+        liveLogSources,
+      }}
     />
   );
 }

@@ -607,6 +607,23 @@ export const portalAudit = pgTable(
   (t) => [index("portal_audit_project_at").on(t.projectId, t.at)],
 );
 
+/**
+ * What a project's portal shows its outside users besides the tickets (set in the project's Access tab): the live
+ * site's link (the Production tab's URL) and its logs (the production issues Vercel / Railway collect), the test
+ * version's link (the app at its public path on this server) and its logs (the run's output). Each off until the
+ * owner turns it on.
+ */
+export const portalSettings = pgTable("portal_settings", {
+  projectId: integer("project_id")
+    .primaryKey()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  showLive: boolean("show_live").notNull().default(false),
+  showDev: boolean("show_dev").notNull().default(false),
+  liveLogs: boolean("live_logs").notNull().default(false),
+  devLogs: boolean("dev_logs").notNull().default(false),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type Connection = typeof connections.$inferSelect;
 export type SavedQuery = typeof savedQueries.$inferSelect;
 export type Diagram = typeof diagrams.$inferSelect;
@@ -632,3 +649,4 @@ export type VercelIssue = typeof vercelIssues.$inferSelect;
 export type RailwayIssue = typeof railwayIssues.$inferSelect;
 export type PortalUser = typeof portalUsers.$inferSelect;
 export type PortalAudit = typeof portalAudit.$inferSelect;
+export type PortalSettings = typeof portalSettings.$inferSelect;

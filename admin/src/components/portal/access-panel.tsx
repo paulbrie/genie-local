@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { inviteAction, relinkAction, revokeAction, setRoleAction } from "@/app/projects/[slug]/access/actions";
+import { inviteAction, relinkAction, revokeAction, setRoleAction, setSharingAction } from "@/app/projects/[slug]/access/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,6 +15,9 @@ import { PORTAL_ROLE_HELP, PORTAL_ROLE_LABELS, PORTAL_ROLES, type PortalRole } f
 
 type User = { id: number; name: string; email: string | null; role: string; createdBy: string | null; createdAt: string; lastSeenAt: string | null; revokedAt: string | null };
 type Audit = { id: number; at: string; action: string; taskId: number | null; detail: string | null; ip: string | null; who: string | null };
+type Sharing = { showLive: boolean; showDev: boolean; liveLogs: boolean; devLogs: boolean };
+/** What each switch would show, as things stand: the live URL, the test version's path(s), where live logs come from. */
+type Shown = { live: string | null; dev: string[]; liveLogSources: string[] };
 
 const ACTIONS: Record<string, string> = {
   ticket: "filed a request",
@@ -51,7 +54,7 @@ function RoleSelect({ value, onChange, disabled, id }: { value: string; onChange
  * A project's Access tab: the people who may manage it from outside the server, through the project portal
  * (/portal). Each has a link of their own (shown once), a role, and can be cut off; below, what they did.
  */
-export function AccessPanel({ slug, users, audit }: { slug: string; users: User[]; audit: Audit[] }) {
+export function AccessPanel({ slug, users, audit, sharing, shown }: { slug: string; users: User[]; audit: Audit[]; sharing: Sharing; shown: Shown }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [name, setName] = useState("");
@@ -216,6 +219,60 @@ export function AccessPanel({ slug, users, audit }: { slug: string; users: User[
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold">What the portal shows</h2>
+        <p className="text-sm text-muted-foreground">
+          Besides the requests and the chat: where the project can be seen, and its logs. Each is off until you turn it on, for everyone with access.
+        </p>
+        <ul className="divide-y rounded-lg border">
+          {(
+            [
+              {
+                key: "showLive",
+                label: "The live site's address",
+                hint: shown.live ? shown.live : "None set: the Production tab's URL goes here.",
+              },
+              {
+                key: "showDev",
+                label: "The test version on this server",
+                hint: shown.dev.length ? shown.dev.join(", ") : "No app has a port yet (the Scripts tab): there's nothing to link to.",
+              },
+              {
+                key: "liveLogs",
+                label: "The live site's log",
+                hint: shown.liveLogSources.length ? `What ${shown.liveLogSources.join(" and ")} reports from production: errors, failed builds, by issue.` : "Nothing collects it yet: link the project to Vercel or Railway first.",
+              },
+              {
+                key: "devLogs",
+                label: "The test version's log",
+                hint: "The output of the dev run on this server, its last lines. Obvious secrets are masked, but a log can say a lot: for people you trust.",
+              },
+            ] as { key: keyof Sharing; label: string; hint: string }[]
+          ).map((row) => (
+            <li key={row.key} className="flex items-start gap-3 px-3 py-2">
+              <input
+                id={`share-${row.key}`}
+                type="checkbox"
+                className="mt-1"
+                checked={sharing[row.key]}
+                disabled={pending}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  start(async () => {
+                    await setSharingAction(slug, { [row.key]: on });
+                    after();
+                  });
+                }}
+              />
+              <label htmlFor={`share-${row.key}`} className="min-w-0 flex-1 cursor-pointer">
+                <span className="block text-sm font-medium">{row.label}</span>
+                <span className="block text-xs break-all text-muted-foreground">{row.hint}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section className="space-y-2">

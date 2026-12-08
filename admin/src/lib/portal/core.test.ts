@@ -15,6 +15,8 @@ import {
   ticketDescription,
   withoutPortalNote,
   isDelegationNote,
+  issueLines,
+  redactLogLine,
 } from "./core";
 
 describe("portal core", () => {
@@ -123,5 +125,33 @@ describe("isDelegationNote", () => {
     assert.equal(isDelegationNote({ author: "user", body: "On it, thanks." }), false);
     assert.equal(isDelegationNote({ author: "portal:Ana", body: "Delegated to whom?" }), false);
     assert.equal(isDelegationNote({ author: "claude", body: "Delegated to nobody" }), false);
+  });
+});
+
+describe("redactLogLine", () => {
+  it("masks what's named like a secret, a URL's password, a bearer token and long opaque strings", () => {
+    assert.equal(redactLogLine("DATABASE_URL=postgresql://app:s3cret@localhost:5432/db"), "DATABASE_URL=postgresql://app:•••@localhost:5432/db");
+    assert.equal(redactLogLine('{"apiKey":"abc123","name":"x"}'), '{"apiKey":"•••","name":"x"}');
+    assert.equal(redactLogLine("SLACK_TOKEN=xoxb-1-2 ok"), "SLACK_TOKEN=••• ok");
+    assert.equal(redactLogLine("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc"), "Authorization: Bearer •••");
+    assert.equal(redactLogLine("session id 0123456789abcdef0123456789abcdef01234567 seen"), "session id ••• seen");
+    assert.equal(redactLogLine("GET /api/portal/me 200 in 6ms"), "GET /api/portal/me 200 in 6ms");
+    assert.equal(redactLogLine("password reset page rendered"), "password reset page rendered");
+  });
+});
+
+describe("issueLines", () => {
+  it("one line per issue, newest as given, the sample's first lines masked", () => {
+    const lines = issueLines([
+      { where: "Vercel", level: "error", kind: "runtime", title: "TypeError: x is not a function", count: 3, lastSeen: new Date("2026-12-08T10:00:00Z"), sample: "at page.tsx:1\ntoken=abc\n\nthird\nfourth" },
+      { where: "Railway", level: "error", kind: "build", title: "npm ci failed", count: 1, lastSeen: new Date("2026-12-07T09:30:00Z"), sample: "" },
+    ]);
+    assert.deepEqual(lines, [
+      "2026-12-08 10:00  [error] Vercel: TypeError: x is not a function (3 times)",
+      "    at page.tsx:1",
+      "    token=•••",
+      "    third",
+      "2026-12-07 09:30  [error] Railway, a build: npm ci failed",
+    ]);
   });
 });

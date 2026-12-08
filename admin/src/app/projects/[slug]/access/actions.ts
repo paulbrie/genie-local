@@ -8,6 +8,7 @@ import { BASE_PATH } from "@/lib/config";
 import { getProjectIdBySlug } from "@/lib/data";
 import { inviteLink, PORTAL_ROLES } from "@/lib/portal/core";
 import { invitePortalUser, relinkPortalUser, revokePortalUser, setPortalRole } from "@/lib/portal/db";
+import { setPortalSharing } from "@/lib/portal/settings";
 import { requireAdmin } from "@/lib/require-admin";
 import { readSessionToken, SESSION_COOKIE, sessionEmail } from "@/lib/session";
 
@@ -65,4 +66,13 @@ export async function relinkAction(slug: string, id: number): Promise<{ link: st
   if (!r) return { error: "no such person" };
   done();
   return { link: await linkFor(r.token) };
+}
+
+
+/** What the portal shows besides the requests: the live site's link and log, the test version's link and log. */
+export async function setSharingAction(slug: string, patch: { showLive?: boolean; showDev?: boolean; liveLogs?: boolean; devLogs?: boolean }): Promise<void> {
+  const { projectId } = await owner(slug);
+  const parsed = z.object({ showLive: z.boolean().optional(), showDev: z.boolean().optional(), liveLogs: z.boolean().optional(), devLogs: z.boolean().optional() }).parse(patch);
+  await setPortalSharing(projectId, parsed);
+  done();
 }
