@@ -41,6 +41,8 @@
     ".next-prod/dev/types/**/*.ts",
     ".next-prodtest/types/**/*.ts",
     ".next-prodtest/dev/types/**/*.ts",
+    ".next-prod-next/types/**/*.ts",
+    ".next-prod-next/dev/types/**/*.ts",
     ".next-portaltest/types/**/*.ts",
     ".next-portaltest/dev/types/**/*.ts"
   ],

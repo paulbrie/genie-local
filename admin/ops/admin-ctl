@@ -30,6 +30,12 @@ LOCK=/run/admin-ctl.deploy.lock
 
 # Prod instance env — baked into the build (NEXT_PUBLIC_*) and read by next.config.ts.
 PROD_ENV=(APP_BASE_PATH=/admin NEXT_PUBLIC_BASE_PATH=/admin APP_DIST_DIR=.next-prod)
+# The build goes here, beside what's live, and is swapped in only when it succeeded: a build that fails or is killed
+# (it peaks around 17 GB) never touches .next-prod, and the running admin never serves a directory being rewritten
+# (a restart into one dies on a missing server/preview-props.json, and keeps dying until the build is over).
+BUILD_DIR=.next-prod-next
+# The build before, until the next deploy: a rollback by hand is `mv .next-prod-prev .next-prod` and a restart.
+PREV_DIR=.next-prod-prev
 
 # $LOGDIR is owned by genie, so root must not touch files there directly: genie
 # could symlink the log/status to e.g. /etc/shadow. All access goes through runuser.
@@ -59,16 +65,25 @@ do_worker() {
       runuser -u "$RUN_USER" -- env "${PROD_ENV[@]}" "$NODE" "$DRIZZLE" migrate || ok=0
     fi
     if [ "$ok" = 1 ]; then
-      echo "--- next build (.next-prod, webpack) ---"
+      echo "--- next build ($BUILD_DIR, webpack) ---"
+      runuser -u "$RUN_USER" -- rm -rf "$BUILD_DIR"
+      # the last build's webpack cache, as hard links (nothing copied): a minute's build instead of several
+      if [ -d .next-prod/cache ]; then
+        runuser -u "$RUN_USER" -- mkdir -p "$BUILD_DIR" && runuser -u "$RUN_USER" -- cp -al .next-prod/cache "$BUILD_DIR/cache" || true
+      fi
       # Force the webpack builder: Next 16's default (Turbopack) production build
       # fails to prerender /_global-error ("Cannot read properties of null
       # (reading 'useContext')") and exits non-zero. `-u TURBOPACK` guards against
       # an inherited TURBOPACK=1, which would otherwise collide with --webpack.
-      runuser -u "$RUN_USER" -- env -u TURBOPACK "${PROD_ENV[@]}" NODE_ENV=production "$NODE" "$NEXT" build --webpack || ok=0
+      runuser -u "$RUN_USER" -- env -u TURBOPACK "${PROD_ENV[@]}" APP_DIST_DIR="$BUILD_DIR" NODE_ENV=production "$NODE" "$NEXT" build --webpack || ok=0
+      [ "$ok" = 1 ] && [ -f "$BUILD_DIR/BUILD_ID" ] || { echo "admin-ctl: no build in $BUILD_DIR; .next-prod stays as it is"; ok=0; }
     fi
     if [ "$ok" = 1 ]; then
-      echo "--- systemctl restart admin.service ---"
-      systemctl restart admin.service || ok=0
+      echo "--- $BUILD_DIR → .next-prod (the one before in $PREV_DIR), systemctl restart admin.service ---"
+      runuser -u "$RUN_USER" -- rm -rf "$PREV_DIR"
+      if [ -d .next-prod ]; then runuser -u "$RUN_USER" -- mv .next-prod "$PREV_DIR" || ok=0; fi
+      [ "$ok" = 1 ] && { runuser -u "$RUN_USER" -- mv "$BUILD_DIR" .next-prod || ok=0; }
+      [ "$ok" = 1 ] && { systemctl restart admin.service || ok=0; }
     fi
     if [ "$ok" = 1 ]; then
       echo "SUCCESS $(date +%s)" | as_user_write "$STATUS"
