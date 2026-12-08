@@ -80,6 +80,7 @@ import {
   type NginxApplyResult,
   type PortChangePreview,
 } from "@/lib/nginx";
+import { projectLockReason } from "@/lib/project-lock";
 import { IMAGE_RE, RUN_ISOLATIONS } from "@/lib/run-isolation";
 import { nextDependency, removeNextDir } from "@/lib/next-dir";
 import {
@@ -376,6 +377,9 @@ export async function delegateTaskAction(
   if (busy) {
     return { ok: false, error: `${name} is on #${busy.id} (${busy.project}), still in progress: pick a free agent` };
   }
+  // One ticket at a time, where the project says so (its Access tab): another one under way is the answer.
+  const locked = task.status === "in_progress" ? null : await projectLockReason(id, task.id);
+  if (locked) return { ok: false, error: locked };
   // Returned, not thrown: in production a thrown action error reaches the page redacted.
   try {
     if (z.boolean().parse(freshContext)) await clearContext(name);
@@ -412,6 +416,8 @@ export async function delegateToNewAgentAction(
   if ((await listTerminals()).some((t) => t.name === name)) {
     return { ok: false, error: `A terminal "${name}" already exists: pick it under Delegate to` };
   }
+  const locked = task.status === "in_progress" ? null : await projectLockReason(id, task.id);
+  if (locked) return { ok: false, error: locked };
   try {
     await startAgent(name, detail.project.path, delegateBrief(slug, task, null), { model: family, effort: level });
   } catch (err) {

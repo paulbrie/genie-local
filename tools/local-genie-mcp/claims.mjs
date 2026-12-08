@@ -36,3 +36,16 @@ export function leaseMinutes(asked) {
   if (asked === undefined || asked === null || !Number.isFinite(asked)) return LEASE_MINUTES;
   return Math.min(MAX_LEASE_MINUTES, Math.max(1, Math.round(asked)));
 }
+
+/**
+ * Where a project works one ticket at a time (projects.one_at_a_time): the ticket that stands in the way of claiming
+ * `taskId` now, or null. It's any other ticket of the project in progress and still held: by someone else (their
+ * terminal open, or their lease running) or by `me` (one at a time holds for an agent too: finish or release it
+ * first). A ticket whose agent went away blocks nothing.
+ */
+export function lockingTask(tasks, taskId, me, live, now = Date.now()) {
+  return (
+    tasks.find((t) => t.id !== taskId && t.status === "in_progress" && ["mine", "held"].includes(claimState(t, me, live, now))) ??
+    null
+  );
+}

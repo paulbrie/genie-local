@@ -5,6 +5,7 @@ import { outsideNote } from "@/lib/portal/core";
 import { audit, PortalError, portalSession } from "@/lib/portal/db";
 import { portalRoute, portalTask, ticketId } from "@/lib/portal/tickets";
 import { delegateBrief, NEW_AGENT, newAgentName, startAgent } from "@/lib/task-delegate";
+import { projectLockReason } from "@/lib/project-lock";
 import { listTerminals } from "@/lib/terminals";
 
 export const dynamic = "force-dynamic";
@@ -27,6 +28,10 @@ export const POST = (req: Request, { params }: { params: Promise<{ id: string }>
     const mine = new RegExp(`^${s.project.slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-\\d+$`);
     if (live.filter((t) => mine.test(t.name)).length >= MAX_RUNNING) {
       throw new PortalError(409, "The team is busy on other requests right now. Try again when one of them is done.");
+    }
+    // One ticket at a time, where the owner set it (src/lib/project-lock.ts): the one under way comes first.
+    if (await projectLockReason(s.project.id, task.id)) {
+      throw new PortalError(409, "This project takes one request at a time, and another is being built. Try again when it's done.");
     }
     try {
       await startAgent(name, s.project.path, delegateBrief(s.project.slug, task, outsideNote(s.user.name)));

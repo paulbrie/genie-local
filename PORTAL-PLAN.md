@@ -108,6 +108,10 @@ Steps:
 3. Tie it to the portal's statuses: today the code has Requested / Being built / Done. With the gate it becomes
    Requested → Being built → **Ready to try** (gate green, waiting for approval) → **Live** (swapped, healthy).
 4. A failed gate never shows as an error to outside users: the request stays "Being built".
+5. Done ahead of the gate (2026-12-08): the project's "One ticket at a time" switch (the Access tab, `projects.one_at_a_time`;
+   `admin/src/lib/project-lock.ts`, the MCP's `lockingTask`): claims, delegations and the portal's Start work refuse a
+   second ticket while one is in progress and held, so agents work a project's dev in order; and the rule in words in
+   the root AGENTS.MD (work on dev, test the build, prod and its release are the owner's).
 
 ### Part F: ship
 

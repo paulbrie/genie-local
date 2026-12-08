@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { LEASE_MINUTES, MAX_LEASE_MINUTES, claimState, claimable, leaseMinutes } from "./claims.mjs";
+import { LEASE_MINUTES, MAX_LEASE_MINUTES, claimState, claimable, leaseMinutes, lockingTask } from "./claims.mjs";
 
 const now = Date.parse("2026-11-20T12:00:00Z");
 const soon = "2026-11-20T12:10:00Z";
@@ -53,5 +53,23 @@ describe("leaseMinutes", () => {
     assert.equal(leaseMinutes(0), 1);
     assert.equal(leaseMinutes(12.4), 12);
     assert.equal(leaseMinutes(100_000), MAX_LEASE_MINUTES);
+  });
+});
+
+describe("lockingTask (one ticket at a time)", () => {
+  const live = new Set(["Ada"]);
+  it("names the ticket in progress that someone else holds, by terminal or by lease", () => {
+    const tasks = [task({ id: 1, status: "in_progress", assignee: "Ada" }), task({ id: 2 }), task({ id: 3, status: "in_progress", assignee: "ci", claimed_until: soon })];
+    assert.equal(lockingTask(tasks, 2, "Bob", live, now)?.id, 1);
+    assert.equal(lockingTask(tasks.slice(1), 2, "Bob", live, now)?.id, 3);
+  });
+  it("counts the caller's own ticket in progress too, never the one being claimed", () => {
+    const tasks = [task({ id: 1, status: "in_progress", assignee: "Bob" }), task({ id: 2 })];
+    assert.equal(lockingTask(tasks, 2, "Bob", new Set(["Bob"]), now)?.id, 1);
+    assert.equal(lockingTask(tasks, 1, "Bob", new Set(["Bob"]), now), null);
+  });
+  it("ignores tickets whose agent went away, open ones with a stale assignee, and done ones", () => {
+    const tasks = [task({ id: 1, status: "in_progress", assignee: "Gone", claimed_until: past }), task({ id: 4, status: "open", assignee: "Ada" }), task({ id: 5, status: "done", assignee: "Ada" }), task({ id: 2 })];
+    assert.equal(lockingTask(tasks, 2, "Bob", live, now), null);
   });
 });

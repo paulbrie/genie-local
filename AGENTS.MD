@@ -40,6 +40,18 @@ terminals, pass `as` and `renew_task` within the 30-minute lease). Never work on
 `list_tasks` shows as `held`. Finished: `set_task_status` done with the commit; stopping
 without finishing: a comment on where you left it, then `release_task`.
 
+**One ticket at a time, on dev, and prod is not yours to touch.** Where a project's owner has
+set "One ticket at a time" (the project's Access tab), `claim_task`, `set_task_status in_progress`
+and the admin's Delegate refuse a second ticket while another is in progress and held (by anyone,
+you included): the answer names it. Wait for it, pick up another project, or ask the owner;
+never work around it by working unclaimed, and never start on a ticket you couldn't claim. Work
+every ticket against the project's dev run (`npm run dev` on the app's port, the admin's Scripts
+tab, `sp` to see it) and its dev database; test the build (`npm run build`, the tests) before you
+call a ticket done. The production run, its database and its deploy are the owner's: don't restart
+prod, don't run `npm run start`/`prod` on it, don't push to the live branch unless the ticket
+says so. When the project has a release command (its own AGENTS.md names it), finishing a ticket
+means running it and reporting its result on the ticket; without one, the owner releases.
+
 **Requests from outside.** A project's owner can let people manage it from outside the
 server through the project portal (the project's Access tab; `admin/src/lib/portal`). A
 ticket they filed says so at the end ("Requested by <name> from the project portal…"), and

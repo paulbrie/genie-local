@@ -29,6 +29,9 @@ export const projects = pgTable(
     archived: boolean("archived").notNull().default(false),
     // Warn when what the project runs passes this much memory (MB); null = no limit (src/lib/project-memory).
     memLimitMb: integer("mem_limit_mb"),
+    // One ticket at a time: a second one isn't claimed, delegated or started while another is held (src/lib/project-lock.ts,
+    // tools/local-genie-mcp). Off unless the owner turns it on (the Access tab).
+    oneAtATime: boolean("one_at_a_time").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

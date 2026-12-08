@@ -262,6 +262,15 @@ try {
   r = await call(users.Lead.token, `tickets/${busyTask}/start`, { method: "POST" });
   check("lead: a request someone is on → 409", r.status === 409, JSON.stringify(r.body));
   // (a real start launches an agent on the box: not here)
+  // one request at a time (the owner's setting): a held ticket under way stands in the way of starting another
+  await q("update projects set one_at_a_time = true where id = $1", [projectId]);
+  await q("update tasks set claimed_until = now() + interval '1 hour' where id = $1", [busyTask]);
+  r = await call(users.Lead.token, `tickets/${t1}/start`, { method: "POST" });
+  check("lead: one at a time, another being built → 409", r.status === 409 && /one request at a time/.test(r.body.error), JSON.stringify(r.body));
+  await q("update tasks set claimed_until = null where id = $1", [busyTask]);
+  r = await call(users.Lead.token, `tickets/${t1}/start`, { method: "POST" });
+  check("…but not once its agent went away (the start goes on to the box, which this run can't do)", r.status !== 409 || !/one request at a time/.test(r.body.error ?? ""), JSON.stringify(r.body));
+  await q("update projects set one_at_a_time = false where id = $1", [projectId]);
 
   // --- delete one's own request ---
   r = await call(users.Asker.token, "tickets", { method: "POST", body: form({ title: "Delete me please", details: "Filed by mistake." }, [{ name: "oops.png", type: "image/png", data: PNG }]) });

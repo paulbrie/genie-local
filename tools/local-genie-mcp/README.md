@@ -52,7 +52,9 @@ Reads `DATABASE_URL` from the environment, or falls back to
 A task's claim is its `assignee` (`claims.mjs`, tested: `node --test tools/local-genie-mcp`). The assignee holds
 it while its admin terminal is open (its tmux session `admin-<name>`: an agent there never has to renew), or until
 `claimed_until`, the lease an agent outside the terminals (named with `as`) keeps renewing; past both, another agent
-may claim it. Claims are taken with a conditional update (the assignee must still be the one read), so of two agents
+may claim it. Where the project is set to one ticket at a time (`projects.one_at_a_time`, the admin's Access tab),
+`claim_task` and `set_task_status in_progress` are also refused while another of its tickets is in progress and held, by
+anyone, the caller included (`lockingTask`): the answer names that ticket. Claims are taken with a conditional update (the assignee must still be the one read), so of two agents
 racing for a task one gets it. The admin's Tasks tab shows a running lease on the card; delegating a task there
 drops a former agent's lease.
 

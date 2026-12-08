@@ -13,7 +13,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import pg from "pg";
 import { z } from "zod";
 
-import { claimable, claimState, leaseMinutes, MAX_LEASE_MINUTES } from "./claims.mjs";
+import { claimable, claimState, leaseMinutes, MAX_LEASE_MINUTES, lockingTask } from "./claims.mjs";
 
 // --- DB connection --------------------------------------------------------
 // Prefer DATABASE_URL from the env; otherwise read it from the admin's .env.local.
@@ -127,6 +127,24 @@ async function take(t, pid, me, minutes) {
 const ok = (data) => ({
   content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
 });
+
+/**
+ * Where the project works one ticket at a time (projects.one_at_a_time, the admin's Access tab): the ticket that
+ * stands in the way of `me` taking `taskId` now (claims.mjs lockingTask), as an answer, or null.
+ */
+async function oneAtATimeBlock(pid, taskId, me, live) {
+  const [p] = await q("select slug, one_at_a_time from projects where id = $1", [pid]);
+  if (!p?.one_at_a_time) return null;
+  const rows = await q("select id, title, status, assignee, claimed_until from tasks where project_id = $1 and status = 'in_progress'", [pid]);
+  const t = lockingTask(rows, taskId, me, live);
+  if (!t) return null;
+  const yours = t.assignee === me;
+  return {
+    one_at_a_time: true,
+    blocked_by: { id: t.id, title: t.title, held_by: t.assignee, ...(yours ? {} : { until: holder(t, live).until }) },
+    reason: `"${p.slug}" works one ticket at a time: #${t.id} ("${t.title}") is in progress${yours ? ", and it's yours: finish it (set_task_status done) or release_task it first" : ` with ${t.assignee}: wait for it, or work on another project`}.`,
+  };
+}
 
 // --- MCP server -----------------------------------------------------------
 const server = new McpServer({ name: "local-genie", version: "1.0.0" });
@@ -281,6 +299,10 @@ server.registerTool(
       const h = holder(t, live);
       throw new Error(`Task ${id} is ${h.held_by}'s (${live.has(t.assignee) ? h.until : `until ${h.until}`}): leave it to them, or claim_task another.`);
     }
+    if (next === "in_progress" && t.status !== "in_progress") {
+      const block = await oneAtATimeBlock(pid, id, me, live);
+      if (block) throw new Error(block.reason);
+    }
     const taker = me && (state === "free" || state === "mine") ? me : null;
     const rows = await q(
       `update tasks set status = $1, commit_sha = coalesce($4, commit_sha), updated_at = now(),
@@ -318,7 +340,7 @@ server.registerTool(
   "claim_task",
   {
     description:
-      "Claim a task before working on it, so no other agent takes it too: by `id`, or without one the next free task (the open ones in the board's order, then any in progress whose agent went away; its description comes back with it). It moves to in_progress with you as its agent. It's yours while your admin terminal is open; outside the admin's terminals pass `as` and renew_task before the lease runs out. A task another agent holds is refused, with who holds it and until when: pick another. When you're done, set_task_status done; when you stop without finishing, release_task.",
+      "Claim a task before working on it, so no other agent takes it too: by `id`, or without one the next free task (the open ones in the board's order, then any in progress whose agent went away; its description comes back with it). It moves to in_progress with you as its agent. It's yours while your admin terminal is open; outside the admin's terminals pass `as` and renew_task before the lease runs out. A task another agent holds is refused, with who holds it and until when: pick another. Where the project works one ticket at a time (its owner's setting), it is also refused while another ticket is in progress and held, yours included: the answer names it; wait, or another project. When you're done, set_task_status done; when you stop without finishing, release_task.",
     inputSchema: {
       project: z.string(),
       id: z.number().int().positive().optional().describe("the task; none: the next free one"),
@@ -346,12 +368,16 @@ server.registerTool(
       const state = claimState(t, me, live);
       if (state === "done") throw new Error(`Task ${id} is done: nothing to claim.`);
       if (state === "held") return ok({ claimed: false, task: { id: t.id, title: t.title }, ...holder(t, live) });
+      const block = await oneAtATimeBlock(pid, t.id, me, live);
+      if (block) return ok({ claimed: false, task: { id: t.id, title: t.title }, ...block });
       const got = await take(t, pid, me, lease);
       if (got) return ok({ claimed: true, as: me, task: got, ...held(got) });
       // (someone took it between the look and the claim)
       const [now] = await q("select id, title, status, assignee, claimed_until from tasks where id = $1", [id]);
       return ok({ claimed: false, task: { id: now.id, title: now.title }, ...holder(now, live) });
     }
+    const block = await oneAtATimeBlock(pid, null, me, live);
+    if (block) return ok({ claimed: false, ...block });
     for (const t of claimable(rows, me, live)) {
       const got = await take(t, pid, me, lease);
       if (got) return ok({ claimed: true, as: me, task: got, ...held(got) });

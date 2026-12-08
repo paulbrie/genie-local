@@ -9,6 +9,7 @@ import { getProjectIdBySlug } from "@/lib/data";
 import { inviteLink, PORTAL_ROLES } from "@/lib/portal/core";
 import { invitePortalUser, relinkPortalUser, revokePortalUser, setPortalRole } from "@/lib/portal/db";
 import { setPortalSharing } from "@/lib/portal/settings";
+import { setOneAtATime } from "@/lib/project-lock";
 import { requireAdmin } from "@/lib/require-admin";
 import { readSessionToken, SESSION_COOKIE, sessionEmail } from "@/lib/session";
 
@@ -75,4 +76,12 @@ export async function setSharingAction(slug: string, patch: { showLive?: boolean
   const parsed = z.object({ showLive: z.boolean().optional(), showDev: z.boolean().optional(), liveLogs: z.boolean().optional(), devLogs: z.boolean().optional(), devRestart: z.boolean().optional() }).parse(patch);
   await setPortalSharing(projectId, parsed);
   done();
+}
+
+/** One ticket at a time for the project (src/lib/project-lock.ts): claims, delegations and the portal's Start work wait for the one under way. */
+export async function setOneAtATimeAction(slug: string, on: boolean): Promise<void> {
+  const { projectId } = await owner(slug);
+  await setOneAtATime(projectId, z.boolean().parse(on));
+  done();
+  revalidatePath("/projects/[slug]", "layout");
 }

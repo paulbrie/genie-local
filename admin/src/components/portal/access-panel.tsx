@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { inviteAction, relinkAction, revokeAction, setRoleAction, setSharingAction } from "@/app/projects/[slug]/access/actions";
+import { inviteAction, relinkAction, revokeAction, setOneAtATimeAction, setRoleAction, setSharingAction } from "@/app/projects/[slug]/access/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -57,7 +57,7 @@ function RoleSelect({ value, onChange, disabled, id }: { value: string; onChange
  * A project's Access tab: the people who may manage it from outside the server, through the project portal
  * (/portal). Each has a link of their own (shown once), a role, and can be cut off; below, what they did.
  */
-export function AccessPanel({ slug, users, audit, sharing, shown }: { slug: string; users: User[]; audit: Audit[]; sharing: Sharing; shown: Shown }) {
+export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime }: { slug: string; users: User[]; audit: Audit[]; sharing: Sharing; shown: Shown; oneAtATime: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [name, setName] = useState("");
@@ -222,6 +222,34 @@ export function AccessPanel({ slug, users, audit, sharing, shown }: { slug: stri
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold">How its tickets are worked</h2>
+        <ul className="divide-y rounded-lg border">
+          <li className="flex items-start gap-3 px-3 py-2">
+            <input
+              id="one-at-a-time"
+              type="checkbox"
+              className="mt-1"
+              checked={oneAtATime}
+              disabled={pending}
+              onChange={(e) => {
+                const on = e.target.checked;
+                start(async () => {
+                  await setOneAtATimeAction(slug, on);
+                  after();
+                });
+              }}
+            />
+            <label htmlFor="one-at-a-time" className="min-w-0 flex-1 cursor-pointer">
+              <span className="block text-sm font-medium">One ticket at a time</span>
+              <span className="block text-xs text-muted-foreground">
+                While a ticket is in progress and its agent is still there, no other is claimed (agents&apos; claim_task), delegated (the Tasks tab) or started from the portal: the answer names the one under way. All of the project&apos;s tickets, not only the portal&apos;s. For a project with one dev run and a release to test: agents work in order, nothing lands on top of a half-built change.
+              </span>
+            </label>
+          </li>
+        </ul>
       </section>
 
       <section className="space-y-2">

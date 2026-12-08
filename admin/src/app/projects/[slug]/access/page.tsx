@@ -35,6 +35,7 @@ export default async function ProjectAccessPage({ params }: { params: Promise<{ 
       users={users.map((u) => ({ ...u, createdAt: u.createdAt.toISOString(), lastSeenAt: u.lastSeenAt?.toISOString() ?? null, revokedAt: u.revokedAt?.toISOString() ?? null }))}
       audit={audit.map((a) => ({ ...a, at: a.at.toISOString() }))}
       sharing={sharing}
+      oneAtATime={detail.project.oneAtATime}
       shown={{
         live: production?.url ?? null,
         dev: routed.map((a) => `${mountPath(detail.project.slug, a.slug, routed.length === 1)}/`),

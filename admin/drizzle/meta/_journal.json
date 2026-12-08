@@ -239,6 +239,13 @@
       "when": 1796767110310,
       "tag": "0033_portal_dev_restart",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796770210756,
+      "tag": "0034_projects_one_at_a_time",
+      "breakpoints": true
     }
   ]
 }
