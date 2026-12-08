@@ -113,6 +113,10 @@ try {
   r = await call(users.Lead.token, "me");
   check("lead: may do all", r.body.can?.start === true && r.body.can.ticket === true);
   check("answers aren't cached", (r.headers.get("cache-control") ?? "").includes("no-store"));
+  r = await call(users.Reader.token, "memory");
+  check("reader: the project's memory, figures only", r.status === 200 && typeof r.body.bytes === "number" && r.body.bytes >= 0 && r.body.peakDayBytes >= r.body.bytes && !("projects" in r.body) && !("groups" in r.body), JSON.stringify(r.body));
+  r = await call(null, "memory");
+  check("no token, no figure", r.status === 401, r.status);
 
   // --- requests ---
   r = await call(users.Reader.token, "tickets");

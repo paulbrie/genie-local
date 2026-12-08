@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { BASE_PATH } from "@/lib/config";
-import { formatRelativeTime } from "@/lib/format";
+import { formatBytes, formatRelativeTime } from "@/lib/format";
 import { PLAIN_STATUS_LABELS, type PlainStatus, PORTAL_TOKEN_RE } from "@/lib/portal/core";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 const TOKEN_KEY = "spiridus-portal-token";
 
 type Me = { user: { name: string; role: string }; project: { name: string }; can: { ticket: boolean; comment: boolean; start: boolean; chat: boolean } };
+type Memory = { bytes: number; agentBytes: number; peakDayBytes: number };
 type TicketLine = { id: number; title: string; status: PlainStatus; comments: number; updatedAt: string };
 type FileRef = { id: number; name: string; size: number; image: boolean };
 type Ticket = {
@@ -189,9 +190,40 @@ function Join({ error, onToken }: { error: string | null; onToken: (t: string) =
 
 type View = { at: "list" } | { at: "new"; page?: PageShot } | { at: "ticket"; id: number } | { at: "chat" };
 
+/** What the project has in memory on the server, refreshed with the list; nothing until the first answer. */
+function useMemory(api: Api): Memory | null {
+  const [memory, setMemory] = useState<Memory | null>(null);
+  useEffect(() => {
+    let off = false;
+    const load = () =>
+      api<Memory>("memory")
+        .then((m) => !off && setMemory(m))
+        .catch(() => {});
+    load();
+    const t = setInterval(() => document.visibilityState === "visible" && load(), 15_000);
+    return () => {
+      off = true;
+      clearInterval(t);
+    };
+  }, [api]);
+  return memory;
+}
+
+function MemoryLine({ memory }: { memory: Memory | null }) {
+  if (!memory) return null;
+  const peak = memory.peakDayBytes > memory.bytes * 1.1 ? ` · up to ${formatBytes(memory.peakDayBytes)} today` : "";
+  return (
+    <p className="text-xs text-muted-foreground" title="What this project's programs and the agents working on it have in the server's memory right now">
+      {memory.bytes > 0 ? `${formatBytes(memory.bytes)} of memory in use on the server` : "Not using the server's memory right now"}
+      {peak}
+    </p>
+  );
+}
+
 function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void }) {
   const [view, setView] = useState<View>({ at: "list" });
   const canTicket = me.can.ticket;
+  const memory = useMemory(api);
 
   // In the extension's side panel: say we're here, and take the page it hands over onto a new request.
   useEffect(() => {
@@ -239,6 +271,11 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
         )}
       </header>
       <main className="flex min-h-0 flex-1 flex-col px-4 py-4">
+        {view.at === "list" && (
+          <div className="mb-4">
+            <MemoryLine memory={memory} />
+          </div>
+        )}
         {view.at === "list" && <TicketList api={api} onOpen={(id) => setView({ at: "ticket", id })} />}
         {view.at === "new" && <NewRequest key={view.page?.url ?? ""} api={api} page={view.page} onDone={(id) => setView({ at: "ticket", id })} />}
         {view.at === "ticket" && <TicketView api={api} id={view.id} me={me} />}
