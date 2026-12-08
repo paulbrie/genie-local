@@ -264,7 +264,7 @@ try {
     for (let i = 0; i < 21; i++) bad = await call(token(), "me");
     check("an address guessing tokens is turned away after 20 (429)", bad.status === 429, bad.status);
     r = await call(users.Lead.token, "me");
-    check("…even with a good token, for a while", r.status === 429, r.status);
+    check("…while a token that works is still answered from that address", r.status === 200, r.status);
   } else {
     console.log("  (limits skipped: --limits)");
   }

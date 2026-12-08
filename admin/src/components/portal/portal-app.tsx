@@ -68,7 +68,12 @@ class ApiError extends Error {
   }
 }
 
-function useApi(token: string | null) {
+/**
+ * Calls to /api/portal with the token. A 401 from any of them means the token stopped working (ended, replaced): the
+ * page signs out through `onAuthLost` rather than polling on with it, which would count against the address until
+ * it's turned away.
+ */
+function useApi(token: string | null, onAuthLost: (message: string) => void) {
   return useCallback(
     async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
       const res = await fetch(`${BASE_PATH}/api/portal/${path}`, {
@@ -78,11 +83,13 @@ function useApi(token: string | null) {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new ApiError(res.status, body?.error ?? "Something went wrong. Try again in a moment.");
+        const message = body?.error ?? "Something went wrong. Try again in a moment.";
+        if (res.status === 401) onAuthLost(message);
+        throw new ApiError(res.status, message);
       }
       return (res.headers.get("content-type") ?? "").includes("json") ? ((await res.json()) as T) : ((await res.blob()) as T);
     },
-    [token],
+    [token, onAuthLost],
   );
 }
 type Api = ReturnType<typeof useApi>;
@@ -102,7 +109,13 @@ export function PortalApp() {
   const [token, setToken] = useState<string | null | undefined>(undefined);
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const api = useApi(token ?? null);
+  const authLost = useCallback((message: string) => {
+    store.set(null);
+    setMe(null);
+    setToken(null);
+    setError(message);
+  }, []);
+  const api = useApi(token ?? null, authLost);
 
   useEffect(() => {
     const fromLink = tokenIn(window.location.hash);
@@ -121,11 +134,7 @@ export function PortalApp() {
     api<Me>("me")
       .then((m) => !off && setMe(m))
       .catch((e: ApiError) => {
-        if (off) return;
-        if (e.status === 401) {
-          store.set(null);
-          setToken(null);
-        }
+        if (off || e.status === 401) return; // (a 401 signed out already)
         setError(e.message);
       });
     return () => {

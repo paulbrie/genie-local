@@ -40,7 +40,6 @@ export class PortalError extends Error {
  */
 export async function portalSession(req: Request, action: PortalAction): Promise<PortalSession> {
   const ip = clientIp(req);
-  if (limiter.full(`bad:${ip}`, BAD_TOKEN_LIMIT)) throw new PortalError(429, "Too many attempts. Try again in a few minutes.");
   const token = bearerToken(req.headers.get("authorization"));
   const [row] = token
     ? await db
@@ -50,6 +49,10 @@ export async function portalSession(req: Request, action: PortalAction): Promise
         .where(and(eq(portalUsers.tokenHash, hashOf(token)), isNull(portalUsers.revokedAt), eq(projects.archived, false)))
     : [];
   if (!row) {
+    // An address that keeps failing is turned away for a while. Only its failures: a token that works is answered
+    // whatever its neighbours sent (a stale tab on the same network, a guesser behind the same NAT), since a token
+    // is 32 random bytes and the lookup costs one indexed read.
+    if (limiter.full(`bad:${ip}`, BAD_TOKEN_LIMIT)) throw new PortalError(429, "Too many attempts. Try again in a few minutes.");
     limiter.take(`bad:${ip}`, BAD_TOKEN_LIMIT);
     throw new PortalError(401, "This invitation link doesn't work (anymore). Ask the project's owner for a new one.");
   }
