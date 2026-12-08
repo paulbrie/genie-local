@@ -143,6 +143,8 @@ export const API_ROUTES = [
   "/api/portal/logs",
   "/api/portal/me",
   "/api/portal/memory",
+  "/api/portal/messages",
+  "/api/portal/people",
   "/api/portal/tickets",
   "/api/portal/tickets/[id]",
   "/api/portal/tickets/[id]/comments",

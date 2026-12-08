@@ -624,6 +624,27 @@ export const portalSettings = pgTable("portal_settings", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** A message between two of a project's outside users, through the portal (never read by the owner; the audit log says only who wrote to whom). */
+export const portalMessages = pgTable(
+  "portal_messages",
+  {
+    id: serial("id").primaryKey(),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    fromUserId: integer("from_user_id")
+      .notNull()
+      .references(() => portalUsers.id, { onDelete: "cascade" }),
+    toUserId: integer("to_user_id")
+      .notNull()
+      .references(() => portalUsers.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+  },
+  (t) => [index("portal_messages_to_unread").on(t.toUserId, t.readAt), index("portal_messages_pair").on(t.projectId, t.fromUserId, t.toUserId)],
+);
+
 export type Connection = typeof connections.$inferSelect;
 export type SavedQuery = typeof savedQueries.$inferSelect;
 export type Diagram = typeof diagrams.$inferSelect;
@@ -650,3 +671,4 @@ export type RailwayIssue = typeof railwayIssues.$inferSelect;
 export type PortalUser = typeof portalUsers.$inferSelect;
 export type PortalAudit = typeof portalAudit.$inferSelect;
 export type PortalSettings = typeof portalSettings.$inferSelect;
+export type PortalMessage = typeof portalMessages.$inferSelect;

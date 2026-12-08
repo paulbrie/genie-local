@@ -18,9 +18,9 @@ export const PORTAL_ROLE_HELP: Record<PortalRole, string> = {
   delegate: "Also starts an agent on a request, and their comments reach the agent working on it.",
 };
 
-export type PortalAction = "view" | "chat" | "ticket" | "comment" | "start";
+export type PortalAction = "view" | "chat" | "ticket" | "comment" | "start" | "message";
 
-const NEEDS: Record<PortalAction, PortalRole> = { view: "read", chat: "read", ticket: "ticket", comment: "ticket", start: "delegate" };
+const NEEDS: Record<PortalAction, PortalRole> = { view: "read", chat: "read", ticket: "ticket", comment: "ticket", start: "delegate", message: "read" };
 
 /** May someone with `role` do `action`? Each role includes the ones before it. */
 export function portalCan(role: string, action: PortalAction): boolean {
@@ -49,6 +49,7 @@ export const PORTAL_LIMITS: Record<Exclude<PortalAction, "view">, [number, numbe
   ticket: [20, 3_600_000],
   comment: [60, 3_600_000],
   start: [5, 3_600_000],
+  message: [120, 3_600_000],
 };
 /** Wrong tokens from one address, before it is turned away for a while. */
 export const BAD_TOKEN_LIMIT: [number, number] = [20, 600_000];

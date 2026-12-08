@@ -247,6 +247,32 @@ try {
     console.log("  (chat skipped: --chat)");
   }
 
+  // --- messages between the project's people ---
+  r = await call(users.Reader.token, "people");
+  check("reader: the others on the project, not themself", r.status === 200 && r.body.people.map((p) => p.name).join() === "Asker,Lead" && r.body.people.every((p) => p.unread === 0), JSON.stringify(r.body));
+  const asker = r.body.people.find((p) => p.name === "Asker");
+  r = await call(users.Reader.token, "messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: asker.id, body: "Hi Asker, did you see the map?" }) });
+  check("reader writes to Asker", r.status === 200 && Number.isInteger(r.body.id), JSON.stringify(r.body));
+  r = await call(users.Reader.token, "messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: users.Reader.id, body: "to myself" }) });
+  check("…not to themself (404)", r.status === 404, r.status);
+  r = await call(users.Reader.token, "messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: asker.id, body: "" }) });
+  check("…nor nothing (400)", r.status === 400, r.status);
+  const [{ id: strangerId }] = await q("insert into portal_users (project_id, name, role, token_hash, created_by) values ($1, 'Stranger', 'read', $2, 'e2e') returning id", [otherId, sha(token())]);
+  r = await call(users.Reader.token, "messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: strangerId, body: "psst" }) });
+  check("…nor to someone on another project (404)", r.status === 404, r.status);
+  r = await call(users.Asker.token, "people");
+  check("asker: one unread from Reader", r.body.people.find((p) => p.name === "Reader")?.unread === 1 && !r.body.people.some((p) => p.name === "Stranger"), JSON.stringify(r.body));
+  r = await call(users.Asker.token, `messages?with=${users.Reader.id}`);
+  check("asker reads the conversation", r.status === 200 && r.body.with.name === "Reader" && r.body.messages.length === 1 && r.body.messages[0].mine === false && r.body.messages[0].body === "Hi Asker, did you see the map?", JSON.stringify(r.body));
+  r = await call(users.Asker.token, "people");
+  check("…which marks it read", r.body.people.find((p) => p.name === "Reader")?.unread === 0, JSON.stringify(r.body));
+  r = await call(users.Asker.token, "messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: users.Reader.id, body: "Yes, on it." }) });
+  r = await call(users.Reader.token, `messages?with=${asker.id}`);
+  check("reader sees both, oldest first", r.body.messages.length === 2 && r.body.messages[0].mine === true && r.body.messages[1].mine === false && r.body.messages[1].body === "Yes, on it.", JSON.stringify(r.body.messages));
+  r = await call(users.Reader.token, `messages?with=${strangerId}`);
+  check("a conversation with someone on another project → 404", r.status === 404, r.status);
+  check("the audit log says who wrote to whom, never what", (await q("select detail from portal_audit where project_id = $1 and action = 'message'", [projectId])).map((a) => a.detail).join() === "Asker,Reader");
+
   // --- the audit log ---
   const audit = await q("select action, task_id, detail from portal_audit where project_id = $1 order by id", [projectId]);
   check("the audit log has the request, the comments" + (flag("--chat") ? ", the question" : ""), audit.some((a) => a.action === "ticket" && a.task_id === t1) && audit.filter((a) => a.action === "comment").length === 2 && (!flag("--chat") || audit.some((a) => a.action === "chat")), JSON.stringify(audit));

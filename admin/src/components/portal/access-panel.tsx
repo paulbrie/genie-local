@@ -24,6 +24,7 @@ const ACTIONS: Record<string, string> = {
   comment: "commented",
   start: "started an agent",
   chat: "asked the chat",
+  message: "wrote to",
   limited: "was slowed down (too many)",
   invited: "Invited",
   role: "Role changed",

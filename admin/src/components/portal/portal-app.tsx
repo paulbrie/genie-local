@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Camera, Loader2, Paperclip, Play, Plus, ScrollText, Send, X } from "lucide-react";
+import { ArrowLeft, Camera, Loader2, Paperclip, Play, Plus, ScrollText, Send, Users, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Markdown } from "@/components/markdown";
@@ -26,6 +26,8 @@ type Me = {
   links: { live: string | null; dev: { name: string; url: string }[]; logs: { live: boolean; dev: boolean } };
 };
 type Log = { which: "live" | "dev"; source: string | null; lines: string[]; at: number };
+type Person = { id: number; name: string; role: string; lastSeenAt: string | null; unread: number };
+type Thread = { with: { id: number; name: string }; messages: { id: number; mine: boolean; body: string; at: string }[] };
 type Memory = { bytes: number; agentBytes: number; peakDayBytes: number };
 type TicketLine = { id: number; title: string; status: PlainStatus; comments: number; updatedAt: string };
 type FileRef = { id: number; name: string; size: number; image: boolean };
@@ -211,7 +213,7 @@ function Join({ error, onToken }: { error: string | null; onToken: (t: string) =
   );
 }
 
-type View = { at: "list" } | { at: "new"; page?: PageShot } | { at: "ticket"; id: number } | { at: "logs" };
+type View = { at: "list" } | { at: "new"; page?: PageShot } | { at: "ticket"; id: number } | { at: "logs" } | { at: "people" } | { at: "message"; id: number; name: string };
 
 /** What the project has in memory on the server, refreshed with the list; nothing until the first answer. */
 function useMemory(api: Api): Memory | null {
@@ -269,10 +271,31 @@ function MemoryLine({ memory }: { memory: Memory | null }) {
   );
 }
 
+/** The others on the project, refreshed every 15 s while the page shows (the People button's unread count). */
+function usePeople(api: Api): Person[] | null {
+  const [people, setPeople] = useState<Person[] | null>(null);
+  useEffect(() => {
+    let off = false;
+    const load = () =>
+      api<{ people: Person[] }>("people")
+        .then((r) => !off && setPeople(r.people))
+        .catch(() => {});
+    load();
+    const t = setInterval(() => document.visibilityState === "visible" && load(), 15_000);
+    return () => {
+      off = true;
+      clearInterval(t);
+    };
+  }, [api]);
+  return people;
+}
+
 function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void }) {
   const [view, setView] = useState<View>({ at: "list" });
   const canTicket = me.can.ticket;
   const memory = useMemory(api);
+  const people = usePeople(api);
+  const unread = people?.reduce((n, p) => n + p.unread, 0) ?? 0;
 
   // In the extension's side panel: say we're here, and take the page it hands over onto a new request.
   useEffect(() => {
@@ -308,6 +331,12 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
           <h1 className="truncate text-base font-semibold">{me.project.name}</h1>
           <p className="truncate text-xs text-muted-foreground">{me.user.name} · {me.user.role}</p>
         </div>
+        {view.at === "list" && people && people.length > 0 && (
+          <Button variant="outline" size="sm" onClick={() => setView({ at: "people" })} title="The others on this project: write to them">
+            <Users className="size-4" /> People
+            {unread > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground">{unread}</span>}
+          </Button>
+        )}
         {view.at === "list" && (me.links.logs.live || me.links.logs.dev) && (
           <Button variant="outline" size="sm" onClick={() => setView({ at: "logs" })} title="The project's logs, as its owner shares them">
             <ScrollText className="size-4" /> Logs
@@ -330,6 +359,8 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
         {view.at === "new" && <NewRequest key={view.page?.url ?? ""} api={api} page={view.page} onDone={(id) => setView({ at: "ticket", id })} />}
         {view.at === "ticket" && <TicketView api={api} id={view.id} me={me} />}
         {view.at === "logs" && <Logs api={api} shared={me.links.logs} />}
+        {view.at === "people" && <People people={people ?? []} onOpen={(p) => setView({ at: "message", id: p.id, name: p.name })} />}
+        {view.at === "message" && <Thread api={api} withId={view.id} name={view.name} />}
       </main>
       {me.can.chat && <AskBubble api={api} project={me.project.name} />}
       {view.at === "list" && (
@@ -842,5 +873,116 @@ function LogPane({ api, which }: { api: Api; which: "live" | "dev" }) {
         <p className="mt-6 text-center text-sm text-muted-foreground">{which === "live" ? "No problems reported from the live site." : "The test version hasn't written anything yet."}</p>
       )}
     </>
+  );
+}
+
+
+/** The others with access to the project: a click opens the conversation with them. */
+function People({ people, onOpen }: { people: Person[]; onOpen: (p: Person) => void }) {
+  if (!people.length) return <p className="mt-10 text-center text-sm text-muted-foreground">Nobody else has access to this project yet.</p>;
+  return (
+    <div className="space-y-2">
+      <h2 className="text-base font-semibold">People on this project</h2>
+      <ul className="divide-y rounded-lg border">
+        {people.map((p) => (
+          <li key={p.id}>
+            <button type="button" onClick={() => onOpen(p)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-muted/50">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium">{p.name}</span>
+                <span className="block text-xs text-muted-foreground">
+                  {p.role}
+                  {p.lastSeenAt ? ` · last here ${formatRelativeTime(p.lastSeenAt)}` : ""}
+                </span>
+              </span>
+              {p.unread > 0 && <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground">{p.unread} new</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** The conversation with one person: their messages and mine, refreshed every 10 s; a message is text only. */
+function Thread({ api, withId, name }: { api: Api; withId: number; name: string }) {
+  const [thread, setThread] = useState<Thread | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+  const load = useCallback(
+    () =>
+      api<Thread>(`messages?with=${withId}`)
+        .then((t) => setThread(t))
+        .catch((e: Error) => setError(e.message)),
+    [api, withId],
+  );
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => document.visibilityState === "visible" && void load(), 10_000);
+    return () => clearInterval(t);
+  }, [load]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [thread?.messages.length]);
+
+  const send = async () => {
+    const body = text.trim();
+    if (!body || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api("messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: withId, body }) });
+      setText("");
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <h2 className="mb-3 text-base font-semibold">{name}</h2>
+      <div className="flex-1 space-y-2 pb-4">
+        {!thread && !error && <Loader2 className="mx-auto mt-10 size-5 animate-spin text-muted-foreground" />}
+        {thread && !thread.messages.length && <p className="mt-6 text-center text-sm text-muted-foreground">Nothing yet. Write the first message.</p>}
+        {thread?.messages.map((m) => (
+          <div key={m.id} className={cn("max-w-[85%] rounded-lg px-3 py-2 text-sm", m.mine ? "ml-auto bg-primary text-primary-foreground" : "bg-muted")}>
+            <p className="whitespace-pre-wrap break-words">{m.body}</p>
+            <p className={cn("mt-1 text-[10px]", m.mine ? "text-primary-foreground/70" : "text-muted-foreground")}>{formatRelativeTime(m.at)}</p>
+          </div>
+        ))}
+        <div ref={end} />
+      </div>
+      {error && <p className="pb-1 text-sm text-destructive">{error}</p>}
+      <form
+        className="sticky bottom-0 flex gap-2 bg-background py-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+      >
+        <Textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+          maxLength={2000}
+          rows={2}
+          placeholder={`Write to ${name}… (Enter sends, Shift+Enter for a new line)`}
+          aria-label={`Your message to ${name}`}
+          autoFocus
+        />
+        <Button type="submit" disabled={busy || !text.trim()} aria-label="Send">
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+        </Button>
+      </form>
+    </div>
   );
 }
