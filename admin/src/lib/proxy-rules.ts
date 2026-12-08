@@ -6,6 +6,16 @@ export const GENIE_CALLBACK = "/api/auth/genie/callback";
 /** The Spiridus Bridge extension's own routes: they check its pairing token (src/lib/browsers/ext.ts), not a session. */
 export const BROWSER_EXT_PREFIX = "/api/browsers/ext/";
 
+/**
+ * The project portal: its page (/portal, which holds nothing until it is given an invitation's token) and its API,
+ * which answers only to such a token (src/lib/portal/db.ts). Not exempt from the origin check: the page is this origin's.
+ */
+export const PORTAL_PAGE = "/portal";
+export const PORTAL_API_PREFIX = "/api/portal/";
+/** Set by the proxy on a portal page's request, for the root layout: render the page alone (no sidebar, docks, polling). */
+export const BARE_HEADER = "x-spiridus-bare";
+export const isPortalPage = (path: string) => path === PORTAL_PAGE || path.startsWith(`${PORTAL_PAGE}/`);
+
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
@@ -25,15 +35,17 @@ export function skipsOriginCheck(path: string, method: string): boolean {
 }
 
 /**
- * Reachable signed out: the login page (GET), the login / logout routes, Sign in with Genie, and the
- * extension's routes (which refuse anything without a paired browser's token themselves).
+ * Reachable signed out: the login page (GET), the login / logout routes, Sign in with Genie, the
+ * extension's routes (which refuse anything without a paired browser's token themselves), and the project portal
+ * (its page, GET only, and its API, which refuses anything without an invitation's token).
  */
 export function isPublicPath(path: string, method: string): boolean {
-  if (path === "/login") return SAFE_METHODS.has(method.toUpperCase());
+  if (path === "/login" || isPortalPage(path)) return SAFE_METHODS.has(method.toUpperCase());
   return (
     path === "/api/login" ||
     path === "/api/logout" ||
     path.startsWith("/api/auth/genie/") ||
-    path.startsWith(BROWSER_EXT_PREFIX)
+    path.startsWith(BROWSER_EXT_PREFIX) ||
+    path.startsWith(PORTAL_API_PREFIX)
   );
 }

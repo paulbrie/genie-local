@@ -1,0 +1,563 @@
+"use client";
+
+import { ArrowLeft, Camera, Loader2, MessageCircle, Paperclip, Plus, Send, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { Markdown } from "@/components/markdown";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { BASE_PATH } from "@/lib/config";
+import { formatRelativeTime } from "@/lib/format";
+import { PLAIN_STATUS_LABELS, type PlainStatus, PORTAL_TOKEN_RE } from "@/lib/portal/core";
+import { cn } from "@/lib/utils";
+
+// The project portal's page (/portal): what someone outside the server sees of a project. Requests (the project's
+// tickets, in plain words) and a chat about the project, all through /api/portal with the token of their invitation
+// link. Inside the Spiridus Portal extension's side panel (admin/portal-extension) it also takes the page the person
+// is on (address, title, screenshot) onto a new request.
+
+const TOKEN_KEY = "spiridus-portal-token";
+
+type Me = { user: { name: string; role: string }; project: { name: string }; can: { ticket: boolean; comment: boolean; start: boolean; chat: boolean } };
+type TicketLine = { id: number; title: string; status: PlainStatus; comments: number; updatedAt: string };
+type FileRef = { id: number; name: string; size: number; image: boolean };
+type Ticket = {
+  id: number;
+  title: string;
+  description: string | null;
+  status: PlainStatus;
+  createdAt: string;
+  files: FileRef[];
+  comments: { id: number; who: string; mine: boolean; body: string; at: string; files: FileRef[] }[];
+};
+/** The page the person is on, handed over by the extension's side panel. */
+type PageShot = { url: string; title: string; screenshot: File | null };
+
+const store = {
+  get: () => {
+    try {
+      return localStorage.getItem(TOKEN_KEY);
+    } catch {
+      return null; // storage is off in this frame: the token lives for this visit
+    }
+  },
+  set: (t: string | null) => {
+    try {
+      if (t) localStorage.setItem(TOKEN_KEY, t);
+      else localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      /* as above */
+    }
+  },
+};
+
+/** The token of an invitation link, or of the text someone pasted (the link, or the token alone). */
+function tokenIn(text: string): string | null {
+  const t = text.trim().split("#").pop() ?? "";
+  return PORTAL_TOKEN_RE.test(t) ? t : null;
+}
+
+class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function useApi(token: string | null) {
+  return useCallback(
+    async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
+      const res = await fetch(`${BASE_PATH}/api/portal/${path}`, {
+        ...init,
+        headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new ApiError(res.status, body?.error ?? "Something went wrong. Try again in a moment.");
+      }
+      return (res.headers.get("content-type") ?? "").includes("json") ? ((await res.json()) as T) : ((await res.blob()) as T);
+    },
+    [token],
+  );
+}
+type Api = ReturnType<typeof useApi>;
+
+const STATUS_STYLE: Record<PlainStatus, string> = {
+  requested: "bg-muted text-muted-foreground",
+  building: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300",
+  done: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300",
+};
+
+function StatusPill({ status }: { status: PlainStatus }) {
+  return <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", STATUS_STYLE[status])}>{PLAIN_STATUS_LABELS[status]}</span>;
+}
+
+export function PortalApp() {
+  // undefined: not looked yet (the first render, the server's too)
+  const [token, setToken] = useState<string | null | undefined>(undefined);
+  const [me, setMe] = useState<Me | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const api = useApi(token ?? null);
+
+  useEffect(() => {
+    const fromLink = tokenIn(window.location.hash);
+    if (fromLink) {
+      store.set(fromLink);
+      // the token leaves the address bar (and the history) once kept
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    const t = setTimeout(() => setToken(fromLink ?? store.get()), 0);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    let off = false;
+    api<Me>("me")
+      .then((m) => !off && setMe(m))
+      .catch((e: ApiError) => {
+        if (off) return;
+        if (e.status === 401) {
+          store.set(null);
+          setToken(null);
+        }
+        setError(e.message);
+      });
+    return () => {
+      off = true;
+    };
+  }, [token, api]);
+
+  if (token === undefined) return <Centered><Loader2 className="size-5 animate-spin text-muted-foreground" /></Centered>;
+  if (!token) {
+    return (
+      <Join
+        error={error}
+        onToken={(t) => {
+          store.set(t);
+          setError(null);
+          setToken(t);
+        }}
+      />
+    );
+  }
+  if (!me) return <Centered>{error ? <p className="text-sm text-destructive">{error}</p> : <Loader2 className="size-5 animate-spin text-muted-foreground" />}</Centered>;
+  return (
+    <Signed
+      me={me}
+      api={api}
+      onLeave={() => {
+        store.set(null);
+        setMe(null);
+        setToken(null);
+      }}
+    />
+  );
+}
+
+function Centered({ children }: { children: React.ReactNode }) {
+  return <div className="flex min-h-dvh items-center justify-center p-6">{children}</div>;
+}
+
+function Join({ error, onToken }: { error: string | null; onToken: (t: string) => void }) {
+  const [text, setText] = useState("");
+  const [bad, setBad] = useState(false);
+  return (
+    <Centered>
+      <form
+        className="w-full max-w-sm space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const t = tokenIn(text);
+          if (t) onToken(t);
+          else setBad(true);
+        }}
+      >
+        <h1 className="text-lg font-semibold">Spiridus Portal</h1>
+        <p className="text-sm text-muted-foreground">Open the invitation link you were sent, or paste it here.</p>
+        <Input value={text} onChange={(e) => { setText(e.target.value); setBad(false); }} placeholder="https://…/portal#…" aria-label="Invitation link" autoFocus />
+        {(bad || error) && <p className="text-sm text-destructive">{bad ? "That doesn't look like an invitation link." : error}</p>}
+        <Button type="submit" className="w-full">Continue</Button>
+      </form>
+    </Centered>
+  );
+}
+
+type View = { at: "list" } | { at: "new"; page?: PageShot } | { at: "ticket"; id: number } | { at: "chat" };
+
+function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void }) {
+  const [view, setView] = useState<View>({ at: "list" });
+  const canTicket = me.can.ticket;
+
+  // In the extension's side panel: say we're here, and take the page it hands over onto a new request.
+  useEffect(() => {
+    if (window.parent === window) return;
+    const onMessage = async (e: MessageEvent) => {
+      if (e.source !== window.parent || !e.origin.startsWith("chrome-extension://")) return;
+      const d = e.data as { type?: string; url?: unknown; title?: unknown; screenshot?: unknown };
+      if (d?.type !== "spiridus-portal:page" || !canTicket) return;
+      let screenshot: File | null = null;
+      if (typeof d.screenshot === "string" && d.screenshot.startsWith("data:image/")) {
+        try {
+          screenshot = new File([await (await fetch(d.screenshot)).blob()], "screenshot.jpg", { type: "image/jpeg" });
+        } catch {
+          /* the request goes without it */
+        }
+      }
+      setView({ at: "new", page: { url: String(d.url ?? ""), title: String(d.title ?? ""), screenshot } });
+    };
+    window.addEventListener("message", onMessage);
+    window.parent.postMessage({ type: "spiridus-portal:ready", canTicket }, "*");
+    return () => window.removeEventListener("message", onMessage);
+  }, [canTicket]);
+
+  return (
+    <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col">
+      <header className="sticky top-0 z-10 flex items-center gap-2 border-b bg-background/95 px-4 py-3 backdrop-blur">
+        {view.at !== "list" && (
+          <Button variant="ghost" size="icon" className="-ml-2 size-8" onClick={() => setView({ at: "list" })} aria-label="Back to the requests">
+            <ArrowLeft className="size-4" />
+          </Button>
+        )}
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-base font-semibold">{me.project.name}</h1>
+          <p className="truncate text-xs text-muted-foreground">{me.user.name} · {me.user.role}</p>
+        </div>
+        {view.at === "list" && me.can.chat && (
+          <Button variant="outline" size="sm" onClick={() => setView({ at: "chat" })}>
+            <MessageCircle className="size-4" /> Ask
+          </Button>
+        )}
+        {view.at === "list" && canTicket && (
+          <Button size="sm" onClick={() => setView({ at: "new" })}>
+            <Plus className="size-4" /> New request
+          </Button>
+        )}
+      </header>
+      <main className="flex min-h-0 flex-1 flex-col px-4 py-4">
+        {view.at === "list" && <TicketList api={api} onOpen={(id) => setView({ at: "ticket", id })} />}
+        {view.at === "new" && <NewRequest key={view.page?.url ?? ""} api={api} page={view.page} onDone={(id) => setView({ at: "ticket", id })} />}
+        {view.at === "ticket" && <TicketView api={api} id={view.id} me={me} />}
+        {view.at === "chat" && <Chat api={api} project={me.project.name} />}
+      </main>
+      {view.at === "list" && (
+        <footer className="px-4 pb-4 text-center text-xs text-muted-foreground">
+          <button type="button" className="underline-offset-2 hover:underline" onClick={() => confirm("Forget your invitation on this device? You'll need the link again.") && onLeave()}>
+            Sign out of this device
+          </button>
+        </footer>
+      )}
+    </div>
+  );
+}
+
+function TicketList({ api, onOpen }: { api: Api; onOpen: (id: number) => void }) {
+  const [tickets, setTickets] = useState<TicketLine[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let off = false;
+    const load = () =>
+      api<{ tickets: TicketLine[] }>("tickets")
+        .then((r) => !off && (setTickets(r.tickets), setError(null)))
+        .catch((e: Error) => !off && setError(e.message));
+    load();
+    // (only while the page shows)
+    const t = setInterval(() => document.visibilityState === "visible" && load(), 15_000);
+    return () => {
+      off = true;
+      clearInterval(t);
+    };
+  }, [api]);
+
+  if (!tickets) return error ? <p className="text-sm text-destructive">{error}</p> : <Loader2 className="mx-auto mt-10 size-5 animate-spin text-muted-foreground" />;
+  if (!tickets.length) return <p className="mt-10 text-center text-sm text-muted-foreground">Nothing has been asked for yet.</p>;
+  const groups: PlainStatus[] = ["building", "requested", "done"];
+  return (
+    <div className="space-y-6">
+      {groups.map((g) => {
+        const rows = tickets.filter((t) => t.status === g);
+        if (!rows.length) return null;
+        return (
+          <section key={g}>
+            <h2 className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+              {PLAIN_STATUS_LABELS[g]} <span className="font-normal">({rows.length})</span>
+            </h2>
+            <ul className="divide-y rounded-lg border">
+              {rows.map((t) => (
+                <li key={t.id}>
+                  <button type="button" onClick={() => onOpen(t.id)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-muted/50">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{t.title}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {formatRelativeTime(t.updatedAt)}
+                        {t.comments > 0 && ` · ${t.comments} message${t.comments === 1 ? "" : "s"}`}
+                      </span>
+                    </span>
+                    <StatusPill status={t.status} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function FilePicker({ files, setFiles }: { files: File[]; setFiles: (f: File[]) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <input ref={ref} type="file" multiple hidden onChange={(e) => { setFiles([...files, ...Array.from(e.target.files ?? [])].slice(0, 6)); e.target.value = ""; }} />
+      <Button type="button" variant="outline" size="sm" onClick={() => ref.current?.click()}>
+        <Paperclip className="size-4" /> Add a file
+      </Button>
+      {files.map((f, i) => (
+        <span key={`${f.name}-${i}`} className="flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs">
+          {f.name === "screenshot.jpg" && <Camera className="size-3" />}
+          <span className="max-w-40 truncate">{f.name}</span>
+          <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function NewRequest({ api, page, onDone }: { api: Api; page?: PageShot; onDone: (id: number) => void }) {
+  const [title, setTitle] = useState("");
+  const [details, setDetails] = useState("");
+  const [files, setFiles] = useState<File[]>(page?.screenshot ? [page.screenshot] : []);
+  const [withPage, setWithPage] = useState(!!page?.url);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    const form = new FormData();
+    form.set("title", title);
+    form.set("details", details);
+    if (page && withPage) {
+      form.set("pageUrl", page.url);
+      form.set("pageTitle", page.title);
+    }
+    for (const f of files) form.append("files", f);
+    try {
+      onDone((await api<{ id: number }>("tickets", { method: "POST", body: form })).id);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <h2 className="text-base font-semibold">New request</h2>
+      <div className="space-y-1.5">
+        <label htmlFor="portal-title" className="text-sm font-medium">What do you need?</label>
+        <Input id="portal-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} placeholder="In a few words" required autoFocus />
+      </div>
+      <div className="space-y-1.5">
+        <label htmlFor="portal-details" className="text-sm font-medium">Details</label>
+        <Textarea id="portal-details" value={details} onChange={(e) => setDetails(e.target.value)} maxLength={5000} rows={6} placeholder="What happens now, what you'd like instead, where you saw it…" />
+      </div>
+      {page?.url && (
+        <label className="flex items-start gap-2 rounded-md border p-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={withPage} onChange={(e) => setWithPage(e.target.checked)} />
+          <span className="min-w-0">
+            <span className="block">Include the page I&apos;m on</span>
+            <span className="block truncate text-xs text-muted-foreground">{page.title || page.url}</span>
+          </span>
+        </label>
+      )}
+      <FilePicker files={files} setFiles={setFiles} />
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      <Button type="submit" disabled={busy || !title.trim()}>
+        {busy && <Loader2 className="size-4 animate-spin" />} Send request
+      </Button>
+    </form>
+  );
+}
+
+/** A picture on a request: fetched with the token, shown from a blob (an <img src> couldn't carry the token). */
+function Picture({ api, file }: { api: Api; file: FileRef }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let made: string | null = null;
+    let off = false;
+    api<Blob>(`files/${file.id}`)
+      .then((b) => {
+        if (off) return;
+        made = URL.createObjectURL(b);
+        setUrl(made);
+      })
+      .catch(() => {});
+    return () => {
+      off = true;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [api, file.id]);
+  if (!url) return <span className="inline-block h-24 w-32 animate-pulse rounded-md bg-muted" />;
+  return (
+    <a href={url} target="_blank" rel="noreferrer">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a blob, nothing for next/image to optimise */}
+      <img src={url} alt={file.name} className="max-h-48 rounded-md border" />
+    </a>
+  );
+}
+
+function Files({ api, files }: { api: Api; files: FileRef[] }) {
+  if (!files.length) return null;
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      {files.map((f) =>
+        f.image ? <Picture key={f.id} api={api} file={f} /> : <span key={f.id} className="rounded-md bg-muted px-2 py-1 text-xs">{f.name}</span>,
+      )}
+    </div>
+  );
+}
+
+function TicketView({ api, id, me }: { api: Api; id: number; me: Me }) {
+  const [ticket, setTicket] = useState<Ticket | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [body, setBody] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(
+    () =>
+      api<{ ticket: Ticket }>(`tickets/${id}`)
+        .then((r) => setTicket(r.ticket))
+        .catch((e: Error) => setError(e.message)),
+    [api, id],
+  );
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => document.visibilityState === "visible" && void load(), 10_000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const send = () =>
+    act(async () => {
+      const form = new FormData();
+      form.set("body", body);
+      for (const f of files) form.append("files", f);
+      await api(`tickets/${id}/comments`, { method: "POST", body: form });
+      setBody("");
+      setFiles([]);
+    });
+
+  if (!ticket) return error ? <p className="text-sm text-destructive">{error}</p> : <Loader2 className="mx-auto mt-10 size-5 animate-spin text-muted-foreground" />;
+  return (
+    <div className="space-y-5">
+      <div>
+        <div className="flex items-start gap-3">
+          <h2 className="min-w-0 flex-1 text-base font-semibold break-words">{ticket.title}</h2>
+          <StatusPill status={ticket.status} />
+        </div>
+        <p className="mt-0.5 text-xs text-muted-foreground">Asked {formatRelativeTime(ticket.createdAt)}</p>
+        {ticket.description && <div className="mt-3 text-sm"><Markdown source={ticket.description} /></div>}
+        <Files api={api} files={ticket.files} />
+      </div>
+
+      {me.can.start && ticket.status === "requested" && (
+        <div className="flex items-center gap-3 rounded-lg border p-3">
+          <p className="flex-1 text-sm text-muted-foreground">Nobody has started on this yet.</p>
+          <Button size="sm" disabled={busy} onClick={() => act(() => api(`tickets/${id}/start`, { method: "POST" }))}>Start work on it</Button>
+        </div>
+      )}
+
+      <section className="space-y-3">
+        {ticket.comments.map((c) => (
+          <div key={c.id} className={cn("rounded-lg border p-3", c.mine && "bg-muted/40")}>
+            <p className="mb-1 text-xs text-muted-foreground">
+              <span className="font-semibold text-foreground">{c.who}</span> · {formatRelativeTime(c.at)}
+            </p>
+            <div className="text-sm"><Markdown source={c.body} /></div>
+            <Files api={api} files={c.files} />
+          </div>
+        ))}
+      </section>
+
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {me.can.comment && (
+        <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+          <Textarea value={body} onChange={(e) => setBody(e.target.value)} maxLength={5000} rows={3} placeholder="Add a message…" aria-label="Your message" />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <FilePicker files={files} setFiles={setFiles} />
+            <Button type="submit" size="sm" disabled={busy || (!body.trim() && !files.length)}>
+              {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Send
+            </Button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function Chat({ api, project }: { api: Api; project: string }) {
+  const [messages, setMessages] = useState<{ role: "user" | "assistant"; text: string }[]>([]);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages, busy]);
+
+  const ask = async () => {
+    const question = text.trim();
+    if (!question || busy) return;
+    const history = messages;
+    setMessages([...history, { role: "user", text: question }]);
+    setText("");
+    setBusy(true);
+    let answer: string;
+    try {
+      answer = (await api<{ answer: string }>("chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, history }) })).answer;
+    } catch (e) {
+      answer = (e as Error).message;
+    }
+    setMessages((m) => [...m, { role: "assistant", text: answer }]);
+    setBusy(false);
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex-1 space-y-3 pb-4">
+        {!messages.length && (
+          <p className="mt-6 text-center text-sm text-muted-foreground">
+            Ask anything about {project}: what&apos;s being worked on, whether something is done, how a part of it works.
+          </p>
+        )}
+        {messages.map((m, i) => (
+          <div key={i} className={cn("max-w-[85%] rounded-lg px-3 py-2 text-sm", m.role === "user" ? "ml-auto bg-primary text-primary-foreground" : "bg-muted")}>
+            {m.role === "user" ? <p className="whitespace-pre-wrap">{m.text}</p> : <Markdown source={m.text} />}
+          </div>
+        ))}
+        {busy && <div className="w-fit rounded-lg bg-muted px-3 py-2"><Loader2 className="size-4 animate-spin text-muted-foreground" /></div>}
+        <div ref={end} />
+      </div>
+      <form className="sticky bottom-0 flex gap-2 bg-background py-3" onSubmit={(e) => { e.preventDefault(); void ask(); }}>
+        <Input value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} placeholder="Your question" aria-label="Your question" autoFocus />
+        <Button type="submit" disabled={busy || !text.trim()} aria-label="Ask"><Send className="size-4" /></Button>
+      </form>
+    </div>
+  );
+}

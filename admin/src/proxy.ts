@@ -3,10 +3,18 @@ import type { NextRequest } from "next/server";
 
 import { recordProxyRequest } from "@/lib/activity";
 import { originAllowed } from "@/lib/origin";
-import { isPublicPath, skipsOriginCheck } from "@/lib/proxy-rules";
+import { BARE_HEADER, isPortalPage, isPublicPath, skipsOriginCheck } from "@/lib/proxy-rules";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/session";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** On to the app, without a bare-layout header a client sent itself: only the proxy says which page renders bare. */
+function bareStripped(req: NextRequest) {
+  if (!req.headers.has(BARE_HEADER)) return NextResponse.next();
+  const headers = new Headers(req.headers);
+  headers.delete(BARE_HEADER);
+  return NextResponse.next({ request: { headers } });
+}
 
 function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -53,11 +61,20 @@ export async function proxy(req: NextRequest) {
 
   // Login page (GET only) + auth endpoints (incl. Sign in with Genie): allowed unauthenticated.
   if (isPublicPath(path, method)) {
-    return NextResponse.next();
+    // The portal's page is for people outside: the layout renders it alone, with none of the admin around it.
+    if (isPortalPage(path)) {
+      const headers = new Headers(req.headers);
+      headers.set(BARE_HEADER, "1");
+      const res = NextResponse.next({ request: { headers } });
+      // framed only by this site and by an extension's page (the Spiridus Portal side panel): never by another website
+      res.headers.set("Content-Security-Policy", "frame-ancestors 'self' chrome-extension:");
+      return res;
+    }
+    return bareStripped(req);
   }
 
   if (authed) {
-    return NextResponse.next();
+    return bareStripped(req);
   }
 
   // Agent path: the diagrams API accepts a shared key so a server-side agent can

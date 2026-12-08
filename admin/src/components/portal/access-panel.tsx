@@ -1,0 +1,258 @@
+"use client";
+
+import { Copy, Download, Link2, UserX } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { toast } from "sonner";
+
+import { inviteAction, relinkAction, revokeAction, setRoleAction } from "@/app/projects/[slug]/access/actions";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { BASE_PATH } from "@/lib/config";
+import { formatRelativeTime } from "@/lib/format";
+import { PORTAL_ROLE_HELP, PORTAL_ROLE_LABELS, PORTAL_ROLES, type PortalRole } from "@/lib/portal/core";
+
+type User = { id: number; name: string; email: string | null; role: string; createdBy: string | null; createdAt: string; lastSeenAt: string | null; revokedAt: string | null };
+type Audit = { id: number; at: string; action: string; taskId: number | null; detail: string | null; ip: string | null; who: string | null };
+
+const ACTIONS: Record<string, string> = {
+  ticket: "filed a request",
+  comment: "commented",
+  start: "started an agent",
+  chat: "asked the chat",
+  limited: "was slowed down (too many)",
+  invited: "Invited",
+  role: "Role changed",
+  revoked: "Access ended",
+  relinked: "New link",
+};
+
+function RoleSelect({ value, onChange, disabled, id }: { value: string; onChange: (r: PortalRole) => void; disabled?: boolean; id?: string }) {
+  return (
+    <select
+      id={id}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value as PortalRole)}
+      title={PORTAL_ROLE_HELP[value as PortalRole]}
+      className="h-8 rounded-md border bg-background px-2 text-sm"
+    >
+      {PORTAL_ROLES.map((r) => (
+        <option key={r} value={r}>
+          {PORTAL_ROLE_LABELS[r]}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/**
+ * A project's Access tab: the people who may manage it from outside the server, through the project portal
+ * (/portal). Each has a link of their own (shown once), a role, and can be cut off; below, what they did.
+ */
+export function AccessPanel({ slug, users, audit }: { slug: string; users: User[]; audit: Audit[] }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<PortalRole>("ticket");
+  // the link just made, with whose it is: it can't be shown again
+  const [link, setLink] = useState<{ who: string; url: string } | null>(null);
+
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("Copied");
+    } catch {
+      toast.error("Couldn't copy: select it and copy it by hand");
+    }
+  };
+  const after = () => router.refresh();
+
+  const invite = () =>
+    start(async () => {
+      const r = await inviteAction(slug, { name, email, role });
+      if ("error" in r) {
+        toast.error(r.error);
+        return;
+      }
+      setLink({ who: name.trim(), url: r.link });
+      setName("");
+      setEmail("");
+      after();
+    });
+
+  return (
+    <div className="max-w-4xl space-y-8">
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-sm font-semibold">Outside access</h2>
+          <p className="text-sm text-muted-foreground">
+            People you invite manage this project from{" "}
+            <a className="underline underline-offset-2" href={`${BASE_PATH}/portal`} target="_blank" rel="noreferrer">
+              the portal
+            </a>
+            , without an account on this server: they see its tickets in plain words, ask for changes and ask questions about it. Never the code, the
+            terminals or the other projects. Someone who can start work starts an agent on the project, as you do from Tasks: give that only to
+            people you&apos;d give the project itself to.
+          </p>
+        </div>
+        <form
+          className="flex flex-wrap items-end gap-3 rounded-lg border p-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            invite();
+          }}
+        >
+          <div className="space-y-1">
+            <Label htmlFor="portal-name">Name</Label>
+            <Input id="portal-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ana" maxLength={80} required className="h-8 w-44" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="portal-email">Email (a note for you)</Label>
+            <Input id="portal-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="optional" className="h-8 w-56" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="portal-role">Access</Label>
+            <div>
+              <RoleSelect id="portal-role" value={role} onChange={setRole} />
+            </div>
+          </div>
+          <Button type="submit" size="sm" disabled={pending || !name.trim()}>
+            Invite
+          </Button>
+          <p className="basis-full text-xs text-muted-foreground">{PORTAL_ROLE_HELP[role]}</p>
+        </form>
+
+        {link && (
+          <div className="space-y-2 rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-3">
+            <p className="text-sm">
+              <strong>{link.who}</strong>&apos;s link. Send it to them yourself: it is shown this once, and whoever has it has their access.
+            </p>
+            <div className="flex gap-2">
+              <Input readOnly value={link.url} className="h-8 font-mono text-xs" onFocus={(e) => e.target.select()} />
+              <Button size="sm" variant="outline" onClick={() => copy(link.url)}>
+                <Copy className="size-4" /> Copy
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setLink(null)}>
+                Done
+              </Button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold">People ({users.filter((u) => !u.revokedAt).length})</h2>
+        {users.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nobody outside has access to this project.</p>
+        ) : (
+          <ul className="divide-y rounded-lg border">
+            {users.map((u) => (
+              <li key={u.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className={`truncate text-sm font-medium ${u.revokedAt ? "text-muted-foreground line-through" : ""}`}>
+                    {u.name}
+                    {u.email && <span className="ml-2 font-normal text-muted-foreground">{u.email}</span>}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {u.revokedAt
+                      ? `Access ended ${formatRelativeTime(u.revokedAt)}`
+                      : u.lastSeenAt
+                        ? `Last here ${formatRelativeTime(u.lastSeenAt)}`
+                        : "Hasn't opened the link yet"}
+                    {" · "}invited {formatRelativeTime(u.createdAt)}
+                    {u.createdBy ? ` by ${u.createdBy}` : ""}
+                  </p>
+                </div>
+                {!u.revokedAt && (
+                  <RoleSelect
+                    value={u.role}
+                    disabled={pending}
+                    onChange={(r) =>
+                      start(async () => {
+                        await setRoleAction(slug, u.id, r);
+                        after();
+                      })
+                    }
+                  />
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={pending}
+                  title="A new link for them: the one they have stops working"
+                  onClick={() => {
+                    if (!confirm(`Make a new link for ${u.name}? The one they have stops working${u.revokedAt ? ", and their access comes back" : ""}.`)) return;
+                    start(async () => {
+                      const r = await relinkAction(slug, u.id);
+                      if ("error" in r) toast.error(r.error);
+                      else setLink({ who: u.name, url: r.link });
+                      after();
+                    });
+                  }}
+                >
+                  <Link2 className="size-4" /> New link
+                </Button>
+                {!u.revokedAt && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={pending}
+                    className="text-destructive"
+                    onClick={() => {
+                      if (!confirm(`End ${u.name}'s access? Their link stops working at once.`)) return;
+                      start(async () => {
+                        await revokeAction(slug, u.id);
+                        after();
+                      });
+                    }}
+                  >
+                    <UserX className="size-4" /> End access
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold">Chrome side panel</h2>
+        <p className="text-sm text-muted-foreground">
+          The portal works in any browser, and Chrome can install it as an app (its address bar&apos;s Install button). The Spiridus Portal extension
+          puts it in Chrome&apos;s side panel and adds the page the person is on (address and screenshot) to a request. Until it is in the Chrome Web
+          Store, it loads from chrome://extensions with Developer mode on (Load unpacked): fine for you, not for a non-technical user.
+        </p>
+        <Button size="sm" variant="outline" nativeButton={false} render={<a href={`${BASE_PATH}/api/portal-extension`} download />}>
+          <Download className="size-4" /> Download the extension
+        </Button>
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold">Activity</h2>
+        {audit.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nothing yet.</p>
+        ) : (
+          <ul className="divide-y rounded-lg border text-sm">
+            {audit.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-baseline gap-x-2 px-3 py-1.5">
+                <span className="w-24 shrink-0 text-xs text-muted-foreground" title={new Date(a.at).toLocaleString()}>
+                  {formatRelativeTime(a.at)}
+                </span>
+                <span className="min-w-0 flex-1 break-words">
+                  {a.who ? <strong>{a.who} </strong> : null}
+                  {ACTIONS[a.action] ?? a.action}
+                  {a.taskId ? ` (#${a.taskId})` : ""}
+                  {a.detail ? <span className="text-muted-foreground">: {a.detail}</span> : null}
+                </span>
+                {a.ip && <span className="text-xs text-muted-foreground">{a.ip}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -52,4 +52,16 @@ describe("isPublicPath", () => {
       assert.equal(isPublicPath(p, "GET"), false, p);
     }
   });
+
+  it("the project portal: its page to read, its API (which checks the invitation's token itself)", () => {
+    assert.equal(isPublicPath("/portal", "GET"), true);
+    assert.equal(isPublicPath("/portal/manifest.webmanifest", "GET"), true);
+    assert.equal(isPublicPath("/portal", "POST"), false);
+    assert.equal(isPublicPath("/portals", "GET"), false);
+    assert.equal(isPublicPath("/api/portal/tickets", "POST"), true);
+    assert.equal(isPublicPath("/api/portal", "GET"), false);
+    assert.equal(isPublicPath("/api/portal-x/tickets", "GET"), false);
+    // a page of this origin, so its POSTs pass the origin check like any other
+    assert.equal(skipsOriginCheck("/api/portal/tickets", "POST"), false);
+  });
 });

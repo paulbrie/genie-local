@@ -12,6 +12,7 @@ import { ProjectMemoryMonitor } from "@/components/project-memory-monitor";
 import { TerminalDock } from "@/components/terminal-dock";
 import { TerminalNarrator } from "@/components/terminal-narrator";
 import { TerminalVoiceMonitor } from "@/components/terminal-voice-monitor";
+import { BARE_HEADER } from "@/lib/proxy-rules";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { UploadDock } from "@/components/upload-dock";
@@ -54,7 +55,10 @@ export function generateMetadata(): Metadata {
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   // A page in one of the desktop's windows (a frame, components/desktop): just the page, none of the frame around it,
   // and none of what the page it's in runs already (terminals, voice, alerts, activity), which would happen twice.
-  const embedded = (await headers()).get("sec-fetch-dest") === "iframe";
+  const h = await headers();
+  const embedded = h.get("sec-fetch-dest") === "iframe";
+  // The project portal (/portal), for people outside the server: the page alone, nothing of the admin (proxy.ts sets it).
+  const bare = h.get(BARE_HEADER) === "1";
   return (
     <html
       lang="en"
@@ -68,10 +72,12 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           enableSystem
           disableTransitionOnChange
         >
-          <AppShell embedded={embedded}>
-            {children}
-          </AppShell>
-          {!embedded && (
+          {bare ? children : (
+            <AppShell embedded={embedded}>
+              {children}
+            </AppShell>
+          )}
+          {!bare && !embedded && (
             <>
               <TerminalDock />
               <TerminalVoiceMonitor />
@@ -81,9 +87,13 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
               <RunDock />
             </>
           )}
-          <UploadDock />
-          <AskHost />
-          {!embedded && (
+          {!bare && (
+            <>
+              <UploadDock />
+              <AskHost />
+            </>
+          )}
+          {!bare && !embedded && (
             <>
               <ProjectMemoryMonitor />
               <ActivityBeacon />

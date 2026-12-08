@@ -1,0 +1,68 @@
+"use server";
+
+import { cookies, headers } from "next/headers";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+
+import { BASE_PATH } from "@/lib/config";
+import { getProjectIdBySlug } from "@/lib/data";
+import { inviteLink, PORTAL_ROLES } from "@/lib/portal/core";
+import { invitePortalUser, relinkPortalUser, revokePortalUser, setPortalRole } from "@/lib/portal/db";
+import { requireAdmin } from "@/lib/require-admin";
+import { readSessionToken, SESSION_COOKIE, sessionEmail } from "@/lib/session";
+
+// The project's Access tab: who may manage it from outside, through the project portal (src/lib/portal).
+
+const role = z.enum(PORTAL_ROLES);
+const userId = z.number().int().positive();
+
+/** The signed-in admin and the project, or a throw. */
+async function owner(slug: string) {
+  await requireAdmin();
+  const projectId = await getProjectIdBySlug(z.string().min(1).max(100).parse(slug));
+  if (projectId == null) throw new Error(`Unknown project: ${slug}`);
+  const session = await readSessionToken((await cookies()).get(SESSION_COOKIE)?.value);
+  return { projectId, by: session ? (sessionEmail(session.sub) ?? session.sub) : "admin" };
+}
+
+/** The link to send them: on the address the admin is being used from. */
+async function linkFor(token: string) {
+  const h = await headers();
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
+  const proto = h.get("x-forwarded-proto") ?? (/^(127\.0\.0\.1|localhost)/.test(host) ? "http" : "https");
+  return inviteLink(`${proto}://${host}`, BASE_PATH, token);
+}
+
+const done = () => revalidatePath("/projects/[slug]/access", "page");
+
+export async function inviteAction(slug: string, input: { name: string; email: string; role: string }): Promise<{ link: string } | { error: string }> {
+  const { projectId, by } = await owner(slug);
+  const parsed = z
+    .object({ name: z.string().trim().min(1, "a name is needed").max(80), email: z.union([z.literal(""), z.string().trim().toLowerCase().email("not an email address").max(200)]), role })
+    .safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "invalid input" };
+  const { token } = await invitePortalUser(projectId, { name: parsed.data.name, email: parsed.data.email || null, role: parsed.data.role }, by);
+  done();
+  return { link: await linkFor(token) };
+}
+
+export async function setRoleAction(slug: string, id: number, newRole: string): Promise<void> {
+  const { projectId, by } = await owner(slug);
+  await setPortalRole(projectId, userId.parse(id), role.parse(newRole), by);
+  done();
+}
+
+export async function revokeAction(slug: string, id: number): Promise<void> {
+  const { projectId, by } = await owner(slug);
+  await revokePortalUser(projectId, userId.parse(id), by);
+  done();
+}
+
+/** A new link for them: the old one stops working (and a revoked access comes back). */
+export async function relinkAction(slug: string, id: number): Promise<{ link: string } | { error: string }> {
+  const { projectId, by } = await owner(slug);
+  const r = await relinkPortalUser(projectId, userId.parse(id), by);
+  if (!r) return { error: "no such person" };
+  done();
+  return { link: await linkFor(r.token) };
+}

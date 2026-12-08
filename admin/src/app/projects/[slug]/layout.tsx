@@ -13,7 +13,7 @@ import { readScripts } from "@/lib/signals";
 
 /**
  * A project: its header and the tab bar. Each tab is its own page
- * (/projects/<slug>/scripts, /production, /vercel, /tasks, /notes, /memory, /files, /next, /git, /git/<hash>).
+ * (/projects/<slug>/scripts, /production, /vercel, /tasks, /access, /notes, /memory, /files, /next, /git, /git/<hash>).
  * Next.js shows when an app depends on `next`, Git when one is a repo.
  */
 export default async function ProjectLayout({
@@ -42,6 +42,7 @@ export default async function ProjectLayout({
     { id: "vercel", label: "Vercel" },
     { id: "railway", label: "Railway" },
     { id: "tasks", label: `Tasks (${tasks.length})` },
+    { id: "access", label: "Access" },
     { id: "notes", label: `Notes (${notes.length})` },
     { id: "memory", label: "Memory" },
     { id: "files", label: "Files" },

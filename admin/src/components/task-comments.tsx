@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { TaskAttachment, TaskComment } from "@/db/schema";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
+import { authorLabel } from "@/lib/portal/core";
 
 /** Images shown as thumbnails (no SVG: it would run on the admin's origin). */
 const IMAGE = (a: { mime: string }) => a.mime.startsWith("image/") && a.mime !== "image/svg+xml";
@@ -105,10 +106,13 @@ export function TaskComments({
                     className={
                       c.author === "claude"
                         ? "font-semibold text-orange-600 dark:text-orange-400"
-                        : "font-semibold"
+                        : c.author.startsWith("portal:")
+                          ? "font-semibold text-sky-600 dark:text-sky-400"
+                          : "font-semibold"
                     }
+                    title={c.author.startsWith("portal:") ? "An outside user, through the project portal" : undefined}
                   >
-                    {c.author === "claude" ? "Claude" : "You"}
+                    {authorLabel(c.author)}
                   </span>
                   <span className="text-muted-foreground/70">
                     {formatRelativeTime(c.createdAt)}

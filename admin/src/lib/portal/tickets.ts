@@ -1,0 +1,152 @@
+import "server-only";
+
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { NextResponse } from "next/server";
+
+import { db } from "@/db";
+import { taskAttachments, taskComments, tasks } from "@/db/schema";
+
+import { authorLabel, isDelegationNote, plainStatus, portalAuthor, withoutPortalNote } from "./core";
+import { PortalError, type PortalSession } from "./db";
+
+const run = promisify(execFile);
+const noStore = { "Cache-Control": "no-store" };
+
+/** Run a /api/portal handler: its JSON, or the PortalError it threw as `{ error }` with its status. */
+export async function portalRoute(fn: () => Promise<unknown>): Promise<NextResponse> {
+  try {
+    const out = await fn();
+    return out instanceof NextResponse ? out : NextResponse.json(out, { headers: noStore });
+  } catch (e) {
+    if (e instanceof PortalError) return NextResponse.json({ error: e.message }, { status: e.status, headers: noStore });
+    console.error("[portal]", e);
+    return NextResponse.json({ error: "Something went wrong on our side. Try again in a moment." }, { status: 500, headers: noStore });
+  }
+}
+
+/** Shown as thumbnails; anything else is a name and a size (no SVG: it would run on the admin's origin). */
+export const isImage = (mime: string) => /^image\/(png|jpeg|gif|webp)$/.test(mime);
+
+/** The ticket's id from the route, or 404. */
+export function ticketId(raw: string): number {
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) throw new PortalError(404, "No such request.");
+  return id;
+}
+
+/** The project's tickets as an outside user sees them: newest activity first. */
+export async function portalTickets(s: PortalSession) {
+  const rows = await db
+    .select({
+      id: tasks.id,
+      title: tasks.title,
+      status: tasks.status,
+      assignee: tasks.assignee,
+      createdAt: tasks.createdAt,
+      updatedAt: tasks.updatedAt,
+      // Spelled out: in a field of a one-table select, drizzle renders `${tasks.id}` as a bare "id", which inside the
+      // subquery is the comment's own id (every ticket then had one comment, and never a latest one).
+      // (less the admin's delegation notes, which stay on this side: isDelegationNote)
+      comments: sql<number>`(select count(*)::int from task_comments c where c.task_id = "tasks"."id" and not (c.author = 'user' and c.body like 'Delegated to %'))`,
+      lastCommentAt: sql<string | null>`(select max(c.created_at) from task_comments c where c.task_id = "tasks"."id" and not (c.author = 'user' and c.body like 'Delegated to %'))`,
+    })
+    .from(tasks)
+    .where(eq(tasks.projectId, s.project.id))
+    .orderBy(desc(tasks.updatedAt))
+    .limit(300);
+  return rows
+    .map((t) => {
+      const last = t.lastCommentAt ? new Date(t.lastCommentAt) : null;
+      return {
+        id: t.id,
+        title: t.title,
+        status: plainStatus(t),
+        comments: t.comments,
+        createdAt: t.createdAt,
+        updatedAt: last && last > t.updatedAt ? last : t.updatedAt,
+      };
+    })
+    // a comment is activity too: the ticket's row only moves when the ticket itself changes
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+}
+
+/** The ticket's row if it is in the session's project, or 404. */
+export async function portalTask(s: PortalSession, id: number) {
+  const [row] = await db.select().from(tasks).where(and(eq(tasks.id, id), eq(tasks.projectId, s.project.id))).limit(1);
+  if (!row) throw new PortalError(404, "No such request.");
+  return row;
+}
+
+/** One ticket with its thread and files. */
+export async function portalTicket(s: PortalSession, id: number) {
+  const task = await portalTask(s, id);
+  const [comments, files] = await Promise.all([
+    db.select().from(taskComments).where(eq(taskComments.taskId, id)).orderBy(asc(taskComments.createdAt), asc(taskComments.id)),
+    db.select().from(taskAttachments).where(eq(taskAttachments.taskId, id)).orderBy(asc(taskAttachments.id)),
+  ]);
+  const me = portalAuthor(s.user.name);
+  const file = (f: (typeof files)[number]) => ({ id: f.id, name: f.name, size: f.size, image: isImage(f.mime) });
+  return {
+    id: task.id,
+    title: task.title,
+    description: withoutPortalNote(task.description),
+    status: plainStatus(task),
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    files: files.filter((f) => f.commentId == null).map(file),
+    comments: comments.filter((c) => !isDelegationNote(c)).map((c) => ({
+      id: c.id,
+      who: c.author === me ? "You" : authorLabel(c.author, "The team"),
+      mine: c.author === me,
+      body: c.body,
+      at: c.createdAt,
+      files: files.filter((f) => f.commentId === c.id).map(file),
+    })),
+  };
+}
+
+/** What the chat is told about the project: its README, its tickets with their latest comment, its recent commits. */
+export async function chatMaterial(s: PortalSession) {
+  const rows = await db
+    .select({ id: tasks.id, title: tasks.title, status: tasks.status, assignee: tasks.assignee, description: tasks.description })
+    .from(tasks)
+    .where(eq(tasks.projectId, s.project.id))
+    .orderBy(desc(tasks.updatedAt))
+    .limit(80);
+  const ids = rows.map((r) => r.id);
+  const last = new Map<number, string>();
+  if (ids.length) {
+    const cs = await db
+      .select({ taskId: taskComments.taskId, author: taskComments.author, body: taskComments.body })
+      .from(taskComments)
+      .where(inArray(taskComments.taskId, ids))
+      .orderBy(asc(taskComments.createdAt), asc(taskComments.id));
+    for (const c of cs) if (!isDelegationNote({ author: c.author, body: c.body })) last.set(c.taskId, c.body);
+  }
+  let readme = "";
+  for (const name of ["README.md", "README.MD", "readme.md"]) {
+    try {
+      readme = await readFile(path.join(s.project.path, name), "utf8");
+      break;
+    } catch {
+      /* the next spelling */
+    }
+  }
+  let commits: string[] = [];
+  try {
+    const { stdout } = await run("git", ["-C", s.project.path, "log", "-30", "--pretty=%s"], { timeout: 5000, maxBuffer: 1 << 20 });
+    commits = stdout.split("\n").filter(Boolean);
+  } catch {
+    /* no repo */
+  }
+  return {
+    readme,
+    commits,
+    tickets: rows.map((t) => ({ id: t.id, title: t.title, status: plainStatus(t), description: t.description, lastComment: last.get(t.id) ?? null })),
+  };
+}

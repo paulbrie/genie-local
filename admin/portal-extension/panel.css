@@ -1,0 +1,18 @@
+:root { color-scheme: light dark; font: 14px/1.4 system-ui, sans-serif; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; }
+#setup { margin: auto; padding: 24px; width: 100%; max-width: 360px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; }
+#setup[hidden], #app[hidden], [hidden] { display: none; }
+h1 { font-size: 18px; margin: 0; }
+p { margin: 0; opacity: 0.75; }
+input { font: inherit; padding: 8px 10px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 8px; background: transparent; color: inherit; }
+button { font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid transparent; background: #2563eb; color: #fff; cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+button.quiet { background: transparent; color: inherit; opacity: 0.7; padding: 4px 6px; font-size: 12px; }
+button.quiet:hover { opacity: 1; text-decoration: underline; }
+.error { color: #dc2626; opacity: 1; }
+#app { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+#bar #attach { padding: 4px 10px; font-size: 13px; }
+#note { flex: 1; min-width: 0; font-size: 12px; opacity: 0.75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#frame { flex: 1; width: 100%; border: 0; }

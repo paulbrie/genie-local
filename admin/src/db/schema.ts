@@ -562,6 +562,51 @@ export const browserLinks = pgTable(
   (t) => [uniqueIndex("browser_links_token_hash_key").on(t.tokenHash)],
 );
 
+/**
+ * Someone the owner lets manage a project from outside the server, through the project portal (/portal, /api/portal;
+ * src/lib/portal). The invitation link carries `token` (shown once); only its SHA-256 is stored. `role`: 'read' |
+ * 'ticket' | 'delegate' (PORTAL_ROLES). Revoking sets `revoked_at`: the link stops working at once.
+ */
+export const portalUsers = pgTable(
+  "portal_users",
+  {
+    id: serial("id").primaryKey(),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    email: text("email"),
+    role: text("role").notNull().default("ticket"),
+    tokenHash: text("token_hash").notNull(),
+    // Who invited them (an email, or "admin" for the shared login).
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("portal_users_token_hash_key").on(t.tokenHash), index("portal_users_project").on(t.projectId)],
+);
+
+/** What outside users did through the portal (and what was done to their access), newest read first in the Access tab. */
+export const portalAudit = pgTable(
+  "portal_audit",
+  {
+    id: serial("id").primaryKey(),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    // The outside user; null when the owner acted (invited, revoked…), named in `detail`.
+    userId: integer("user_id").references(() => portalUsers.id, { onDelete: "cascade" }),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    // 'ticket' | 'comment' | 'start' | 'chat' | 'limited' | 'invited' | 'role' | 'revoked' | 'relinked'
+    action: text("action").notNull(),
+    taskId: integer("task_id"),
+    detail: text("detail"),
+    ip: text("ip"),
+  },
+  (t) => [index("portal_audit_project_at").on(t.projectId, t.at)],
+);
+
 export type Connection = typeof connections.$inferSelect;
 export type SavedQuery = typeof savedQueries.$inferSelect;
 export type Diagram = typeof diagrams.$inferSelect;
@@ -585,3 +630,5 @@ export type ProjectProduction = typeof projectProduction.$inferSelect;
 export type ProjectVercel = typeof projectVercel.$inferSelect;
 export type VercelIssue = typeof vercelIssues.$inferSelect;
 export type RailwayIssue = typeof railwayIssues.$inferSelect;
+export type PortalUser = typeof portalUsers.$inferSelect;
+export type PortalAudit = typeof portalAudit.$inferSelect;

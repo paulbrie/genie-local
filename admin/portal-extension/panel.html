@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Spiridus Portal</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <form id="setup" hidden>
+      <h1>Spiridus Portal</h1>
+      <p>Paste the invitation link you were sent.</p>
+      <input id="link" type="text" placeholder="https://…/portal#…" aria-label="Invitation link" autocomplete="off" required />
+      <p id="setup-error" class="error" role="alert" hidden></p>
+      <button type="submit">Continue</button>
+    </form>
+    <div id="app" hidden>
+      <div id="bar">
+        <button id="attach" type="button" title="Start a request with this tab's address and a screenshot of it" disabled>Attach this page</button>
+        <span id="note" role="status"></span>
+        <button id="change" type="button" class="quiet" title="Use another invitation link">Change link</button>
+      </div>
+      <iframe id="frame" title="Spiridus Portal" referrerpolicy="no-referrer"></iframe>
+    </div>
+    <script src="panel.js" type="module"></script>
+  </body>
+</html>
