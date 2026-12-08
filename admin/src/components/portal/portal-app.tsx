@@ -100,6 +100,14 @@ function useApi(token: string | null, onAuthLost: (message: string) => void) {
 }
 type Api = ReturnType<typeof useApi>;
 
+/** The files pasted with Ctrl+V (a screenshot from the clipboard arrives as "image.png": named by its time instead). */
+function pastedFiles(e: React.ClipboardEvent): File[] {
+  const files = Array.from(e.clipboardData?.files ?? []);
+  return files.map((f) =>
+    /^image\.(png|jpe?g|gif|webp)$/i.test(f.name) ? new File([f], `pasted-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}.${f.name.split(".").pop()}`, { type: f.type }) : f,
+  );
+}
+
 const STATUS_STYLE: Record<PlainStatus, string> = {
   requested: "bg-muted text-muted-foreground",
   building: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300",
@@ -486,6 +494,13 @@ function NewRequest({ api, page, onDone }: { api: Api; page?: PageShot; onDone: 
   const [withPage, setWithPage] = useState(!!page?.url);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // a picture pasted into either field goes with the request (text pastes as text)
+  const onPaste = (e: React.ClipboardEvent) => {
+    const pasted = pastedFiles(e);
+    if (!pasted.length) return;
+    e.preventDefault();
+    setFiles((f) => [...f, ...pasted].slice(0, 6));
+  };
 
   const submit = async () => {
     setBusy(true);
@@ -511,11 +526,11 @@ function NewRequest({ api, page, onDone }: { api: Api; page?: PageShot; onDone: 
       <h2 className="text-base font-semibold">New request</h2>
       <div className="space-y-1.5">
         <label htmlFor="portal-title" className="text-sm font-medium">What do you need?</label>
-        <Input id="portal-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} placeholder="In a few words" required autoFocus />
+        <Input id="portal-title" value={title} onChange={(e) => setTitle(e.target.value)} onPaste={onPaste} maxLength={300} placeholder="In a few words" required autoFocus />
       </div>
       <div className="space-y-1.5">
         <label htmlFor="portal-details" className="text-sm font-medium">Details</label>
-        <Textarea id="portal-details" value={details} onChange={(e) => setDetails(e.target.value)} maxLength={5000} rows={6} placeholder="What happens now, what you'd like instead, where you saw it…" />
+        <Textarea id="portal-details" value={details} onChange={(e) => setDetails(e.target.value)} onPaste={onPaste} maxLength={5000} rows={6} placeholder="What happens now, what you'd like instead, where you saw it… (paste a screenshot here too)" />
       </div>
       {page?.url && (
         <label className="flex items-start gap-2 rounded-md border p-2 text-sm">
@@ -579,6 +594,12 @@ function TicketView({ api, id, me }: { api: Api; id: number; me: Me }) {
   const [body, setBody] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  const onPaste = (e: React.ClipboardEvent) => {
+    const pasted = pastedFiles(e);
+    if (!pasted.length) return;
+    e.preventDefault();
+    setFiles((f) => [...f, ...pasted].slice(0, 6));
+  };
 
   const load = useCallback(
     () =>
@@ -650,7 +671,7 @@ function TicketView({ api, id, me }: { api: Api; id: number; me: Me }) {
       {error && <p className="text-sm text-destructive">{error}</p>}
       {me.can.comment && (
         <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-          <Textarea value={body} onChange={(e) => setBody(e.target.value)} maxLength={5000} rows={3} placeholder="Add a message…" aria-label="Your message" />
+          <Textarea value={body} onChange={(e) => setBody(e.target.value)} onPaste={onPaste} maxLength={5000} rows={3} placeholder="Add a message… (paste a screenshot here too)" aria-label="Your message" />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <FilePicker files={files} setFiles={setFiles} />
             <Button type="submit" size="sm" disabled={busy || (!body.trim() && !files.length)}>
@@ -667,6 +688,7 @@ function Chat({ api, project }: { api: Api; project: string }) {
   const [messages, setMessages] = useState<{ role: "user" | "assistant"; text: string }[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
   // (in a block: scrollIntoView returns a promise in current Chrome, which React would take for the effect's cleanup)
   useEffect(() => {
@@ -706,8 +728,21 @@ function Chat({ api, project }: { api: Api; project: string }) {
         {busy && <div className="w-fit rounded-lg bg-muted px-3 py-2"><Loader2 className="size-4 animate-spin text-muted-foreground" /></div>}
         <div ref={end} />
       </div>
+      {note && <p className="pb-1 text-xs text-muted-foreground">{note}</p>}
       <form className="sticky bottom-0 flex gap-2 bg-background py-3" onSubmit={(e) => { e.preventDefault(); void ask(); }}>
-        <Input value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} placeholder="Your question" aria-label="Your question" autoFocus />
+        <Input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            if (!pastedFiles(e).length) return;
+            e.preventDefault();
+            setNote("The chat takes words only. A picture goes on a request: New request, then paste it there.");
+          }}
+          maxLength={2000}
+          placeholder="Your question"
+          aria-label="Your question"
+          autoFocus
+        />
         <Button type="submit" disabled={busy || !text.trim()} aria-label="Ask"><Send className="size-4" /></Button>
       </form>
     </div>
