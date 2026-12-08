@@ -94,7 +94,14 @@ case "${1:-}" in
   deploy)
     require_root
     migrate=0; [ "${2:-}" = "--migrate" ] && migrate=1
+    # $LOGDIR made by an older admin-ctl as root: hand it to genie once (a real directory of root's, never a link; genie
+    # couldn't put anything inside while it was root's). Otherwise the worker's first write as genie fails and, with
+    # set -e, it dies before it has logged a line (2026-12-08).
+    if [ -d "$LOGDIR" ] && [ ! -L "$LOGDIR" ] && [ "$(stat -c %u "$LOGDIR")" = 0 ]; then
+      chown -R "$RUN_USER:$RUN_USER" "$LOGDIR"
+    fi
     runuser -u "$RUN_USER" -- mkdir -p "$LOGDIR"
+    runuser -u "$RUN_USER" -- test -w "$LOGDIR" || { echo "admin-ctl: $LOGDIR is not writable by $RUN_USER" >&2; exit 1; }
     setsid "$0" __worker "$migrate" >/dev/null 2>&1 </dev/null &
     echo "deploy started (tail /tmp/projects/admin-deploy.log)"
     ;;
