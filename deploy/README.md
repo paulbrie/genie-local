@@ -46,6 +46,14 @@ cloning), `INSTALL_DIR`, `PG_MAJOR`, `INSTALL_CODE_SERVER`, `START_SERVICES`,
 After it finishes, edit `/opt/project/.mcp.json` and replace
 `REPLACE_WITH_GENIE_VPS_TOKEN` with the server's real Genie API token.
 
+A `.mcp.json` already there (the genie manager writes one with its `genie-*` servers) is kept,
+with `local-genie` added to it when missing. The admin approves that file's servers (`local-genie`, the `genie-*` ones) by name in
+`~genie/.claude/settings.json` each time it starts (`enabledMcpjsonServers`), so every
+Claude session on the box, an agent's included, loads them without the dialog that asks
+on a session's first start. A server missing from an agent's `claude mcp list` means the
+admin hasn't started since `.mcp.json` was written: `sudo admin-ctl deploy`, or say yes once in
+a terminal under `/opt/project`.
+
 ## Box guard
 
 `install.sh` ends its units step with `deploy/box-guard.sh` (idempotent; on a box

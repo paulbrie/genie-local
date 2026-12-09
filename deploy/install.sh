@@ -423,7 +423,21 @@ fi
 log "Writing .mcp.json"
 MCP_FILE="$INSTALL_DIR/.mcp.json"
 if [[ -f "$MCP_FILE" ]]; then
-  warn ".mcp.json exists; leaving it untouched."
+  # A box the genie manager provisioned has the file already, with its genie-* servers: keep it, and add local-genie
+  # when it's missing (the admin does the same at each start, admin/src/lib/claude-memory.ts).
+  if INSTALL_DIR="$INSTALL_DIR" node -e '
+      const fs = require("node:fs"); const file = process.argv[1];
+      const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (doc.mcpServers && doc.mcpServers["local-genie"]) process.exit(3);
+      doc.mcpServers = { ...(doc.mcpServers ?? {}), "local-genie": { command: "node", args: [`${process.env.INSTALL_DIR}/tools/local-genie-mcp/server.mjs`] } };
+      fs.writeFileSync(file, JSON.stringify(doc, null, 2) + "\n");
+    ' "$MCP_FILE"; then
+    ok ".mcp.json exists; added local-genie to it."
+  elif [[ $? -eq 3 ]]; then
+    ok ".mcp.json exists with local-genie; left as it is."
+  else
+    warn ".mcp.json exists but couldn't be read as JSON; left untouched (local-genie may be missing from it)."
+  fi
 else
   # The genie-* servers are optional: only configured when a Genie manager URL
   # is given, so a standalone install depends on no hosted service.
@@ -434,7 +448,7 @@ else
         "local-genie": { command: "node", args: [`${INSTALL_DIR}/tools/local-genie-mcp/server.mjs`] },
       };
       if (GENIE_API_URL) {
-        for (const svc of ["tracker", "security", "notify", "storage"]) {
+        for (const svc of ["tracker", "security", "notify", "storage", "mail"]) {
           servers[`genie-${svc}`] = {
             type: "http",
             url: `${GENIE_API_URL}/api/vps/mcp/${svc}`,
@@ -449,6 +463,9 @@ else
   chmod 600 "$MCP_FILE"   # holds GENIE_VPS_TOKEN
   ok ".mcp.json written ($([[ "$GENIE_VPS_TOKEN" == REPLACE_* ]] && echo 'token is a PLACEHOLDER — edit it' || echo 'token set'))"
 fi
+# The CLI loads a project's .mcp.json servers only once someone said yes to them in a session's dialog; the admin
+# approves these by name in ~genie/.claude/settings.json at each start (admin/src/lib/claude-memory.ts), so an agent
+# started with nobody at its keyboard has local-genie from its first session.
 
 # ---------------------------------------------------------------------------
 # 10. Drizzle migrations

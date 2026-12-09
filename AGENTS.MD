@@ -32,7 +32,8 @@ uses. Tools cover **tasks** (`list_tasks`, `create_task`, `update_task`,
 `set_task_status`, `delete_task`, `reorder_tasks`) and **notes** (`list_notes`,
 `add_note`, `update_note`, `delete_note`, `reorder_notes`), plus `list_projects`
 — all scoped by project slug.
-See its README. `.mcp.json` loads at session start, so reload to pick it up.
+See its README. `.mcp.json` loads at session start, so reload to pick it up (the admin approves its servers
+for every session at each start, so a missing `local-genie` means an admin not started since the file was written).
 
 **Claim a task before working on it** (`claim_task`, by id or the next free one), so two
 agents never take the same one: it's yours while your admin terminal is open (outside the

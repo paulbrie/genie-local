@@ -12,6 +12,7 @@ Registered in `/opt/project/.mcp.json` as **`local-genie`**:
 ```
 
 (Claude Code loads `.mcp.json` at session start, so reload a session to pick it up.)
+The CLI finds that file from every project folder under `/opt/project`, and the admin approves its servers by name in `~/.claude/settings.json` at each start (`admin/src/lib/claude-memory.ts`), so an agent's first session loads it with nobody to say yes.
 
 ## Connection
 
