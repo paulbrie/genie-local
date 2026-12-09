@@ -111,6 +111,7 @@ export const API_ROUTES = [
   "/api/docker/action",
   "/api/docker/logs",
   "/api/docker/stats",
+  "/api/feedback",
   "/api/files",
   "/api/files/archive",
   "/api/files/raw",

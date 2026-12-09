@@ -2,11 +2,12 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { House, LogOut, Moon, PictureInPicture2, Settings, Sun } from "lucide-react";
+import { House, LogOut, MessageSquareWarning, Moon, PictureInPicture2, Settings, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useSubject } from "subjecto/react";
 
 import { Lockup, Wisp } from "@/components/brand/wisp";
+import { openFeedback } from "@/components/feedback-dialog";
 import { NAV_FLAT, NAV_HREFS } from "@/components/nav-items";
 import { BASE_PATH } from "@/lib/config";
 import { appOf } from "@/lib/desktop";
@@ -20,7 +21,7 @@ export function openSettings(push: (href: string) => void) {
 
 /**
  * The Spiridus menu, from the sidebar's logo (the lockup, the wisp alone on the rail; the wisp shows the agents' state,
- * winks on hover): Settings, Home, the theme, log out, as a dropdown under it (the widgets are shown or hidden from the
+ * winks on hover): Settings, Home, the theme, a bug report or idea for the Spiridush team, log out, as a dropdown under it (the widgets are shown or hidden from the
  * wallpaper's right-click and Settings). `onPick`: after an item is picked (the phone's drawer closes).
  */
 export function SpiridusMenu({ rail, onPick }: { rail: boolean; onPick?: () => void }) {
@@ -96,6 +97,10 @@ export function SpiridusMenu({ rail, onPick }: { rail: boolean; onPick?: () => v
           <div className="-mx-1 my-1 h-px bg-border" />
           <button type="button" role="menuitem" onClick={pick(() => setTheme(dark ? "light" : "dark"))} className={row}>
             {dark ? <Sun /> : <Moon />} {dark ? "Light mode" : "Dark mode"}
+          </button>
+          <div className="-mx-1 my-1 h-px bg-border" />
+          <button type="button" role="menuitem" onClick={pick(openFeedback)} className={row}>
+            <MessageSquareWarning /> Report a bug or idea…
           </button>
           <div className="-mx-1 my-1 h-px bg-border" />
           <button

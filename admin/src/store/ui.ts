@@ -17,3 +17,6 @@ export const commandPalette = new Subject<boolean>(false, { name: "commandPalett
 
 /** Whether the mobile nav drawer is open (below the `md` breakpoint only). */
 export const mobileNav = new Subject<boolean>(false, { name: "mobileNav" });
+
+/** Whether the "Report a bug or idea" dialog is open (components/feedback-dialog.tsx). */
+export const feedbackDialog = new Subject<boolean>(false, { name: "feedbackDialog" });

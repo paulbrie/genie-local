@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Code2,
   FolderKanban,
+  MessageSquareWarning,
   MoonStar,
   Search,
   SquareTerminal,
@@ -15,6 +16,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { useTheme } from "next-themes";
 import { useSubject } from "subjecto/react";
 
+import { openFeedback } from "@/components/feedback-dialog";
 import { NAV_FLAT } from "@/components/nav-items";
 import { SETTINGS_PANES } from "@/components/settings/panes";
 import { rankCommands, isPaletteShortcut, type Command } from "@/lib/command-search";
@@ -179,6 +181,17 @@ function Palette() {
         run: () => {
           close();
           setTheme(dark ? "light" : "dark");
+        },
+      },
+      {
+        id: "action:feedback",
+        kind: "action",
+        label: "Report a bug or idea",
+        keywords: "feedback bug report idea feature request problem suggest",
+        icon: MessageSquareWarning,
+        run: () => {
+          close();
+          openFeedback();
         },
       },
       {

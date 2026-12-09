@@ -14,6 +14,7 @@ import { TerminalNarrator } from "@/components/terminal-narrator";
 import { TerminalVoiceMonitor } from "@/components/terminal-voice-monitor";
 import { BARE_HEADER } from "@/lib/proxy-rules";
 import { ThemeProvider } from "@/components/theme-provider";
+import { FeedbackDialog } from "@/components/feedback-dialog";
 import { Toaster } from "@/components/ui/sonner";
 import { UploadDock } from "@/components/upload-dock";
 
@@ -97,6 +98,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
             <>
               <ProjectMemoryMonitor />
               <ActivityBeacon />
+              <FeedbackDialog />
             </>
           )}
           <Toaster richColors position="top-right" />

@@ -292,6 +292,16 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   terminal can have two panes now, so whatever reads, types into or restarts one targets its own, top-left pane
   (`mainPane`): keep it so for anything new. tools/sp has packages of its own (`fastForward` reinstalls them when
   its lockfile moves; install.sh installs them and links `/usr/local/bin/sp`).
+- **Report a bug or idea** (the Spiridus menu, ⌘K; `src/components/feedback-dialog.tsx`, opened through
+  `feedbackDialog` in `src/store/ui.ts`, mounted once in `app/layout.tsx`): a kind, a title and the details from
+  whoever is signed in go to `POST /api/feedback`, which files them in Genie's tracker for this server
+  (`tracker_create_issue`: "[Bug] …" on the board, "[Idea] …" in the backlog, the person's words first, then who,
+  the server, the page, the admin's build, the browser; `src/lib/feedback-core.ts`, pure and tested) and tells the
+  server's admins through genie-notify (an email and a chat message, best effort: the ticket stands either way, the
+  answer says `notified`). The admin keeps no copy. Genie's services are called as MCP servers over HTTP
+  (`src/lib/genie-mcp.ts`: a `tools/call` with the box's bearer token, the answer a JSON body or an event stream;
+  `genie-mcp-core.ts` tested), with the `genie-<service>` entries of `/opt/project/.mcp.json` as the only copy of
+  that token; `GET /api/feedback` says whether the tracker is set up, and the dialog says so when it isn't.
 - **Slack bot** (`src/lib/slack/`, docs in `docs/slack.md`). Runs in the prod
   process only, started by `src/instrumentation.ts` (`SLACK_ON_DEV=1` runs it on
   dev). It uses Socket Mode over `ws` with `fetch` for the Web API, no Slack SDK
