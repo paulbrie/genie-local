@@ -16,9 +16,9 @@ type Info = { app: string; origin: string | null; saved: Saved | null };
 const API = `${BASE_PATH}/api/git/remote`;
 
 /**
- * A repo's GitHub URL (made its origin) and personal access token, for the Git
- * tab's Push and Refresh. The token is stored encrypted and never shown again:
- * leave the field empty to keep it, or type a new one to replace it.
+ * A repo's remote URL (made its origin: GitHub, GitLab, gitlab.com or self-hosted, Bitbucket…) and access token,
+ * for the Git tab's Push and Refresh. The token is stored encrypted and never shown again: leave the field empty to
+ * keep it, or type a new one to replace it.
  */
 export function GitRemoteDialog({ projectSlug, app, onClose, onSaved }: { projectSlug: string; app: string; onClose: () => void; onSaved: () => void }) {
   const [info, setInfo] = useState<Info | null>(null);
@@ -97,7 +97,7 @@ export function GitRemoteDialog({ projectSlug, app, onClose, onSaved }: { projec
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <KeyRound className="size-4" />
-            GitHub remote{info?.app ? ` · ${info.app}` : ""}
+            Git remote{info?.app ? ` · ${info.app}` : ""}
           </DialogTitle>
           <DialogDescription>
             The repo&apos;s origin, and the personal access token Push and Refresh use for it. The token is stored
@@ -113,12 +113,12 @@ export function GitRemoteDialog({ projectSlug, app, onClose, onSaved }: { projec
           }}
         >
           <div className="space-y-1.5">
-            <Label htmlFor="git-remote-url">GitHub URL</Label>
+            <Label htmlFor="git-remote-url">Repository URL</Label>
             <Input
               id="git-remote-url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://github.com/owner/repo (or owner/repo)"
+              placeholder="https://github.com/owner/repo, https://gitlab.com/group/repo (or owner/repo, GitHub)"
               className="font-mono text-xs md:text-xs"
               autoFocus
             />
@@ -128,7 +128,7 @@ export function GitRemoteDialog({ projectSlug, app, onClose, onSaved }: { projec
             {info?.origin?.includes("***@") && !saved?.hasToken && (
               <p className="text-xs text-amber-700 dark:text-amber-400">
                 origin has credentials written into its URL (in .git/config, in plain text). Save takes them out:
-                a GitHub token found there is kept, encrypted, unless you type another below.
+                a GitHub or GitLab token found there is kept, encrypted, unless you type another below.
               </p>
             )}
           </div>
@@ -139,12 +139,14 @@ export function GitRemoteDialog({ projectSlug, app, onClose, onSaved }: { projec
               type="password"
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder={saved?.hasToken ? `saved (…${saved.tokenHint}): leave empty to keep it` : "ghp_… or github_pat_…"}
+              placeholder={saved?.hasToken ? `saved (…${saved.tokenHint}): leave empty to keep it` : "ghp_…, github_pat_… or glpat-…"}
               autoComplete="off"
               className="font-mono text-xs md:text-xs"
             />
             <p className="text-xs text-muted-foreground">
-              Fine-grained: give it this repo with Contents read &amp; write. Classic: the <span className="font-mono">repo</span> scope.
+              GitHub, fine-grained: this repo with Contents read &amp; write; classic: the <span className="font-mono">repo</span> scope.
+              GitLab: a personal or project access token with <span className="font-mono">read_repository</span> and{" "}
+              <span className="font-mono">write_repository</span>.
             </p>
           </div>
           {check && (

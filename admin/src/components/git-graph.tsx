@@ -459,7 +459,7 @@ export function GitGraphView({
             variant="outline"
             className="h-8"
             onClick={() => setRemoteOpen(true)}
-            title="This repo's GitHub URL (its origin) and the access token Push and Refresh use"
+            title="This repo's remote (its origin, on GitHub, GitLab or elsewhere) and the access token Push and Refresh use"
           >
             <KeyRound className="size-3.5" />
             Remote

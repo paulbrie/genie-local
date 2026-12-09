@@ -110,7 +110,7 @@ export async function saveRemote(
   try {
     const env = { ...process.env, ...(await gitRemoteEnv(slug, app)) };
     await run("git", ["ls-remote", "--heads", "origin"], { cwd: repoDir, timeout: 20_000, env, maxBuffer: 4 * 1024 * 1024 });
-    check = { ok: true, message: tokenEnc ? "GitHub accepted the token" : "The remote answers (without a saved token)" };
+    check = { ok: true, message: tokenEnc ? `${new URL(remoteUrl).hostname} accepted the token` : "The remote answers (without a saved token)" };
   } catch (e) {
     const x = e as { stderr?: string; killed?: boolean };
     const why = x.killed ? "timed out" : (x.stderr ?? "").trim().split("\n").slice(-2).join(" ");

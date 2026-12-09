@@ -28,6 +28,7 @@ export const SECRET_PATTERNS: [RegExp, string][] = [
   [/\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^\s:/@]+:[^\s@]+@/i, "a database URL with a password"],
   [/\bsk-ant-[A-Za-z0-9_-]{10,}/, "an Anthropic API key"],
   [/\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}/, "a GitHub token"],
+  [/\bgl(?:pat|dt|oas|ft|imt|agent|ptt|rt|cbt|soat|ffct|wss|ldt|oaa)-[A-Za-z0-9_.-]{20,}/, "a GitLab token"],
   [/\bAKIA[0-9A-Z]{16}\b/, "an AWS access key"],
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, "a private key"],
   [/\b(?:DATABASE_URL|[A-Z_]*(?:PASSWORD|SECRET|TOKEN|API_KEY))\s*=\s*\S{6,}/, "a secret assignment"],
