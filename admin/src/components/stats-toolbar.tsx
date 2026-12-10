@@ -12,6 +12,7 @@ import { mobileNav } from "@/store/ui";
 import { AdminUpdateButton } from "@/components/admin-update-button";
 import { CommandPaletteButton } from "@/components/command-palette";
 import { PageTitle } from "@/components/desktop/desktop-menu";
+import { FeedbackButton } from "@/components/feedback-dialog";
 import { SessionsIndicator } from "@/components/sessions-indicator";
 import { ProjectsMemoryBadge } from "@/components/project-memory-badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -21,7 +22,7 @@ const POLL_MS = 5000;
 
 /**
  * Slim top bar beside the sidebar: the page's name and its detach icon, live
- * system telemetry, search. Navigation, the Spiridus menu (on its logo) and the
+ * system telemetry, search, "Report a bug or idea". Navigation, the Spiridus menu (on its logo) and the
  * theme/logout controls live in {@link AppSidebar}.
  */
 export function StatsToolbar() {
@@ -86,6 +87,7 @@ export function StatsToolbar() {
             : "loading…"}
       </span>
       <CommandPaletteButton />
+      <FeedbackButton />
       <AdminUpdateButton />
       <SessionsIndicator />
       <StatsHistoryChart />

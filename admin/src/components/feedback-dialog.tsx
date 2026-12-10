@@ -1,6 +1,6 @@
 "use client";
 
-import { Bug, Lightbulb, Loader2 } from "lucide-react";
+import { Bug, Lightbulb, Loader2, MessageSquareWarning } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useSubject } from "subjecto/react";
@@ -13,9 +13,24 @@ import { BASE_PATH } from "@/lib/config";
 import { FEEDBACK_BODY_MAX, FEEDBACK_TITLE_MAX, type FeedbackKind } from "@/lib/feedback-core";
 import { feedbackDialog } from "@/store/ui";
 
-/** Opens the dialog (the Spiridus menu, ⌘K). */
+/** Opens the dialog (the top bar's icon, the Spiridus menu, ⌘K). */
 export function openFeedback() {
   feedbackDialog.next(true);
+}
+
+/** The top bar's icon for it, always there (stats-toolbar.tsx), in the Search button's style. */
+export function FeedbackButton() {
+  return (
+    <button
+      type="button"
+      onClick={openFeedback}
+      aria-label="Report a bug or idea"
+      title="Report a bug or idea"
+      className="flex h-7 shrink-0 items-center rounded-md border bg-muted/40 px-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+    >
+      <MessageSquareWarning className="size-3.5" />
+    </button>
+  );
 }
 
 /**

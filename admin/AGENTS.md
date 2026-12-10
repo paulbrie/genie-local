@@ -292,7 +292,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   terminal can have two panes now, so whatever reads, types into or restarts one targets its own, top-left pane
   (`mainPane`): keep it so for anything new. tools/sp has packages of its own (`fastForward` reinstalls them when
   its lockfile moves; install.sh installs them and links `/usr/local/bin/sp`).
-- **Report a bug or idea** (the Spiridus menu, ⌘K; `src/components/feedback-dialog.tsx`, opened through
+- **Report a bug or idea** (an icon always in the top bar, `FeedbackButton`, beside Search; the Spiridus menu; ⌘K; `src/components/feedback-dialog.tsx`, opened through
   `feedbackDialog` in `src/store/ui.ts`, mounted once in `app/layout.tsx`): a kind, a title and the details from
   whoever is signed in go to `POST /api/feedback`, which files them in Genie's tracker for this server
   (`tracker_create_issue`: "[Bug] …" on the board, "[Idea] …" in the backlog, the person's words first, then who,
