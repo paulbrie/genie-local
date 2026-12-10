@@ -13,6 +13,8 @@ on-demand DEV `next dev` at `/admin-dev` on :3003, behind nginx :3000), the
 | `install.sh` | The installer. Idempotent — safe to re-run. |
 | `setup-server.mjs` | First-boot wizard on :3000 `/setup`; captures the public host (no domain is hardcoded) so `install.sh` bakes it into the units + nginx. |
 | `test-docker.sh` | Builds a systemd-enabled Ubuntu 24.04 container and runs `install.sh` against it, then verifies HTTP + services. |
+| `code-server.sh` | VS Code in the browser at `/vscode/`, behind the admin login. Run by `install.sh`; on its own on a box installed without it (idempotent). |
+| `box-guard.sh` | The admin keeps running when the box runs out of memory (see below). Run by `install.sh`; on its own too. |
 | `vendor/vps-stats/` | The private `@genie/vps-stats` package (not on npm), installed globally by the script. |
 
 ## Install on a real server
@@ -53,6 +55,30 @@ Claude session on the box, an agent's included, loads them without the dialog th
 on a session's first start. A server missing from an agent's `claude mcp list` means the
 admin hasn't started since `.mcp.json` was written: `sudo admin-ctl deploy`, or say yes once in
 a terminal under `/opt/project`.
+
+## code-server (VS Code in the browser)
+
+`install.sh` runs `deploy/code-server.sh` (`INSTALL_CODE_SERVER=1`, the default):
+code-server from its own installer, `~genie/.config/code-server/config.yaml`
+(`127.0.0.1:$CODE_SERVER_PORT`, `auth: none`, written only when missing),
+`code-server.service` with the bind pinned on its command line and the workspace
+at `/opt/project`, and the nginx `/vscode/` locations gated by `auth_request`
+against the admin's `/api/authcheck`, so the admin login is the only login (an
+admin session already gives a terminal as `genie`; code-server's own password
+would be a second login for nothing). On a box installed without it, the admin's
+**VS Code** link gives 404; the script is idempotent and puts it right:
+
+```bash
+sudo /opt/project/deploy/code-server.sh
+```
+
+It leaves alone what is already right: a `config.yaml` that exists (password and
+all), a running code-server whose unit did not change, an nginx site that already
+routes `/vscode/`. Knobs: `CODE_SERVER_PORT`, `ADMIN_PORT` (3002), `START=0`
+(write, don't start), `WITH_NGINX=0` (leave nginx alone); `--nginx-block` prints
+the nginx locations, which is how `install.sh` takes them for the site it writes.
+The Genie manager's genie-local recipe installs with it and runs the script on
+every upgrade in place.
 
 ## Box guard
 

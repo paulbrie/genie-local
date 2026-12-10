@@ -6,7 +6,7 @@
 #   Node 24 · PostgreSQL 17 · nginx · tmux · Claude Code CLI · the admin
 #   Next.js dashboard (systemd: PROD `next start` at /admin on :3002 and an
 #   on-demand DEV `next dev` at /admin-dev on :3003, both behind nginx :3000),
-#   the genie-stats publisher, and (optional) code-server.
+#   the genie-stats publisher, and (optional) code-server (deploy/code-server.sh).
 #
 # Idempotent: safe to re-run. Every step checks current state first.
 #
@@ -632,40 +632,13 @@ fi
 
 if [[ "$INSTALL_CODE_SERVER" == "1" ]]; then
   log "Installing code-server"
-  if command -v code-server >/dev/null; then
-    ok "code-server already present ($(code-server --version 2>/dev/null | head -1 | awk '{print $1}'))"
-  else
-    curl -fsSL https://code-server.dev/install.sh | sh >/dev/null 2>&1 \
-      && ok "code-server installed" \
-      || warn "code-server install failed; skipping its service."
-  fi
-  if command -v code-server >/dev/null; then
-    # The bind is pinned on the command line (it overrides the genie user's
-    # ~/.config/code-server/config.yaml) so it always matches nginx's /vscode/
-    # location (section 12): localhost-only on $CODE_SERVER_PORT. code-server
-    # keeps its own password auth (password in that config.yaml), behind nginx's
-    # admin-session gate.
-    cat > /etc/systemd/system/code-server.service <<EOF
-[Unit]
-Description=code-server — VS Code in the browser (Genie)
-After=network.target
-
-[Service]
-Type=simple
-User=$GENIE_USER
-WorkingDirectory=$INSTALL_DIR
-ExecStart=$(command -v code-server) --bind-addr 127.0.0.1:$CODE_SERVER_PORT $INSTALL_DIR
-Restart=on-failure
-RestartSec=5
-KillMode=mixed
-StandardOutput=append:/var/log/code-server.log
-StandardError=append:/var/log/code-server.log
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    ok "code-server.service"
-  fi
+  # deploy/code-server.sh: the binary, ~genie/.config/code-server/config.yaml (localhost-only, no password of its own
+  # behind the admin's login), code-server.service pinned to 127.0.0.1:$CODE_SERVER_PORT. Starting it is section 13's
+  # (START=0) and the /vscode/ route section 12's (WITH_NGINX=0), with the rest of the site. On its own too, on a box
+  # installed without it: `sudo deploy/code-server.sh`.
+  GENIE_USER="$GENIE_USER" INSTALL_DIR="$INSTALL_DIR" CODE_SERVER_PORT="$CODE_SERVER_PORT" START=0 WITH_NGINX=0 \
+    bash "$INSTALL_DIR/deploy/code-server.sh" \
+    || warn "code-server setup failed; skipping its service (later: sudo deploy/code-server.sh)."
 fi
 
 # Box guard: the admin keeps running when the box runs out of memory (a cap on
@@ -691,33 +664,13 @@ map $http_upgrade $connection_upgrade {
 }
 EOF
 
-# code-server at /vscode/ (only when its unit was installed above). Gated by the
-# SAME admin session cookie as /admin: auth_request calls the admin app's
-# /api/authcheck (200 with a valid admin_session cookie, 401 otherwise), and a
-# 401 bounces to the admin login. code-server 4.x emits relative URLs, so
-# stripping the /vscode/ prefix (trailing slash on proxy_pass) serves it under
-# a subpath.
+# code-server at /vscode/ (only when its unit was installed above): the locations
+# deploy/code-server.sh owns, gated by the SAME admin session cookie as /admin
+# (auth_request against the admin app's /api/authcheck; a 401 bounces to the
+# admin login).
 VSCODE_LOCATIONS=""
 if [[ -f /etc/systemd/system/code-server.service ]]; then
-  VSCODE_LOCATIONS="
-    # code-server (VS Code in the browser) on 127.0.0.1:$CODE_SERVER_PORT, gated by
-    # the admin session cookie (auth_request → /admin/api/authcheck).
-    location = /vscode { return 301 /vscode/; }
-    location /vscode/ {
-        auth_request /vscode-authcheck;
-        error_page 401 = @vscode_login;
-        proxy_pass http://127.0.0.1:$CODE_SERVER_PORT/;
-    }
-    location = /vscode-authcheck {
-        internal;
-        proxy_pass http://127.0.0.1:3002/admin/api/authcheck;
-        proxy_pass_request_body off;
-        proxy_set_header Content-Length \"\";
-    }
-    location @vscode_login {
-        return 302 /admin/login;
-    }
-"
+  VSCODE_LOCATIONS="$(CODE_SERVER_PORT="$CODE_SERVER_PORT" ADMIN_PORT=3002 bash "$INSTALL_DIR/deploy/code-server.sh" --nginx-block)"
 fi
 
 cat > /etc/nginx/sites-available/ft-admin <<EOF
@@ -912,7 +865,7 @@ cat <<EOF
 
   Admin URLs  : /admin      → PROD (next start, :3002, .next-prod)
                 /admin-dev  → DEV  (next dev,  :3003) — $([[ "$START_DEV" == "1" ]] && echo 'daemonised (on boot)' || echo 'on-demand via the UI/admin-ctl')
-$([[ -f /etc/systemd/system/code-server.service ]] && echo "                /vscode/    → code-server (:$CODE_SERVER_PORT) — admin login, then the password in ~$GENIE_USER/.config/code-server/config.yaml")
+$([[ -f /etc/systemd/system/code-server.service ]] && echo "                /vscode/    → code-server (:$CODE_SERVER_PORT) — behind the admin login (deploy/code-server.sh)")
 
   Verify:
     systemctl is-active admin.service genie-stats.service postgresql nginx

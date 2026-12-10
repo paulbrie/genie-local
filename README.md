@@ -110,11 +110,16 @@ for the hot-reload instance) and requires a login.
 ### VS Code
 - The sidebar has a **VS Code** link to `/vscode/` (outside the base path), and
   `GET /api/authcheck` exists as an nginx `auth_request` probe, so code-server
-  can sit behind the same session cookie. `deploy/install.sh` installs and
-  starts code-server (`code-server.service`, bound to `127.0.0.1:13337`) and adds
-  the `/vscode/` nginx location, gated by `auth_request` against
-  `/admin/api/authcheck` (`INSTALL_CODE_SERVER=1`, the default). code-server
-  keeps its own password too (in `~genie/.config/code-server/config.yaml`).
+  can sit behind the same session cookie. `deploy/code-server.sh` (run by
+  `deploy/install.sh` with `INSTALL_CODE_SERVER=1`, the default, and on its own on
+  a box installed without it: `sudo deploy/code-server.sh`) installs and starts
+  code-server (`code-server.service`, bound to `127.0.0.1:13337`) and adds the
+  `/vscode/` nginx location, gated by `auth_request` against
+  `/admin/api/authcheck`. code-server has no password of its own there
+  (`auth: none` in `~genie/.config/code-server/config.yaml`, written only when
+  the file is missing): the admin login is the one login, and localhost plus the
+  nginx gate are the access control. A 404 on `/vscode/` means the box has no
+  code-server: run the script.
 
 ### Processes (`/processes`) and system stats
 - A process table built from the `genie-stats` daemon feed
@@ -388,10 +393,11 @@ Ubuntu 24.04 VM. The recipe definition is in
 1. Forces IPv4 DNS, installs `git curl ca-certificates`.
 2. Clones the repo (full clone) into `/tmp/genie-local-src`, resets the remote
    URL to the token-less one and chowns it to `genie`.
-3. Runs `deploy/install.sh` with `SOURCE_DIR=/tmp/genie-local-src`,
-   `INSTALL_CODE_SERVER=0` (code-server belongs to Genie's separate
-   "VS Code (code-server)" recipe) and whichever of `PUBLIC_HOST`,
-   `ADMIN_PASSWORD`, `GENIE_VPS_TOKEN` you provided. Output goes to
+3. Runs `deploy/install.sh` with `SOURCE_DIR=/tmp/genie-local-src` and
+   whichever of `PUBLIC_HOST`, `ADMIN_PASSWORD`, `GENIE_VPS_TOKEN` you provided;
+   code-server comes with it (until 2026-12 the recipe passed
+   `INSTALL_CODE_SERVER=0`, which left the admin's VS Code link a 404; the
+   upgrade path now runs `deploy/code-server.sh` on such a box). Output goes to
    `/var/log/genie-local-install.log`, with ANSI colors stripped.
 4. Deletes the temp clone.
 
@@ -474,7 +480,7 @@ What it does, in order (section numbers match the script):
 | 8 | Write `admin/.env.local` (chmod 600) **only if it does not exist** |
 | 9 | Write `.mcp.json` **only if it does not exist** |
 | 10 | `npm run db:migrate` (failure is a warning) |
-| 11 | systemd units: `genie-stats`, `admin`, `admin-dev` (`[Install]` only if `START_DEV=1`). `admin-ctl` → `/usr/local/bin` + `/etc/sudoers.d/admin-supervisor` (validated with `visudo`). Per-minute stats cron for `genie`. Optional code-server (`127.0.0.1:$CODE_SERVER_PORT`) |
+| 11 | systemd units: `genie-stats`, `admin`, `admin-dev` (`[Install]` only if `START_DEV=1`). `admin-ctl` → `/usr/local/bin` + `/etc/sudoers.d/admin-supervisor` (validated with `visudo`). Per-minute stats cron for `genie`. Optional code-server (`deploy/code-server.sh`: `127.0.0.1:$CODE_SERVER_PORT`) |
 | 12 | nginx: `conf.d/upgrade-map.conf` (`$connection_upgrade` map), site `ft-admin` (with the `/vscode/` location when code-server is installed), empty `projects.conf` if missing |
 | 12b | Production build into `.next-prod` (one retry). Log: `/var/log/genie-admin-build.log` |
 | 13 | Enable/restart units, wait for `:3002/admin/login`, switch nginx from the wizard to the admin site |
@@ -705,10 +711,9 @@ journalctl -u admin.service -f
 ```
 
 **13. Optional extras**
-- **code-server**: `curl -fsSL https://code-server.dev/install.sh | sh`. Add a
-  unit (see §11 of `install.sh`) and the nginx `/vscode/` locations from §12,
-  which use `auth_request` against `/admin/api/authcheck` to put it behind the
-  dashboard login.
+- **code-server**: `sudo deploy/code-server.sh` (the binary, the unit on
+  `127.0.0.1:13337`, the nginx `/vscode/` locations with `auth_request` against
+  `/admin/api/authcheck`, so it sits behind the dashboard login).
 - **Docker**: install Docker and add `genie` to the `docker` group for the
   Docker page.
 - **Kokoro TTS**: run a Kokoro-FastAPI container listening on
