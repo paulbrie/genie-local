@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 
 import { cleanEnv, staleTmuxEnvKeys } from "@/lib/clean-env.mjs";
 import { unshielded } from "@/lib/oom-shield.mjs";
+import { PASTE_DIR as PASTES } from "@/lib/terminal-pastes";
 import { memBytesByProcessTree } from "@/lib/runner";
 
 const exec = promisify(execFile);
@@ -720,9 +721,9 @@ export async function sendText(name: string, text: string): Promise<void> {
   await tmux(["send-keys", "-t", mainPane(target), "-l", "--", text]);
 }
 
-// Pasted screenshots land here (shared temp dir, absolute paths). Kept out of
-// any project tree so pastes never clutter a repo. Wiped naturally on reboot.
-const PASTE_DIR = "/tmp/admin-terminal-pastes";
+// Pasted screenshots land here (shared temp dir, absolute paths; src/lib/terminal-pastes.ts, which the pastes route
+// and the terminal's link provider share). Kept out of any project tree so pastes never clutter a repo. Wiped on reboot.
+const PASTE_DIR = PASTES;
 const IMAGE_EXT: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",

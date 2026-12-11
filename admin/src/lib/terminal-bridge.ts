@@ -16,6 +16,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { BASE_PATH } from "@/lib/config";
+import { pastePaths, pasteUrl } from "@/lib/terminal-pastes";
 
 const THEME = {
   background: "#09090b", // zinc-950, matches the old pane
@@ -246,6 +247,30 @@ export function createTerminal(
   terminal.loadAddon(fit);
   // Plain URLs in the output.
   terminal.loadAddon(new WebLinksAddon(openLinkInNewTab));
+  // The path of a screenshot pasted into a terminal (/tmp/admin-terminal-pastes/…, typed into the pane by the paste,
+  // repeated by Claude): a link that opens the picture (the pastes route), across the pane's wrapped lines.
+  terminal.registerLinkProvider({
+    provideLinks(y, callback) {
+      const buf = terminal.buffer.active;
+      // the logical line: back to where the wrapping began, forward while it goes on
+      let first = y;
+      while (first > 1 && buf.getLine(first - 1)?.isWrapped) first--;
+      let last = y;
+      while (buf.getLine(last)?.isWrapped) last++;
+      const cols = terminal.cols;
+      let text = "";
+      for (let i = first; i <= last; i++) text += (buf.getLine(i - 1)?.translateToString(i === last) ?? "").padEnd(i === last ? 0 : cols);
+      const at = (offset: number) => ({ x: (offset % cols) + 1, y: first + Math.floor(offset / cols) });
+      const links = pastePaths(text)
+        .filter((p) => at(p.start).y <= y && at(p.end - 1).y >= y)
+        .map((p) => ({
+          range: { start: at(p.start), end: at(p.end - 1) },
+          text: text.slice(p.start, p.end),
+          activate: () => window.open(pasteUrl(BASE_PATH, p.file), "_blank", "noopener,noreferrer"),
+        }));
+      callback(links.length ? links : undefined);
+    },
+  });
   terminal.open(container);
 
   // Canvas renderer: ~10× faster than DOM for chatty TUI output. Async because

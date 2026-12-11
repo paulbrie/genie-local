@@ -181,6 +181,7 @@ export const API_ROUTES = [
   "/api/terminals/[name]",
   "/api/terminals/[name]/cockpit",
   "/api/terminals/[name]/image",
+  "/api/terminals/pastes/[file]",
   "/api/tts",
   "/api/widgets/cron",
   "/api/widgets/docker",

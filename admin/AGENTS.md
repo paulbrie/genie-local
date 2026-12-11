@@ -24,6 +24,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   directly): it wraps Next and hosts the `/<basePath>/pty` WebSocket in the SAME
   process/port, so xterm terminals get a real PTY (see `server.mjs` +
   `server/pty.mjs`). NODE_ENV decides the mode — set on prod, unset on dev.
+  A screenshot pasted into a terminal is saved under `/tmp/admin-terminal-pastes` and its path typed into the
+  pane (`saveTerminalImage`); the path is a link in the terminal (a link provider in `terminal-bridge.ts`, across
+  wrapped lines) that opens the picture through `GET /api/terminals/pastes/[file]` (`src/lib/terminal-pastes.ts`,
+  pure and tested: the name checked, never a path).
 - **Two instances from this one working copy**, differing only by per-unit env
   (`APP_BASE_PATH` / `NEXT_PUBLIC_BASE_PATH` / `APP_DIST_DIR`, see `next.config.ts`):
   - **`admin.service`** — PROD at **`/admin`** on **:3002**: serves the
