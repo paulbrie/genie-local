@@ -60,6 +60,11 @@ do_worker() {
     echo "RUNNING $(date +%s)" | as_user_write "$STATUS"
     local ok=1
     cd "$APP_DIR"
+    # The nginx reload helper the sudoers file names, from the tree: a box installed before 2026-12 has none (the admin
+    # then says "ft-nginx-reload: command not found" when an app's port is set), and a changed one is refreshed.
+    if [ -f "$APP_DIR/ops/ft-nginx-reload" ] && ! cmp -s "$APP_DIR/ops/ft-nginx-reload" /usr/local/bin/ft-nginx-reload; then
+      install -o root -g root -m 0755 "$APP_DIR/ops/ft-nginx-reload" /usr/local/bin/ft-nginx-reload && echo "--- ft-nginx-reload installed to /usr/local/bin ---"
+    fi
     if [ "$migrate" = "1" ]; then
       echo "--- drizzle-kit migrate ---"
       runuser -u "$RUN_USER" -- env "${PROD_ENV[@]}" "$NODE" "$DRIZZLE" migrate || ok=0

@@ -595,10 +595,14 @@ if [[ -f "$INSTALL_DIR/admin/ops/admin-ctl" ]]; then
     "$INSTALL_DIR/admin/ops/admin-ctl" > /usr/local/bin/admin-ctl
   chown root:root /usr/local/bin/admin-ctl
   chmod 0755 /usr/local/bin/admin-ctl
+  # ft-nginx-reload: `nginx -t && systemctl reload nginx`, no arguments, the one way the admin (as genie) reloads nginx
+  # after it writes admin/nginx/projects.conf (an app's port, a project's route). The sudoers file names it with
+  # admin-ctl; a box without it keeps the old include and the admin says "ft-nginx-reload: command not found".
+  install -o root -g root -m 0755 "$INSTALL_DIR/admin/ops/ft-nginx-reload" /usr/local/bin/ft-nginx-reload
   install -o root -g root -m 0440 \
     "$INSTALL_DIR/admin/ops/admin-supervisor.sudoers" /etc/sudoers.d/admin-supervisor
   if visudo -cf /etc/sudoers.d/admin-supervisor >/dev/null 2>&1; then
-    ok "admin-ctl + scoped sudoers (genie -> admin-ctl: deploy/dev controls)"
+    ok "admin-ctl, ft-nginx-reload + scoped sudoers (genie -> deploy/dev controls, nginx reload)"
   else
     rm -f /etc/sudoers.d/admin-supervisor
     warn "admin-supervisor sudoers failed validation; removed. UI deploy/dev controls disabled."

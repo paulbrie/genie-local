@@ -1294,9 +1294,6 @@ operators don't get surprised.
   the `/pty` WebSocket the terminal dock needs. On installer-provisioned boxes,
   replace the units with the `ops/` versions (step 8 of Option C) for live
   terminals.
-- **`ft-nginx-reload` isn't installed by `install.sh`.** The sudoers file
-  references it, but only `admin-ctl` is copied. Saving an app port then fails to
-  reload nginx until you install the helper (Option C step 9).
 - **`APP_ENC_KEY` format.** `install.sh` (and earlier docs) generate
   `openssl rand -hex 32`, but `crypto.ts` needs base64 for exactly 32 bytes. The
   session cookie works either way, but saving a DB-explorer connection with a
