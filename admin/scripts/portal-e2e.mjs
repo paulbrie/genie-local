@@ -11,7 +11,10 @@
 // asker's requests allowance for the hour, so it's for a test instance, never the live admin. --planning drives the
 // planning conversation on a request (src/lib/portal/discovery.ts) through the canned turns of an instance started
 // with PORTAL_PLANNING_ON_DEV=1 PORTAL_DISCOVERY_STUB=1, and the owner's approval with the admin's login
-// (ADMIN_USER / ADMIN_PASSWORD from .env.local). Exit code: failures.
+// (ADMIN_USER / ADMIN_PASSWORD from .env.local). The database is shared with the live admin, whose own ticker takes
+// any planning row it sees first: with the live admin running, the turns are real Opus turns (a minute each, so
+// the waits here can run out) rather than the canned ones; stop it, or read the checks with that in mind.
+// Exit code: failures.
 
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -317,7 +320,7 @@ try {
     });
     check("the first turn comes on its own: two questions with options, Claude's message on the thread, 'Being planned'", tk3?.planning?.stage === "asking" && tk3.planning.pending.length === 2 && tk3.planning.pending[0].n === 1 && tk3.planning.pending[0].options.length === 2 && tk3.planning.pending[0].options[0].key === "a" && tk3.status === "planning" && tk3.comments.length === 1 && tk3.comments[0].who === "Claude" && /\*\*1\. How many days ahead\?\*\*\n- \*\*a\)\*\* 3 days/.test(tk3.comments[0].body) && tk3.planning.busy === false, JSON.stringify(tk3?.planning ?? tk3).slice(0, 400));
     r = await call(users.Reader.token, "tickets");
-    check("the list says 'planning' for it", r.body.tickets.find((t) => t.id === t3)?.status === "planning", JSON.stringify(r.body.tickets.find((t) => t.id === t3)));
+    check("the list says 'planning' for it, with questions waiting", r.body.tickets.find((t) => t.id === t3)?.status === "planning" && r.body.tickets.find((t) => t.id === t3)?.asks === true, JSON.stringify(r.body.tickets.find((t) => t.id === t3)));
     r = await call(users.Planner.token, `tickets/${t3}/start`, { method: "POST" });
     check("a delegate: can't start it while it's being planned (409)", r.status === 409 && /being planned/.test(r.body.error), JSON.stringify(r.body));
     r = await call(users.Reader.token, `tickets/${t3}/discovery`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "skip" }) });
@@ -330,6 +333,8 @@ try {
       return x.body.ticket?.planning?.round >= 2 ? x.body.ticket : null;
     });
     check("the next turn finishes: the plan is written, 'Awaiting approval', the decisions kept", tk3?.planning?.stage === "ready" && tk3.status === "approval" && tk3.planning.pending.length === 0 && tk3.comments.length === 3 && tk3.comments[2].who === "Claude" && /owner/.test(tk3.comments[2].body), JSON.stringify(tk3?.planning ?? tk3).slice(0, 300));
+    r = await call(users.Asker.token, "tickets");
+    check("the list says 'approval' for it, no questions waiting", r.body.tickets.find((t) => t.id === t3)?.status === "approval" && r.body.tickets.find((t) => t.id === t3)?.asks === false, JSON.stringify(r.body.tickets.find((t) => t.id === t3)));
     [plan] = await q("select stage, decisions, plan from task_discovery where task_id = $1", [t3]);
     check("…in the row: the plan and two decisions", plan?.plan?.summary?.length > 0 && Array.isArray(plan.decisions) && plan.decisions.length === 2, JSON.stringify(plan).slice(0, 300));
     r = await call(users.Planner.token, `tickets/${t3}/start`, { method: "POST" });

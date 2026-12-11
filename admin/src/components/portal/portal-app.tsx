@@ -33,7 +33,8 @@ type Log = { which: "live" | "dev"; source: string | null; lines: string[]; at: 
 type Person = { id: number; name: string; role: string; lastSeenAt: string | null; unread: number };
 type Thread = { with: { id: number; name: string }; messages: { id: number; mine: boolean; body: string; at: string }[] };
 type Memory = { bytes: number; agentBytes: number; peakDayBytes: number };
-type TicketLine = { id: number; title: string; status: PlainStatus; comments: number; mine: boolean; updatedAt: string };
+/** `asks`: the planning conversation has questions waiting for the person (the row says so). */
+type TicketLine = { id: number; title: string; status: PlainStatus; comments: number; mine: boolean; asks: boolean; updatedAt: string };
 type TicketPage = { tickets: TicketLine[]; total: number; page: number; perPage: number; q: string };
 type FileRef = { id: number; name: string; size: number; image: boolean };
 type Ticket = {
@@ -646,7 +647,8 @@ function TicketList({ api, canStart, canDelete, onOpen }: { api: Api; canStart: 
     }
   };
 
-  const groups: PlainStatus[] = ["building", "requested", "done"];
+  // (the requests being planned first: those are waiting on the person's answers; then with the owner, then the rest)
+  const groups: PlainStatus[] = ["planning", "approval", "building", "requested", "done"];
   const pages = result ? Math.max(1, Math.ceil(result.total / result.perPage)) : 1;
   const search = (
     <div className="relative">
@@ -691,6 +693,7 @@ function TicketList({ api, canStart, canDelete, onOpen }: { api: Api; canStart: 
                       <span className="block text-xs text-muted-foreground">
                         {formatRelativeTime(t.updatedAt)}
                         {t.comments > 0 && ` · ${t.comments} message${t.comments === 1 ? "" : "s"}`}
+                        {t.status === "planning" && t.asks && <span className="text-violet-700 dark:text-violet-300"> · Claude has questions for you</span>}
                       </span>
                     </span>
                   </button>

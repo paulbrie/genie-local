@@ -69,6 +69,8 @@ export async function portalTickets(s: PortalSession, opts: { q?: string; page?:
         assignee: tasks.assignee,
         // (the planning conversation's stage, src/lib/portal/discovery.ts: "Being planned", "Awaiting approval")
         stage: sql<string | null>`(select d.stage from task_discovery d where d.task_id = "tasks"."id")`,
+        // (its questions waiting for the person's answers)
+        asks: sql<boolean>`coalesce((select jsonb_array_length(d.pending) > 0 from task_discovery d where d.task_id = "tasks"."id" and d.stage = 'asking'), false)`,
         createdAt: tasks.createdAt,
         updatedAt: activity,
         comments: sql<number>`(select count(*)::int from ${sql.raw(theirComments)})`,
@@ -83,7 +85,7 @@ export async function portalTickets(s: PortalSession, opts: { q?: string; page?:
     db.select({ total: sql<number>`count(*)::int` }).from(tasks).where(where),
   ]);
   return {
-    tickets: rows.map((t) => ({ id: t.id, title: t.title, status: plainStatusWithPlan(plainStatus(t), t.stage), comments: t.comments, mine: t.mine, createdAt: t.createdAt, updatedAt: new Date(t.updatedAt) })),
+    tickets: rows.map((t) => ({ id: t.id, title: t.title, status: plainStatusWithPlan(plainStatus(t), t.stage), comments: t.comments, mine: t.mine, asks: t.asks, createdAt: t.createdAt, updatedAt: new Date(t.updatedAt) })),
     total,
     page,
     perPage: TICKETS_PER_PAGE,
