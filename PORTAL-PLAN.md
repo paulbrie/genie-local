@@ -77,6 +77,12 @@ with a web manifest so Chrome offers "Install".
 Done in a browser: the link (token leaves the address bar), the list in plain words, a request with a picture,
 the request's page, revocation's message, phone width. Not tried: Chrome's "Install" (needs HTTPS: the live admin).
 
+Several projects (2026-12-11): an invitation is for one project, so someone on several has a link for each, and
+the page keeps every one opened or pasted on the device (`src/lib/portal/accounts.ts`, pure and tested; one
+localStorage key, the single token of before taken over): the header's project name is a menu to the others and
+to "Add a project…" (another link pasted); a link that stops working drops out with a notice, the next project
+taking its place. Nothing changes on the server: each call carries the token of the project in use.
+
 ### Part D: the Chrome extension — in tree
 
 `admin/portal-extension/` (Manifest V3): a side panel that iframes `/portal`, plus "Attach this page" (active

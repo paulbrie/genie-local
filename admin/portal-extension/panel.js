@@ -64,7 +64,7 @@ setup.addEventListener("submit", async (e) => {
 });
 
 $("change").addEventListener("click", async () => {
-  if (!confirm("Use another invitation link? This one is forgotten on this browser.")) return;
+  if (!confirm("Use another invitation link? The panel opens that one from now on (the portal inside keeps every project you've opened).")) return;
   await chrome.storage.local.remove("portal");
   await show();
 });

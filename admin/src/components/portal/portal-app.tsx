@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Loader2, Paperclip, Play, Plus, RotateCw, ScrollText, Search, Send, Trash2, Users, X } from "lucide-react";
+import { ArrowLeft, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Paperclip, Play, Plus, RotateCw, ScrollText, Search, Send, Trash2, Users, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Wisp } from "@/components/brand/wisp";
@@ -10,17 +10,18 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { BASE_PATH } from "@/lib/config";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
-import { PLAIN_STATUS_LABELS, type PlainStatus, PORTAL_TOKEN_RE } from "@/lib/portal/core";
+import { type Account, accountLabel, ACCOUNTS_KEY, addAccount, dropAccount, LEGACY_TOKEN_KEY, nameAccount, parseAccounts, tokenIn } from "@/lib/portal/accounts";
+import { PLAIN_STATUS_LABELS, type PlainStatus } from "@/lib/portal/core";
 import { answersComment, type Question } from "@/lib/portal/discovery-core";
 import { progressLines } from "@/lib/portal/progress-core";
 import { cn } from "@/lib/utils";
 
 // The project portal's page (/portal): what someone outside the server sees of a project. Requests (the project's
 // tickets, in plain words) and a chat about the project, all through /api/portal with the token of their invitation
-// link. Inside the Spiridus Portal extension's side panel (admin/portal-extension) it also takes the page the person
-// is on (address, title, screenshot) onto a new request.
-
-const TOKEN_KEY = "spiridus-portal-token";
+// link. Someone on several projects has a link for each: the page keeps every one opened or pasted on the device
+// (src/lib/portal/accounts.ts) and switches between the projects from its header. Inside the Spiridus Portal
+// extension's side panel (admin/portal-extension) it also takes the page the person is on (address, title,
+// screenshot) onto a new request.
 
 type Me = {
   user: { name: string; role: string };
@@ -52,28 +53,29 @@ type Ticket = {
 type PageShot = { url: string; title: string; screenshot: File | null };
 
 const store = {
-  get: () => {
+  get: (): Account[] => {
     try {
-      return localStorage.getItem(TOKEN_KEY);
+      const legacy = localStorage.getItem(LEGACY_TOKEN_KEY);
+      const list = parseAccounts(localStorage.getItem(ACCOUNTS_KEY), legacy);
+      if (legacy) {
+        // (the single token of before becomes the list, at once: a second read must find it there)
+        store.set(list);
+        localStorage.removeItem(LEGACY_TOKEN_KEY);
+      }
+      return list;
     } catch {
-      return null; // storage is off in this frame: the token lives for this visit
+      return []; // storage is off in this frame: the invitations live for this visit
     }
   },
-  set: (t: string | null) => {
+  set: (list: Account[]) => {
     try {
-      if (t) localStorage.setItem(TOKEN_KEY, t);
-      else localStorage.removeItem(TOKEN_KEY);
+      if (list.length) localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list));
+      else localStorage.removeItem(ACCOUNTS_KEY);
     } catch {
       /* as above */
     }
   },
 };
-
-/** The token of an invitation link, or of the text someone pasted (the link, or the token alone). */
-function tokenIn(text: string): string | null {
-  const t = text.trim().split("#").pop() ?? "";
-  return PORTAL_TOKEN_RE.test(t) ? t : null;
-}
 
 class ApiError extends Error {
   constructor(
@@ -86,10 +88,10 @@ class ApiError extends Error {
 
 /**
  * Calls to /api/portal with the token. A 401 from any of them means the token stopped working (ended, replaced): the
- * page signs out through `onAuthLost` rather than polling on with it, which would count against the address until
- * it's turned away.
+ * page drops that invitation through `onAuthLost` (told which, since the person may have moved on to another project
+ * meanwhile) rather than polling on with it, which would count against the address until it's turned away.
  */
-function useApi(token: string | null, onAuthLost: (message: string) => void) {
+function useApi(token: string | null, onAuthLost: (message: string, token: string) => void) {
   return useCallback(
     async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
       const res = await fetch(`${BASE_PATH}/api/portal/${path}`, {
@@ -100,7 +102,7 @@ function useApi(token: string | null, onAuthLost: (message: string) => void) {
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         const message = body?.error ?? "Something went wrong. Try again in a moment.";
-        if (res.status === 401) onAuthLost(message);
+        if (res.status === 401 && token) onAuthLost(message, token);
         throw new ApiError(res.status, message);
       }
       return (res.headers.get("content-type") ?? "").includes("json") ? ((await res.json()) as T) : ((await res.blob()) as T);
@@ -131,65 +133,104 @@ function StatusPill({ status }: { status: PlainStatus }) {
 }
 
 export function PortalApp() {
-  // undefined: not looked yet (the first render, the server's too)
-  const [token, setToken] = useState<string | null | undefined>(undefined);
+  // the device's invitations, the one in use first; undefined: not looked yet (the first render, the server's too)
+  const [accounts, setAccounts] = useState<Account[] | undefined>(undefined);
   const [me, setMe] = useState<Me | null>(null);
+  // what went wrong with signing in (shown on the Join form, or in place of the page)
   const [error, setError] = useState<string | null>(null);
-  const authLost = useCallback((message: string) => {
-    store.set(null);
-    setMe(null);
-    setToken(null);
-    setError(message);
+  // an invitation that ended while others remain: said once on the next project
+  const [notice, setNotice] = useState<string | null>(null);
+  const token = accounts?.[0]?.token ?? null;
+  // (the list as it stands, for the callbacks the api keeps across renders)
+  const held = useRef<Account[]>([]);
+  const keep = useCallback((list: Account[]) => {
+    held.current = list;
+    store.set(list);
+    setAccounts(list);
   }, []);
-  const api = useApi(token ?? null, authLost);
+  const authLost = useCallback(
+    (message: string, lost: string) => {
+      const next = dropAccount(held.current, lost);
+      if (next.length) setNotice(message);
+      else setError(message);
+      setMe(null);
+      keep(next);
+    },
+    [keep],
+  );
+  const api = useApi(token, authLost);
 
   useEffect(() => {
-    const fromLink = tokenIn(window.location.hash);
-    if (fromLink) {
-      store.set(fromLink);
-      // the token leaves the address bar (and the history) once kept
+    // a token in the address (an invitation link, or the extension's panel) joins the device's invitations and is
+    // the one in use; then it leaves the address bar (and the history)
+    const fromHash = () => {
+      const t = tokenIn(window.location.hash);
+      if (!t) return null;
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    }
-    const t = setTimeout(() => setToken(fromLink ?? store.get()), 0);
-    return () => clearTimeout(t);
-  }, []);
+      return t;
+    };
+    const first = fromHash();
+    const list = first ? addAccount(store.get(), first) : store.get();
+    // (kept at once: in development the effect runs twice, and the second run finds the address bar empty)
+    if (first) store.set(list);
+    const timer = setTimeout(() => keep(list), 0);
+    // (the extension's panel changes the frame's fragment for another link; same document, so only this fires)
+    const onHash = () => {
+      const t = fromHash();
+      if (t) {
+        setMe(null);
+        keep(addAccount(held.current, t));
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("hashchange", onHash);
+    };
+  }, [keep]);
 
   useEffect(() => {
     if (!token) return;
     let off = false;
     api<Me>("me")
-      .then((m) => !off && setMe(m))
+      .then((m) => {
+        if (off) return;
+        setMe(m);
+        setError(null);
+        keep(nameAccount(held.current, token, m.project.name, m.user.name));
+      })
       .catch((e: ApiError) => {
-        if (off || e.status === 401) return; // (a 401 signed out already)
+        if (off || e.status === 401) return; // (a 401 dropped the invitation already)
         setError(e.message);
       });
     return () => {
       off = true;
     };
-  }, [token, api]);
+  }, [token, api, keep]);
 
-  if (token === undefined) return <Centered><Loader2 className="size-5 animate-spin text-muted-foreground" /></Centered>;
-  if (!token) {
-    return (
-      <Join
-        error={error}
-        onToken={(t) => {
-          store.set(t);
-          setError(null);
-          setToken(t);
-        }}
-      />
-    );
-  }
+  /** Use this invitation (one just pasted, or another of the device's): the page starts over on its project. */
+  const use = (t: string) => {
+    if (t === token) return;
+    setMe(null);
+    setError(null);
+    keep(addAccount(held.current, t));
+  };
+
+  if (accounts === undefined) return <Centered><Loader2 className="size-5 animate-spin text-muted-foreground" /></Centered>;
+  if (!token) return <Join error={error} onToken={use} />;
   if (!me) return <Centered>{error ? <p className="text-sm text-destructive">{error}</p> : <Loader2 className="size-5 animate-spin text-muted-foreground" />}</Centered>;
   return (
     <Signed
+      key={token}
       me={me}
       api={api}
+      accounts={accounts}
+      notice={notice}
+      onNoticeSeen={() => setNotice(null)}
+      onUse={use}
       onLeave={() => {
-        store.set(null);
+        keep([]);
         setMe(null);
-        setToken(null);
       }}
     />
   );
@@ -200,26 +241,110 @@ function Centered({ children }: { children: React.ReactNode }) {
 }
 
 function Join({ error, onToken }: { error: string | null; onToken: (t: string) => void }) {
+  return (
+    <Centered>
+      <LinkForm error={error} onToken={onToken} title="Spiridus Portal" lead="Open the invitation link you were sent, or paste it here." />
+    </Centered>
+  );
+}
+
+/** Where an invitation link is pasted: the first one (Join), or another project's from the header. */
+function LinkForm({ error, onToken, title, lead, onCancel }: { error: string | null; onToken: (t: string) => void; title: string; lead: string; onCancel?: () => void }) {
   const [text, setText] = useState("");
   const [bad, setBad] = useState(false);
   return (
-    <Centered>
-      <form
-        className="w-full max-w-sm space-y-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const t = tokenIn(text);
-          if (t) onToken(t);
-          else setBad(true);
+    <form
+      className="w-full max-w-sm space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const t = tokenIn(text);
+        if (t) onToken(t);
+        else setBad(true);
+      }}
+    >
+      <h1 className="text-lg font-semibold">{title}</h1>
+      <p className="text-sm text-muted-foreground">{lead}</p>
+      <Input value={text} onChange={(e) => { setText(e.target.value); setBad(false); }} placeholder="https://…/portal#…" aria-label="Invitation link" autoFocus />
+      {(bad || error) && <p className="text-sm text-destructive">{bad ? "That doesn't look like an invitation link." : error}</p>}
+      <div className="flex gap-2">
+        <Button type="submit" className={onCancel ? "" : "w-full"}>Continue</Button>
+        {onCancel && (
+          <Button type="button" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/**
+ * The header's project: its name, and with more than one invitation on the device (or to add one) a menu to move
+ * to another project or paste another link.
+ */
+function ProjectSwitch({ me, accounts, onUse, onAdd }: { me: Me; accounts: Account[]; onUse: (t: string) => void; onAdd: () => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <div className="relative min-w-0">
+      <button
+        type="button"
+        className="flex max-w-full items-center gap-1 rounded-sm text-left text-base font-semibold hover:text-foreground/80"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={accounts.length > 1 ? "Your other projects" : "Add another project's invitation"}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((o) => !o);
         }}
       >
-        <h1 className="text-lg font-semibold">Spiridus Portal</h1>
-        <p className="text-sm text-muted-foreground">Open the invitation link you were sent, or paste it here.</p>
-        <Input value={text} onChange={(e) => { setText(e.target.value); setBad(false); }} placeholder="https://…/portal#…" aria-label="Invitation link" autoFocus />
-        {(bad || error) && <p className="text-sm text-destructive">{bad ? "That doesn't look like an invitation link." : error}</p>}
-        <Button type="submit" className="w-full">Continue</Button>
-      </form>
-    </Centered>
+        <span className="truncate">{me.project.name}</span>
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+      </button>
+      {open && (
+        <div role="menu" className="absolute left-0 top-full z-20 mt-1 min-w-52 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md" onClick={(e) => e.stopPropagation()}>
+          {accounts.map((a, i) => (
+            <button
+              key={a.token}
+              type="button"
+              role="menuitemradio"
+              aria-checked={i === 0}
+              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted"
+              onClick={() => {
+                setOpen(false);
+                onUse(a.token);
+              }}
+            >
+              <Check className={cn("size-4 shrink-0", i === 0 ? "" : "invisible")} />
+              <span className="min-w-0 flex-1 truncate">{i === 0 ? me.project.name : accountLabel(a)}</span>
+              {a.user && a.user !== me.user.name && <span className="truncate text-xs text-muted-foreground">as {a.user}</span>}
+            </button>
+          ))}
+          <div className="my-1 border-t" />
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted"
+            onClick={() => {
+              setOpen(false);
+              onAdd();
+            }}
+          >
+            <Plus className="size-4 shrink-0" /> Add a project…
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -333,8 +458,10 @@ function usePeople(api: Api): Person[] | null {
   return people;
 }
 
-function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void }) {
+function Signed({ me, api, accounts, notice, onNoticeSeen, onUse, onLeave }: { me: Me; api: Api; accounts: Account[]; notice: string | null; onNoticeSeen: () => void; onUse: (t: string) => void; onLeave: () => void }) {
   const [view, setView] = useState<View>({ at: "list" });
+  // pasting another project's invitation link (the header's menu)
+  const [adding, setAdding] = useState(false);
   const canTicket = me.can.ticket;
   const memory = useMemory(api);
   const people = usePeople(api);
@@ -371,7 +498,9 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
           </Button>
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-base font-semibold">{me.project.name}</h1>
+          <h1 className="min-w-0">
+            <ProjectSwitch me={me} accounts={accounts} onUse={onUse} onAdd={() => setAdding(true)} />
+          </h1>
           <p className="truncate text-xs text-muted-foreground">{me.user.name} · {me.user.role}</p>
         </div>
         {view.at === "list" && (
@@ -392,6 +521,28 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
         )}
       </header>
       <main className="flex min-h-0 flex-1 flex-col px-4 py-4 pb-20">
+        {notice && (
+          <div className="mb-4 flex items-start gap-2 rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200" role="status">
+            <span className="flex-1">One of your invitations stopped working, so you are on {me.project.name} now. {notice}</span>
+            <button type="button" className="shrink-0 rounded-sm p-0.5 hover:bg-amber-200/60 dark:hover:bg-amber-500/20" onClick={onNoticeSeen} aria-label="Dismiss">
+              <X className="size-4" />
+            </button>
+          </div>
+        )}
+        {adding && (
+          <div className="mb-4 rounded-md border p-4">
+            <LinkForm
+              error={null}
+              title="Add a project"
+              lead="Paste the invitation link you were sent for another project. It joins this one on this device."
+              onToken={(t) => {
+                setAdding(false);
+                onUse(t);
+              }}
+              onCancel={() => setAdding(false)}
+            />
+          </div>
+        )}
         {view.at === "list" && (
           <div className="mb-4 space-y-1">
             <LinksLine links={me.links} />
@@ -409,7 +560,7 @@ function Signed({ me, api, onLeave }: { me: Me; api: Api; onLeave: () => void })
       {me.can.chat && <AskBubble api={api} project={me.project.name} />}
       {view.at === "list" && (
         <footer className="px-4 pb-4 text-center text-xs text-muted-foreground">
-          <button type="button" className="underline-offset-2 hover:underline" onClick={() => confirm("Forget your invitation on this device? You'll need the link again.") && onLeave()}>
+          <button type="button" className="underline-offset-2 hover:underline" onClick={() => confirm(accounts.length > 1 ? "Forget your invitations on this device? You'll need the links again." : "Forget your invitation on this device? You'll need the link again.") && onLeave()}>
             Sign out of this device
           </button>
         </footer>

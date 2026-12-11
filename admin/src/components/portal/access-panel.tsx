@@ -104,8 +104,8 @@ export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime }: 
               the portal
             </a>
             , without an account on this server: they see its tickets in plain words, ask for changes and ask questions about it. Never the code, the
-            terminals or the other projects. Someone who can start work starts an agent on the project, as you do from Tasks: give that only to
-            people you&apos;d give the project itself to.
+            terminals or the other projects: someone on several of your projects gets a link from each, and the portal keeps them all. Someone
+            who can start work starts an agent on the project, as you do from Tasks: give that only to people you&apos;d give the project itself to.
           </p>
         </div>
         <form
