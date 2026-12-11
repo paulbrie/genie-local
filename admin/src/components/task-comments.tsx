@@ -106,13 +106,15 @@ export function TaskComments({
                     className={
                       c.author === "claude"
                         ? "font-semibold text-orange-600 dark:text-orange-400"
+                        : c.author === "discovery"
+                          ? "font-semibold text-violet-600 dark:text-violet-400"
                         : c.author.startsWith("portal:")
                           ? "font-semibold text-sky-600 dark:text-sky-400"
                           : c.author === "progress"
                             ? "font-semibold text-muted-foreground"
                             : "font-semibold"
                     }
-                    title={c.author.startsWith("portal:") ? "An outside user, through the project portal" : c.author === "progress" ? "Kept up to date by the admin from the agent's screen, for the portal" : undefined}
+                    title={c.author.startsWith("portal:") ? "An outside user, through the project portal" : c.author === "progress" ? "Kept up to date by the admin from the agent's screen, for the portal" : c.author === "discovery" ? "Claude, planning the request with the person who filed it (the portal)" : undefined}
                   >
                     {authorLabel(c.author)}
                   </span>

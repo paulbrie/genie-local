@@ -13,6 +13,8 @@ import { taskAttachments, taskComments, tasks } from "@/db/schema";
 
 import { authorLabel, filedBy, filedByLike, isDelegationNote, plainStatus, portalAuthor, withoutPortalNote } from "./core";
 import { PortalError, type PortalSession } from "./db";
+import { discoveryOf } from "./discovery";
+import { plainStatusWithPlan } from "./discovery-core";
 import { isProgressNote } from "./progress-core";
 
 const run = promisify(execFile);
@@ -65,6 +67,8 @@ export async function portalTickets(s: PortalSession, opts: { q?: string; page?:
         title: tasks.title,
         status: tasks.status,
         assignee: tasks.assignee,
+        // (the planning conversation's stage, src/lib/portal/discovery.ts: "Being planned", "Awaiting approval")
+        stage: sql<string | null>`(select d.stage from task_discovery d where d.task_id = "tasks"."id")`,
         createdAt: tasks.createdAt,
         updatedAt: activity,
         comments: sql<number>`(select count(*)::int from ${sql.raw(theirComments)})`,
@@ -79,7 +83,7 @@ export async function portalTickets(s: PortalSession, opts: { q?: string; page?:
     db.select({ total: sql<number>`count(*)::int` }).from(tasks).where(where),
   ]);
   return {
-    tickets: rows.map((t) => ({ id: t.id, title: t.title, status: plainStatus(t), comments: t.comments, mine: t.mine, createdAt: t.createdAt, updatedAt: new Date(t.updatedAt) })),
+    tickets: rows.map((t) => ({ id: t.id, title: t.title, status: plainStatusWithPlan(plainStatus(t), t.stage), comments: t.comments, mine: t.mine, createdAt: t.createdAt, updatedAt: new Date(t.updatedAt) })),
     total,
     page,
     perPage: TICKETS_PER_PAGE,
@@ -94,12 +98,13 @@ export async function portalTask(s: PortalSession, id: number) {
   return row;
 }
 
-/** One ticket with its thread and files. */
+/** One ticket with its thread and files, and its planning (the questions waiting, whether Claude is on a turn). */
 export async function portalTicket(s: PortalSession, id: number) {
   const task = await portalTask(s, id);
-  const [comments, files] = await Promise.all([
+  const [comments, files, planning] = await Promise.all([
     db.select().from(taskComments).where(eq(taskComments.taskId, id)).orderBy(asc(taskComments.createdAt), asc(taskComments.id)),
     db.select().from(taskAttachments).where(eq(taskAttachments.taskId, id)).orderBy(asc(taskAttachments.id)),
+    discoveryOf(id),
   ]);
   const me = portalAuthor(s.user.name);
   const file = (f: (typeof files)[number]) => ({ id: f.id, name: f.name, size: f.size, image: isImage(f.mime) });
@@ -107,8 +112,10 @@ export async function portalTicket(s: PortalSession, id: number) {
     id: task.id,
     title: task.title,
     description: withoutPortalNote(task.description),
-    status: plainStatus(task),
+    status: plainStatusWithPlan(plainStatus(task), planning?.stage),
     mine: filedBy(task.description, s.user.name),
+    // (the row's words are the thread's comments; here what the page draws: the open questions as buttons, the wait)
+    planning: planning ? { stage: planning.stage, round: planning.round, pending: planning.pending, busy: planning.busy, failed: !!planning.lastError && !planning.busy } : null,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     files: files.filter((f) => f.commentId == null).map(file),

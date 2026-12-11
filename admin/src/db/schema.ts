@@ -650,6 +650,34 @@ export const portalMessages = pgTable(
   (t) => [index("portal_messages_to_unread").on(t.toUserId, t.readAt), index("portal_messages_pair").on(t.projectId, t.fromUserId, t.toUserId)],
 );
 
+/**
+ * The planning conversation on a request from the portal (src/lib/portal/discovery.ts): before anything is built,
+ * Claude asks the person who filed it a few questions, two at a time with options, looks at what the project has, and
+ * writes a plan the owner approves. One row per ticket; its words are the ticket's comments (author "discovery").
+ */
+export const taskDiscovery = pgTable("task_discovery", {
+  taskId: integer("task_id")
+    .primaryKey()
+    .references(() => tasks.id, { onDelete: "cascade" }),
+  // 'asking' (questions open) | 'ready' (the plan awaits the owner) | 'approved' | 'skipped'
+  stage: text("stage").notNull().default("asking"),
+  // turns taken so far, and questions asked so far (their numbers continue across turns)
+  round: integer("round").notNull().default(0),
+  asked: integer("asked").notNull().default(0),
+  // the questions waiting for an answer, as the last turn asked them (discovery-core.ts Question[])
+  pending: jsonb("pending").notNull().default([]),
+  // what was agreed so far, a line each
+  decisions: jsonb("decisions").notNull().default([]),
+  // the plan, once written (discovery-core.ts Plan)
+  plan: jsonb("plan"),
+  // the last comment the model has seen (a newer one from the person, or the owner, means another turn)
+  answeredThrough: integer("answered_through").notNull().default(0),
+  // while a turn runs: a lock with a deadline, so a turn that died doesn't hold the ticket
+  busyUntil: timestamp("busy_until", { withTimezone: true }),
+  lastError: text("last_error"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type Connection = typeof connections.$inferSelect;
 export type SavedQuery = typeof savedQueries.$inferSelect;
 export type Diagram = typeof diagrams.$inferSelect;

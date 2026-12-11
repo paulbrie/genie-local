@@ -3,6 +3,8 @@ import { revalidatePath } from "next/cache";
 import { assignTask } from "@/lib/data";
 import { outsideNote } from "@/lib/portal/core";
 import { audit, PortalError, portalSession } from "@/lib/portal/db";
+import { discoveryOf } from "@/lib/portal/discovery";
+import { portalBlockReason } from "@/lib/portal/discovery-core";
 import { portalRoute, portalTask, ticketId } from "@/lib/portal/tickets";
 import { delegateBrief, NEW_AGENT, newAgentName, startAgent } from "@/lib/task-delegate";
 import { projectLockReason } from "@/lib/project-lock";
@@ -22,6 +24,9 @@ export const POST = (req: Request, { params }: { params: Promise<{ id: string }>
     const s = await portalSession(req, "start");
     const task = await portalTask(s, ticketId((await params).id));
     if (task.status !== "open" || task.assignee) throw new PortalError(409, task.status === "done" ? "This one is done already." : "Someone is already on it.");
+    // The planning first (src/lib/portal/discovery.ts): the questions answered, the plan approved by the owner.
+    const planned = portalBlockReason((await discoveryOf(task.id))?.stage);
+    if (planned) throw new PortalError(409, planned);
     const name = newAgentName(s.project.slug, task.id);
     const live = (await listTerminals()).filter((t) => !t.dead);
     if (live.some((t) => t.name === name)) throw new PortalError(409, "Someone is already on it.");

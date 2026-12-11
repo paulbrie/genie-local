@@ -292,6 +292,28 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   terminal can have two panes now, so whatever reads, types into or restarts one targets its own, top-left pane
   (`mainPane`): keep it so for anything new. tools/sp has packages of its own (`fastForward` reinstalls them when
   its lockfile moves; install.sh installs them and links `/usr/local/bin/sp`).
+- **The planning conversation on a portal request** (`src/lib/portal/discovery.ts`, the words and the rules in
+  `discovery-core.ts`, pure and tested; the state in `task_discovery`, migration 0035): filing a request from the
+  portal starts it. A turn is Claude headless with Read/Glob/Grep in the project's folder and nothing else
+  (`runClaudeReadOnly` in `claude-cli.ts`: no Bash, no edits, no web, no MCP servers, env files, keys and secret
+  folders denied, the answer held to a JSON schema), given the request, the README, the thread and what was settled;
+  it answers with a message, up to two questions with 2 to 4 options each, the decisions of the turn, and in the end
+  (`done`, at most `MAX_ROUNDS` turns) a plan (summary, assumptions, risks, build order, left for later). The turn is
+  a comment on the ticket (author `discovery`, shown as Claude on both sides, violet in the admin's thread; its
+  text and the plan pass `scrub`), the open questions wait in the row and the portal draws them as buttons
+  (`Planning` in `portal-app.tsx`; the picks go as one ordinary comment, `answersComment`); each new comment from
+  the person or the owner is another turn. The ticker (`startDiscoveryTicker`, the live admin only, or
+  `PORTAL_PLANNING_ON_DEV=1`; `PORTAL_DISCOVERY_STUB=1` gives canned turns for the e2e) runs at most two turns at
+  once box-wide, every 15 s, kicked at once by the routes; a row has a busy lock with a deadline. Stages: `asking`
+  (the portal says "Being planned"), `ready` ("Awaiting approval"), `approved`, `skipped`. While asking or ready,
+  neither Delegate (both actions) nor the portal's Start work go through (`discoveryBlockReason`,
+  `portalBlockReason`). The owner acts from the ticket drawer's Plan section (`task-plan.tsx`, over
+  `GET/POST /api/projects/[slug]/tasks/[taskId]/discovery`): Approve appends `planSection` to the description (the
+  agent that builds it reads it there) and the ticket can be delegated; Send back (with a note) returns it to
+  asking, the note the next turn's first concern; Skip leaves the request as written. The person who filed it may
+  skip too (`POST /api/portal/tickets/[id]/discovery {action: "skip"}`), or write "just build it", which makes
+  the next turn finish. The board's cards carry a "Planning" / "Plan ready" pill (`discoveryStages`). Audit:
+  `plan`, `approve`, `sendback`, `skip`.
 - **Report a bug or idea** (an icon always in the top bar, `FeedbackButton`, beside Search; the Spiridus menu; ⌘K; `src/components/feedback-dialog.tsx`, opened through
   `feedbackDialog` in `src/store/ui.ts`, mounted once in `app/layout.tsx`): a kind, a title and the details from
   whoever is signed in go to `POST /api/feedback`, which files them in Genie's tracker for this server

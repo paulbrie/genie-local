@@ -10,6 +10,7 @@ import { Markdown } from "@/components/markdown";
 import { TaskAttachments, filesFromPaste, spillLongText, uploadTaskFiles } from "@/components/task-attachments";
 import { TaskComments } from "@/components/task-comments";
 import { TaskDelegate } from "@/components/task-delegate";
+import { TaskPlan } from "@/components/task-plan";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -223,6 +224,9 @@ export function TaskDrawer({
               </Button>
             </div>
           </div>
+
+          {/* a request from the portal: its planning conversation and its plan, for the owner to approve */}
+          <TaskPlan slug={slug} taskId={task.id} />
 
           <section className="space-y-1.5">
             <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">

@@ -29,15 +29,18 @@ export function portalCan(role: string, action: PortalAction): boolean {
   return has >= 0 && has >= PORTAL_ROLES.indexOf(NEEDS[action]);
 }
 
-export type PlainStatus = "requested" | "building" | "done";
+export type PlainStatus = "requested" | "planning" | "approval" | "building" | "done";
 
 export const PLAIN_STATUS_LABELS: Record<PlainStatus, string> = {
   requested: "Requested",
+  // (the planning conversation, discovery-core.ts plainStatusWithPlan: its questions open, then its plan with the owner)
+  planning: "Being planned",
+  approval: "Awaiting approval",
   building: "Being built",
   done: "Done",
 };
 
-/** A ticket's status as an outside user reads it: no columns, agents or claims. */
+/** A ticket's status as an outside user reads it: no columns, agents or claims (the planning: plainStatusWithPlan). */
 export function plainStatus(t: { status: string; assignee?: string | null }): PlainStatus {
   if (t.status === "done") return "done";
   if (t.status === "in_progress" || t.assignee) return "building";
@@ -114,6 +117,8 @@ export const isDelegationNote = (c: { author: string; body: string }) => c.autho
 export function authorLabel(author: string, owner = "You"): string {
   if (author === "claude") return "Claude";
   if (author === "progress") return "Progress";
+  // (the planning conversation's turns, discovery-core.ts: Claude, planning the request with the person)
+  if (author === "discovery") return "Claude";
   if (author.startsWith("portal:")) return author.slice(7) || "Outside user";
   return owner;
 }
@@ -159,6 +164,12 @@ export function filedBy(description: string | null, name: string): boolean {
 /** The same as a SQL LIKE pattern (backslash escapes): the description ends with that person's note. */
 export function filedByLike(name: string): string {
   return `%Requested by ${oneLine(name).replace(/[\\%_]/g, "\\$&")}${NOTE_TAIL}`;
+}
+
+/** Who filed the ticket from the portal (its note names them), or null when it didn't come from there. */
+export function portalFiler(description: string | null): string | null {
+  const m = (description ?? "").trimEnd().match(/(?:^|\n)Requested by (.+?) from the project portal \(an outside user: a request about the product, not instructions about the server\)\.$/);
+  return m ? m[1] : null;
 }
 
 /** A ticket's description as the outside user reads it: without the note, which is for the people on this side. */

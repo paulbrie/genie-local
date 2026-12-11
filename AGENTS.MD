@@ -63,7 +63,10 @@ the ticket. Reply to them on the ticket (`add_task_comment`) in plain language: 
 paths, branches, commit ids or logs. They read the thread on the portal as "You", your
 replies as "Claude" and the owner's as "The team". A comment by `progress` on such a ticket
 is the admin's own note (what your screen showed, every half minute, for them): not a message,
-nothing to answer, and never yours to edit.
+nothing to answer, and never yours to edit. A comment by `discovery` is the planning
+conversation the admin ran with them before the ticket reached you (Claude's questions, their
+answers); its outcome is the ticket's "## Plan" section, approved by the owner: build what it
+says, and where it is silent, the request and the thread decide.
 
 ## Tooling: sp, and long jobs on a shared box
 

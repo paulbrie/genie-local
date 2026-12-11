@@ -6,6 +6,7 @@ import { taskComments } from "@/db/schema";
 import { insertTaskAttachments, setTaskStatus } from "@/lib/data";
 import { outsideCommentBrief, portalAuthor, portalCan } from "@/lib/portal/core";
 import { audit, PortalError, portalSession } from "@/lib/portal/db";
+import { kickDiscovery } from "@/lib/portal/discovery";
 import { portalRoute, portalTask, ticketId } from "@/lib/portal/tickets";
 import { saveAttachment } from "@/lib/task-attachments";
 import { sendBrief } from "@/lib/task-delegate";
@@ -38,6 +39,8 @@ export const POST = (req: Request, { params }: { params: Promise<{ id: string }>
     for (const f of files) saved.push(await saveAttachment(task.id, f));
     await insertTaskAttachments(saved.map((a) => ({ ...a, taskId: task.id, author, commentId: row.id })));
     await audit(s, "comment", { taskId: task.id, detail: body });
+    // (an answer in the planning conversation: the next turn, src/lib/portal/discovery.ts)
+    kickDiscovery();
 
     if (task.assignee && portalCan(s.user.role, "start")) {
       const reopen = task.status === "done";

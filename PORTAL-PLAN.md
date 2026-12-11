@@ -119,6 +119,19 @@ Steps:
 2. `admin-ctl deploy` (needs Paul).
 3. Docs: `deploy/README.md` and `AGENTS.MD` (how an agent should treat a request that came from outside).
 
+### Part G: the planning conversation — verified
+
+Filing a request starts a conversation with Claude before anything is built (`src/lib/portal/discovery.ts`,
+`discovery-core.ts`; `task_discovery`, migration 0035): it looks at the project (read-only, secrets denied, no MCP),
+says what already works and what is missing, and asks two questions at a time with options the person picks with a
+click; a few rounds later it checks for traps, states its assumptions and writes the plan up for the owner. Decided
+with Paul on 2026-12-11: every new request (the person can skip: "build it as written"); the owner approves in the
+admin (the ticket drawer's Plan section: Approve puts the plan on the ticket and frees it for Delegate; Send back
+with a note; Skip); Claude reads the code (read-only, `.env*`, keys, `.git`, `.mcp.json` denied) and runs on Opus.
+Until the plan is approved the request can't be started from either side. The portal shows "Being planned" and
+"Awaiting approval"; the board's cards a pill. Left for later: a notice to the owner when a plan is ready (today the
+pill and the audit log), bringing the planning to tickets filed in the admin itself.
+
 ## 3. Order
 
 1. Verify and ship A + B + C: this alone meets the goal.

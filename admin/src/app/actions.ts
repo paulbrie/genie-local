@@ -80,6 +80,7 @@ import {
   type NginxApplyResult,
   type PortChangePreview,
 } from "@/lib/nginx";
+import { discoveryBlockReason } from "@/lib/portal/discovery";
 import { projectLockReason } from "@/lib/project-lock";
 import { IMAGE_RE, RUN_ISOLATIONS } from "@/lib/run-isolation";
 import { nextDependency, removeNextDir } from "@/lib/next-dir";
@@ -380,6 +381,9 @@ export async function delegateTaskAction(
   // One ticket at a time, where the project says so (its Access tab): another one under way is the answer.
   const locked = task.status === "in_progress" ? null : await projectLockReason(id, task.id);
   if (locked) return { ok: false, error: locked };
+  // A request from the portal still being planned, or its plan not yet approved (src/lib/portal/discovery.ts).
+  const planned = task.status === "in_progress" ? null : await discoveryBlockReason(task.id);
+  if (planned) return { ok: false, error: planned };
   // Returned, not thrown: in production a thrown action error reaches the page redacted.
   try {
     if (z.boolean().parse(freshContext)) await clearContext(name);
@@ -418,6 +422,8 @@ export async function delegateToNewAgentAction(
   }
   const locked = task.status === "in_progress" ? null : await projectLockReason(id, task.id);
   if (locked) return { ok: false, error: locked };
+  const planned = task.status === "in_progress" ? null : await discoveryBlockReason(task.id);
+  if (planned) return { ok: false, error: planned };
   try {
     await startAgent(name, detail.project.path, delegateBrief(slug, task, null), { model: family, effort: level });
   } catch (err) {

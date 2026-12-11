@@ -71,12 +71,15 @@ export function TaskBoard({
   tasks,
   comments,
   attachments,
+  planning = {},
   openFirst,
 }: {
   slug: string;
   tasks: Task[];
   comments: TaskComment[];
   attachments: TaskAttachment[];
+  /** The planning conversations on the requests from the portal, by ticket id: their stage (src/lib/portal/discovery.ts). */
+  planning?: Record<number, string>;
   /** A ticket to open straight away (`?task=<id>`, as a board's Task card links). */
   openFirst?: number;
 }) {
@@ -410,6 +413,7 @@ export function TaskBoard({
                   comments={commentsByTask.get(t.id)}
                   attachmentCount={attachmentsByTask.get(t.id)?.length ?? 0}
                   dragging={draggingId === t.id}
+                  planning={planning[t.id] ?? null}
                   agent={null}
                   assigneeLive={!!t.assignee && terms.some((x) => x.name === t.assignee)}
                   leaseUntil={leaseOf(t)}
@@ -432,6 +436,7 @@ export function TaskBoard({
                   comments={commentsByTask.get(t.id)}
                   attachmentCount={attachmentsByTask.get(t.id)?.length ?? 0}
                   dragging={draggingId === t.id}
+                  planning={planning[t.id] ?? null}
                   agent={t.status === "in_progress" ? agentState(t.assignee) : null}
                   assigneeLive={!!t.assignee && terms.some((x) => x.name === t.assignee)}
                   leaseUntil={leaseOf(t)}
@@ -472,6 +477,7 @@ function TaskCard({
   comments,
   attachmentCount,
   dragging,
+  planning,
   agent,
   assigneeLive,
   leaseUntil,
@@ -485,6 +491,8 @@ function TaskCard({
   comments: TaskComment[] | undefined;
   attachmentCount: number;
   dragging: boolean;
+  /** a request from the portal: its planning conversation's stage ("asking", "ready"…), or null */
+  planning: string | null;
   /** For an in-progress card: its assignee terminal's state. */
   agent: AgentState;
   /** the assignee's terminal exists: its name (and glyph) open it */
@@ -523,6 +531,14 @@ function TaskCard({
         <span className={`min-w-0 flex-1 font-medium ${done ? "text-muted-foreground" : ""}`}>
           {task.title}
         </span>
+        {!done && (planning === "asking" || planning === "ready") && (
+          <span
+            className={`shrink-0 self-start rounded-full px-1.5 py-px text-[10px] font-medium ${planning === "ready" ? "bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300" : "bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300"}`}
+            title={planning === "ready" ? "The plan agreed on the portal awaits your approval (open the ticket)" : "Being planned with the person who filed it, on the portal"}
+          >
+            {planning === "ready" ? "Plan ready" : "Planning"}
+          </span>
+        )}
         {agent &&
           (assigneeLive && task.assignee ? (
             <button

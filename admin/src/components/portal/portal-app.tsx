@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { BASE_PATH } from "@/lib/config";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
 import { PLAIN_STATUS_LABELS, type PlainStatus, PORTAL_TOKEN_RE } from "@/lib/portal/core";
+import { answersComment, type Question } from "@/lib/portal/discovery-core";
 import { progressLines } from "@/lib/portal/progress-core";
 import { cn } from "@/lib/utils";
 
@@ -44,6 +45,8 @@ type Ticket = {
   createdAt: string;
   files: FileRef[];
   comments: { id: number; who: string; mine: boolean; progress: boolean; body: string; at: string; files: FileRef[] }[];
+  /** The planning conversation (Claude's questions before anything is built): its open questions, whether it's thinking. */
+  planning: { stage: "asking" | "ready" | "approved" | "skipped"; round: number; pending: Question[]; busy: boolean; failed: boolean } | null;
 };
 /** The page the person is on, handed over by the extension's side panel. */
 type PageShot = { url: string; title: string; screenshot: File | null };
@@ -117,6 +120,8 @@ function pastedFiles(e: React.ClipboardEvent): File[] {
 
 const STATUS_STYLE: Record<PlainStatus, string> = {
   requested: "bg-muted text-muted-foreground",
+  planning: "bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300",
+  approval: "bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300",
   building: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300",
   done: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300",
 };
@@ -733,11 +738,13 @@ function TicketView({ api, id, me, onDeleted }: { api: Api; id: number; me: Me; 
         .catch((e: Error) => setError(e.message)),
     [api, id],
   );
+  // (every 10 s; every 3 s while Claude writes its next turn of the planning)
+  const thinking = !!ticket?.planning && ticket.planning.stage === "asking" && (ticket.planning.busy || ticket.planning.round === 0);
   useEffect(() => {
     void load();
-    const t = setInterval(() => document.visibilityState === "visible" && void load(), 10_000);
+    const t = setInterval(() => document.visibilityState === "visible" && void load(), thinking ? 3_000 : 10_000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [load, thinking]);
 
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -780,6 +787,9 @@ function TicketView({ api, id, me, onDeleted }: { api: Api; id: number; me: Me; 
           <Button size="sm" disabled={busy} onClick={() => act(() => api(`tickets/${id}/start`, { method: "POST" }))}>Start work on it</Button>
         </div>
       )}
+      {ticket.status === "approval" && (
+        <p className="rounded-lg border p-3 text-sm text-muted-foreground">The plan is with the project&apos;s owner for approval. Work starts once they approve it.</p>
+      )}
       {me.can.delete && ticket.mine && ticket.status !== "building" && (
         <p className="text-right">
           <button
@@ -808,10 +818,29 @@ function TicketView({ api, id, me, onDeleted }: { api: Api; id: number; me: Me; 
               <p className="mb-1 text-xs text-muted-foreground">
                 <span className="font-semibold text-foreground">{c.who}</span> · {formatRelativeTime(c.at)}
               </p>
-              <div className="text-sm"><Markdown source={c.body} /></div>
+              {/* (breaks: a message's line breaks stay, the answers to the planning's questions one a line) */}
+              <div className="text-sm"><Markdown source={c.body} breaks /></div>
               <Files api={api} files={c.files} />
             </div>
           ),
+        )}
+        {ticket.planning?.stage === "asking" && (
+          <Planning
+            // (a new turn's questions start blank)
+            key={ticket.planning.pending.map((q) => q.n).join(",")}
+            planning={ticket.planning}
+            canAnswer={me.can.comment}
+            canSkip={ticket.mine}
+            busy={busy}
+            onAnswer={(text) =>
+              act(async () => {
+                const form = new FormData();
+                form.set("body", text);
+                await api(`tickets/${id}/comments`, { method: "POST", body: form });
+              })
+            }
+            onSkip={() => act(() => api(`tickets/${id}/discovery`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "skip" }) }))}
+          />
         )}
       </section>
 
@@ -826,6 +855,66 @@ function TicketView({ api, id, me, onDeleted }: { api: Api; id: number; me: Me; 
             </Button>
           </div>
         </form>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The planning conversation's open end: Claude's questions as buttons (one pick per question, a note of one's own
+ * optional; the picks go as one message on the request), the wait while it writes its next turn, and for the person
+ * who filed the request a way to go without the questions ("build it as written").
+ */
+function Planning({ planning, canAnswer, canSkip, busy, onAnswer, onSkip }: { planning: NonNullable<Ticket["planning"]>; canAnswer: boolean; canSkip: boolean; busy: boolean; onAnswer: (text: string) => Promise<void>; onSkip: () => Promise<void> }) {
+  const [picks, setPicks] = useState<Record<number, string>>({});
+  const [note, setNote] = useState("");
+  const text = answersComment(planning.pending, picks, note);
+  const waiting = planning.busy || (planning.round === 0 && !planning.failed);
+  return (
+    <div className="space-y-3 rounded-lg border border-dashed p-3">
+      {waiting ? (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <span className="relative flex size-2.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-violet-400 opacity-75" /><span className="relative inline-flex size-2.5 rounded-full bg-violet-500" /></span>
+          {planning.round === 0 ? "Claude is looking at the project and writing its first questions…" : "Claude is thinking about your answer…"}
+        </p>
+      ) : planning.pending.length > 0 && canAnswer ? (
+        <>
+          <p className="text-xs text-muted-foreground">Pick an answer to each (or write your own below), then send.</p>
+          {planning.pending.map((q) => (
+            <div key={q.n} className="space-y-1.5">
+              <p className="text-sm font-medium">{q.n}. {q.text}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {q.options.map((o) => (
+                  <button
+                    key={o.key}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPicks((p) => ({ ...p, [q.n]: p[q.n] === o.key ? "" : o.key }))}
+                    className={cn("rounded-md border px-2.5 py-1 text-left text-sm transition-colors hover:bg-accent", picks[q.n] === o.key && "border-foreground bg-accent")}
+                  >
+                    <span className="font-mono text-xs text-muted-foreground">{o.key})</span> {o.label}
+                  </button>
+                ))}
+              </div>
+              {q.note && <p className="text-xs text-muted-foreground">{q.note}</p>}
+            </div>
+          ))}
+          <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={3000} placeholder="Anything to add? (optional)" aria-label="Your note" />
+          <div className="flex flex-wrap items-center gap-3">
+            <Button size="sm" disabled={busy || !text.trim()} onClick={() => void onAnswer(text)}>
+              {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Send answers
+            </Button>
+            {canSkip && (
+              <button type="button" disabled={busy} onClick={() => void onSkip()} className="text-xs text-muted-foreground underline-offset-2 hover:underline">
+                No more questions: build it as I wrote it
+              </button>
+            )}
+          </div>
+        </>
+      ) : planning.failed ? (
+        <p className="text-sm text-muted-foreground">Claude couldn&apos;t write its next turn just now. It tries again on your next message.</p>
+      ) : (
+        <p className="text-sm text-muted-foreground">Claude is planning this with the person who asked.</p>
       )}
     </div>
   );

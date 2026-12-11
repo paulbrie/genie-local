@@ -39,6 +39,12 @@ export async function register() {
     const { startPortalProgress } = await import("./lib/portal/progress");
     startPortalProgress();
   }
+  // The planning turns on the requests from the portal (src/lib/portal/discovery.ts): the live admin's too, a
+  // couple of Claude sessions at a time (PORTAL_PLANNING_ON_DEV=1 for a test instance).
+  if (process.env.NODE_ENV === "production" || process.env.PORTAL_PLANNING_ON_DEV === "1") {
+    const { startDiscoveryTicker } = await import("./lib/portal/discovery");
+    startDiscoveryTicker();
+  }
   if (process.env.NODE_ENV !== "production" && process.env.SLACK_ON_DEV !== "1") return;
   // Should ws ever be bundled again (next.config.ts), its bufferutil stub would break every frame the bot sends:
   // this makes ws skip bufferutil altogether. Read when ws loads, so before the import.

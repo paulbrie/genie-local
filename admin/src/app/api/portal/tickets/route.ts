@@ -4,6 +4,7 @@ import { z } from "zod";
 import { addTask, insertTaskAttachments } from "@/lib/data";
 import { portalAuthor, ticketDescription } from "@/lib/portal/core";
 import { audit, PortalError, portalSession } from "@/lib/portal/db";
+import { startDiscovery } from "@/lib/portal/discovery";
 import { portalRoute, portalTickets } from "@/lib/portal/tickets";
 import { saveAttachment } from "@/lib/task-attachments";
 
@@ -31,7 +32,7 @@ export const GET = (req: Request) =>
 
 /**
  * A new request. Multipart: `title`, `details`, `files`, and from the Chrome side panel the page they were on
- * (`pageUrl`, `pageTitle`; its screenshot is one of the files).
+ * (`pageUrl`, `pageTitle`; its screenshot is one of the files). It starts the planning conversation on it.
  */
 export const POST = (req: Request) =>
   portalRoute(async () => {
@@ -49,6 +50,8 @@ export const POST = (req: Request) =>
     for (const f of files) saved.push(await saveAttachment(id, f));
     await insertTaskAttachments(saved.map((a) => ({ ...a, taskId: id, author: portalAuthor(s.user.name) })));
     await audit(s, "ticket", { taskId: id, detail: title });
+    // The planning conversation (src/lib/portal/discovery.ts): its first questions on the ticket within a minute.
+    await startDiscovery(id);
     revalidatePath("/projects/[slug]", "layout");
     return { id };
   });
