@@ -163,6 +163,30 @@ export const STAGE_LABELS: Record<DiscoveryStage, string> = {
 };
 
 /**
+ * Where a planning stands, for a glance at the board: Claude writing a turn (`thinking`: a turn under way, or due
+ * because the person or the owner wrote since the last one, or the first not written yet), the questions waiting on
+ * the person (`waiting`), the plan with the owner (`ready`), or the last turn failed and nothing new since
+ * (`stalled`). Null once approved or skipped: nothing to show.
+ */
+export type PlanningState = "thinking" | "waiting" | "ready" | "stalled";
+
+export function planningState(d: { stage: string; busy: boolean; pending: number; failed: boolean; unanswered: boolean }): PlanningState | null {
+  if (d.stage === "ready") return "ready";
+  if (d.stage !== "asking") return null;
+  if (d.busy || d.unanswered) return "thinking";
+  if (d.failed) return "stalled";
+  return d.pending > 0 ? "waiting" : "thinking";
+}
+
+/** The board's pill for each state: its words, and the title that says more. */
+export const PLANNING_STATE_LABELS: Record<PlanningState, { label: string; title: string }> = {
+  thinking: { label: "Planning · Claude is thinking", title: "Claude is writing its next turn of the planning conversation on the portal" },
+  waiting: { label: "Planning · waiting for their answers", title: "Claude asked the person who filed it its questions on the portal; waiting for their answers" },
+  ready: { label: "Plan ready for you", title: "The plan agreed on the portal awaits your approval (open the ticket)" },
+  stalled: { label: "Planning stalled", title: "Claude's last turn failed; it is tried again on the next message from the portal (or send the plan back from the ticket)" },
+};
+
+/**
  * A ticket's status as the outside user reads it, the planning included: "Being planned" while the questions are
  * open, "Awaiting approval" once the plan is with the owner; built and done as before, whatever the planning says.
  */

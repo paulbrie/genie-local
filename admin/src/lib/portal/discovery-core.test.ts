@@ -9,6 +9,7 @@ import {
   MAX_ROUNDS,
   parseTurn,
   plainStatusWithPlan,
+  planningState,
   planSection,
   planText,
   portalBlockReason,
@@ -89,6 +90,21 @@ describe("statuses and blocks", () => {
     assert.match(portalBlockReason("asking") ?? "", /answer the questions/);
     assert.match(portalBlockReason("ready") ?? "", /owner's approval/);
     assert.equal(portalBlockReason(undefined), null);
+  });
+});
+
+describe("planningState", () => {
+  const base = { stage: "asking", busy: false, pending: 2, failed: false, unanswered: false };
+  it("says what the board should: thinking, waiting, ready, stalled, or nothing", () => {
+    assert.equal(planningState(base), "waiting");
+    assert.equal(planningState({ ...base, busy: true }), "thinking");
+    assert.equal(planningState({ ...base, unanswered: true }), "thinking");
+    assert.equal(planningState({ ...base, pending: 0 }), "thinking");
+    assert.equal(planningState({ ...base, failed: true }), "stalled");
+    assert.equal(planningState({ ...base, failed: true, unanswered: true }), "thinking");
+    assert.equal(planningState({ ...base, stage: "ready" }), "ready");
+    assert.equal(planningState({ ...base, stage: "approved" }), null);
+    assert.equal(planningState({ ...base, stage: "skipped" }), null);
   });
 });
 

@@ -45,6 +45,7 @@ import {
 } from "@/db/schema";
 import { EFFORT_LABEL, EFFORTS, isEffort, isModel, MODEL_LABEL, MODELS, type Effort, type Model } from "@/lib/delegate-options";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
+import { PLANNING_STATE_LABELS, type PlanningState } from "@/lib/portal/discovery-core";
 import type { DelegateTarget } from "@/lib/task-delegate";
 import { liveTerminals, openTerminal } from "@/store/terminals";
 
@@ -78,8 +79,8 @@ export function TaskBoard({
   tasks: Task[];
   comments: TaskComment[];
   attachments: TaskAttachment[];
-  /** The planning conversations on the requests from the portal, by ticket id: their stage (src/lib/portal/discovery.ts). */
-  planning?: Record<number, string>;
+  /** The planning conversations on the requests from the portal, by ticket id: where each stands (src/lib/portal/discovery.ts, planningState). */
+  planning?: Record<number, PlanningState>;
   /** A ticket to open straight away (`?task=<id>`, as a board's Task card links). */
   openFirst?: number;
 }) {
@@ -471,6 +472,14 @@ export function TaskBoard({
   );
 }
 
+/** The planning pill's colours: violet while the conversation goes on, sky when the plan is with the owner, amber when stuck. */
+const PLANNING_PILL: Record<PlanningState, string> = {
+  thinking: "bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300",
+  waiting: "bg-violet-50 text-violet-700 ring-1 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-500/30",
+  ready: "bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300",
+  stalled: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300",
+};
+
 function TaskCard({
   slug,
   task,
@@ -491,8 +500,8 @@ function TaskCard({
   comments: TaskComment[] | undefined;
   attachmentCount: number;
   dragging: boolean;
-  /** a request from the portal: its planning conversation's stage ("asking", "ready"…), or null */
-  planning: string | null;
+  /** a request from the portal: where its planning conversation stands (Claude thinking, waiting for their answers, the plan ready…), or null */
+  planning: PlanningState | null;
   /** For an in-progress card: its assignee terminal's state. */
   agent: AgentState;
   /** the assignee's terminal exists: its name (and glyph) open it */
@@ -531,14 +540,6 @@ function TaskCard({
         <span className={`min-w-0 flex-1 font-medium ${done ? "text-muted-foreground" : ""}`}>
           {task.title}
         </span>
-        {!done && (planning === "asking" || planning === "ready") && (
-          <span
-            className={`shrink-0 self-start rounded-full px-1.5 py-px text-[10px] font-medium ${planning === "ready" ? "bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300" : "bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300"}`}
-            title={planning === "ready" ? "The plan agreed on the portal awaits your approval (open the ticket)" : "Being planned with the person who filed it, on the portal"}
-          >
-            {planning === "ready" ? "Plan ready" : "Planning"}
-          </span>
-        )}
         {agent &&
           (assigneeLive && task.assignee ? (
             <button
@@ -556,6 +557,18 @@ function TaskCard({
             <AgentBadge name={task.assignee ?? ""} state={agent} />
           ))}
       </div>
+      {/* (a request from the portal being planned: where that stands, on its own line so the title keeps its width) */}
+      {!done && planning && (
+        <div>
+          <span
+            className={`inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium ${PLANNING_PILL[planning]}`}
+            title={PLANNING_STATE_LABELS[planning].title}
+          >
+            {planning === "thinking" && <span className="relative flex size-1.5 shrink-0"><span className="absolute inline-flex size-full animate-ping rounded-full bg-violet-400 opacity-75" /><span className="relative inline-flex size-1.5 rounded-full bg-violet-500" /></span>}
+            <span className="truncate">{PLANNING_STATE_LABELS[planning].label}</span>
+          </span>
+        </div>
+      )}
       {task.description && (
         <p className="line-clamp-3 text-xs whitespace-pre-wrap text-muted-foreground">
           {task.description}

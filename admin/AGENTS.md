@@ -316,7 +316,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   agent that builds it reads it there) and the ticket can be delegated; Send back (with a note) returns it to
   asking, the note the next turn's first concern; Skip leaves the request as written. The person who filed it may
   skip too (`POST /api/portal/tickets/[id]/discovery {action: "skip"}`), or write "just build it", which makes
-  the next turn finish. The board's cards carry a "Planning" / "Plan ready" pill (`discoveryStages`). Audit:
+  the next turn finish. The board's cards carry a pill saying where the planning stands (`discoveryStages` → `planningState`, pure:
+  "Planning · Claude is thinking" while a turn runs or is due because the person or the owner wrote since the last
+  one, "Planning · waiting for their answers", "Plan ready for you", "Planning stalled" after a failed turn). Audit:
   `plan`, `approve`, `sendback`, `skip`.
 - **Report a bug or idea** (an icon always in the top bar, `FeedbackButton`, beside Search; the Spiridus menu; ⌘K; `src/components/feedback-dialog.tsx`, opened through
   `feedbackDialog` in `src/store/ui.ts`, mounted once in `app/layout.tsx`): a kind, a title and the details from

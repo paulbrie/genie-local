@@ -24,8 +24,7 @@ import {
   SKIP_WORDS,
   type Turn,
   TURN_JSON_SCHEMA,
-  turnComment,
-} from "./discovery-core";
+  turnComment, type PlanningState, planningState } from "./discovery-core";
 import { isProgressNote } from "./progress-core";
 
 /**
@@ -76,14 +75,30 @@ export async function discoveryOf(taskId: number): Promise<Discovery | null> {
   return r ? asDiscovery(r) : null;
 }
 
-/** The planning stages of a project's tickets, by id (the Tasks tab's cards). */
-export async function discoveryStages(projectId: number): Promise<Record<number, DiscoveryStage>> {
+/**
+ * Where the planning of each of a project's tickets stands, by id (the Tasks tab's cards, planningState): with
+ * whether a word from the person or the owner is waiting for Claude's turn (what tickDiscovery looks for), so the
+ * board says "thinking" from that word on, before the turn is under way.
+ */
+export async function discoveryStages(projectId: number): Promise<Record<number, PlanningState>> {
   const rows = await db
-    .select({ id: taskDiscovery.taskId, stage: taskDiscovery.stage })
+    .select({
+      id: taskDiscovery.taskId,
+      stage: taskDiscovery.stage,
+      busyUntil: taskDiscovery.busyUntil,
+      pending: sql<number>`jsonb_array_length(${taskDiscovery.pending})`,
+      lastError: taskDiscovery.lastError,
+      unanswered: sql<boolean>`exists (select 1 from task_comments c where c.task_id = ${taskDiscovery.taskId} and c.id > ${taskDiscovery.answeredThrough} and c.author <> ${DISCOVERY_AUTHOR} and c.author <> 'progress')`,
+    })
     .from(taskDiscovery)
     .innerJoin(tasks, eq(tasks.id, taskDiscovery.taskId))
     .where(eq(tasks.projectId, projectId));
-  return Object.fromEntries(rows.map((r) => [r.id, r.stage as DiscoveryStage]));
+  const out: Record<number, PlanningState> = {};
+  for (const r of rows) {
+    const state = planningState({ stage: r.stage, busy: !!r.busyUntil && r.busyUntil.getTime() > Date.now(), pending: r.pending, failed: !!r.lastError, unanswered: r.unanswered });
+    if (state) out[r.id] = state;
+  }
+  return out;
 }
 
 /** Start the planning on a request just filed: a row, and the first turn as soon as the ticker gets to it. */
