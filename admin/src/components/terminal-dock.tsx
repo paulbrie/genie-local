@@ -1096,6 +1096,9 @@ const FONT_PX: Record<FontSizeCls, number> = {
 // Named control keys (used by the footer buttons + mobile bar) → the raw byte
 // sequence written into the PTY. Replaces the old tmux `send-keys` names now
 // that input goes straight to a real terminal over the WebSocket.
+/** Lines tmux scrolls per wheel tick in copy-mode (its default WheelUpPane/WheelDownPane bindings: scroll-up -N 5). */
+const WHEEL_LINES = 5;
+
 const KEY_SEQ: Record<string, string> = {
   Enter: "\r",
   Backspace: "\x7f",
@@ -1325,6 +1328,81 @@ function TerminalView({
     return () => el.removeEventListener("keydown", onKeyDown, true);
   }, [pasteFromClipboard]);
 
+  // A finger on the pane scrolls the history. The pane attaches to tmux with its
+  // mouse on, so the history is tmux's: on a desktop the wheel scrolls it (xterm
+  // sends the wheel to tmux, which opens copy-mode and leaves it again when
+  // scrolled past the end), while xterm's own buffer holds nothing to scroll, and
+  // a touch, which xterm turns into a scroll of that buffer, moved nothing on a
+  // phone. Here a touch on the pane becomes wheel events on it, a tick per
+  // WHEEL_LINES rows the finger moves (tmux's binding scrolls that many lines a
+  // tick, so the text follows the finger, in those steps), with some glide after
+  // a flick, and xterm does the rest as for the wheel. Capture phase, propagation
+  // stopped: xterm's own touch handling never sees the move. A tap still focuses
+  // the pane (the click below).
+  useEffect(() => {
+    if (!mobile) return;
+    const el = containerRef.current;
+    if (!el) return;
+    const step = FONT_PX[fontSize] * 1.2 * WHEEL_LINES;
+    let lastY = 0;
+    let lastT = 0;
+    let carry = 0;
+    let velocity = 0;
+    let raf = 0;
+    const wheel = (ticks: number) => {
+      const screen = el.querySelector(".xterm-screen") ?? el;
+      screen.dispatchEvent(
+        new WheelEvent("wheel", { deltaY: -ticks, deltaMode: WheelEvent.DOM_DELTA_LINE, bubbles: true, cancelable: true }),
+      );
+    };
+    const scrollBy = (dy: number) => {
+      carry += dy;
+      const ticks = Math.trunc(carry / step);
+      if (!ticks) return;
+      carry -= ticks * step;
+      wheel(ticks);
+    };
+    const glide = () => {
+      velocity *= 0.95;
+      if (Math.abs(velocity) < 0.02) return;
+      scrollBy(velocity * 16);
+      raf = requestAnimationFrame(glide);
+    };
+    const start = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      cancelAnimationFrame(raf);
+      lastY = e.touches[0].clientY;
+      lastT = e.timeStamp;
+      carry = 0;
+      velocity = 0;
+    };
+    const move = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const y = e.touches[0].clientY;
+      const dy = y - lastY;
+      velocity = dy / Math.max(1, e.timeStamp - lastT);
+      lastY = y;
+      lastT = e.timeStamp;
+      e.preventDefault();
+      e.stopPropagation();
+      scrollBy(dy);
+    };
+    const end = () => {
+      if (Math.abs(velocity) > 0.3) raf = requestAnimationFrame(glide);
+    };
+    el.addEventListener("touchstart", start, { capture: true, passive: true });
+    el.addEventListener("touchmove", move, { capture: true, passive: false });
+    el.addEventListener("touchend", end, true);
+    el.addEventListener("touchcancel", end, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      el.removeEventListener("touchstart", start, true);
+      el.removeEventListener("touchmove", move, true);
+      el.removeEventListener("touchend", end, true);
+      el.removeEventListener("touchcancel", end, true);
+    };
+  }, [mobile, name, fontSize]);
+
   // xterm owns key input (hardware + soft keyboards, IME, paste) and streams it
   // over the WebSocket, so the old onKeyDown / hidden-textarea handlers are gone.
   // The mobile control bar + footer buttons drive sendKey/sendText directly.
@@ -1380,11 +1458,12 @@ function TerminalView({
         </div>
       )}
       {/* Live xterm pane. On mobile, tapping it focuses xterm's own hidden
-          textarea, which raises the soft keyboard. */}
+          textarea, which raises the soft keyboard; a finger moving on it scrolls
+          the history (the touch effect above, so the browser gets no pan). */}
       <div
         ref={containerRef}
         onClick={mobile ? () => focusTerminal(name) : undefined}
-        className="min-h-0 flex-1 overflow-hidden bg-zinc-950 p-2"
+        className={`min-h-0 flex-1 overflow-hidden bg-zinc-950 p-2 ${mobile ? "touch-none" : ""}`}
       />
       {conn !== "open" && (
         <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
