@@ -336,6 +336,14 @@ export function pasteToTerminal(name: string, data: string): void {
   try { inst.terminal.paste(data); inst.terminal.focus(); } catch { /* disposed */ }
 }
 
+/** One row of the pane in CSS px, as drawn (0 before the terminal is open and fitted). */
+export function terminalRowHeight(name: string): number {
+  const inst = instances.get(name);
+  const screen = inst?.terminal.element?.querySelector<HTMLElement>(".xterm-screen");
+  if (!inst || !screen || inst.terminal.rows < 1) return 0;
+  return screen.getBoundingClientRect().height / inst.terminal.rows;
+}
+
 export function focusTerminal(name: string): void {
   instances.get(name)?.terminal.focus();
 }

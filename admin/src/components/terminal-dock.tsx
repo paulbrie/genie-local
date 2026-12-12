@@ -61,6 +61,7 @@ import {
   reattachTerminal,
   refitTerminal,
   setTerminalFontSize,
+  terminalRowHeight,
   writeToPty,
 } from "@/lib/terminal-bridge";
 import { Z_GLOBAL_OVERLAY, Z_TERMINAL_WINDOWS } from "@/lib/z-layers";
@@ -1223,6 +1224,27 @@ function TerminalView({
     };
   }, [base, name, minimized]);
 
+  // tmux's status line, hidden on a phone: the status is a session option, so it
+  // is on for every client (the desktop keeps it), but each client draws it on
+  // its own last row. On a phone the pane's box is made one row taller than the
+  // space it has (a negative bottom margin, the box above clipping), the FitAddon
+  // counts that row in, tmux draws its status there, and the row is off the
+  // screen; the rows the person sees are the window's own. The pane sits at the
+  // bottom of its box (justify-end), so the height left over from the fit is a
+  // gap above the first row rather than a sliver of the status row showing. The
+  // row's height is read from the pane as drawn, once fitted, since the fit's
+  // cell is rounded.
+  const [hiddenRow, setHiddenRow] = useState(0);
+  useEffect(() => {
+    if (!mobile) return;
+    const measure = () => {
+      const h = terminalRowHeight(name);
+      if (h > 0) setHiddenRow((v) => (Math.abs(v - h) < 0.01 ? v : h));
+    };
+    const ids = [120, 600, 2000].map((ms) => setTimeout(measure, ms));
+    return () => ids.forEach(clearTimeout);
+  }, [mobile, name, fontSize]);
+
   // Named control keys and literal text both go straight to the PTY. xterm sizes
   // itself via the FitAddon (see terminal-bridge), so there's no tmux reshape or
   // pixel↔cols math here anymore.
@@ -1416,7 +1438,7 @@ function TerminalView({
   });
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className={`relative flex min-h-0 flex-1 flex-col ${mobile ? "overflow-hidden" : ""}`}>
       {/* On mobile the control bar sits ABOVE the pane, so the soft keyboard ends
           up directly under the terminal output. Covers what a soft keyboard lacks
           (Esc, Tab/Shift-Tab, arrows) plus a standalone Enter. */}
@@ -1463,7 +1485,8 @@ function TerminalView({
       <div
         ref={containerRef}
         onClick={mobile ? () => focusTerminal(name) : undefined}
-        className={`min-h-0 flex-1 overflow-hidden bg-zinc-950 p-2 ${mobile ? "touch-none" : ""}`}
+        className={`min-h-0 flex-1 overflow-hidden bg-zinc-950 p-2 ${mobile ? "flex touch-none flex-col justify-end pb-0" : ""}`}
+        style={mobile && hiddenRow ? { marginBottom: -hiddenRow } : undefined}
       />
       {conn !== "open" && (
         <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
