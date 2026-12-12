@@ -139,7 +139,7 @@ export function TaskDrawer({
       <SheetContent
         side="right"
         onPaste={onPaste}
-        className="flex w-full flex-col gap-0 data-[side=right]:sm:max-w-xl"
+        className="flex w-full flex-col gap-0 sm:max-w-xl"
       >
         <SheetHeader className="border-b pr-10">
           <SheetTitle className="flex items-baseline gap-2">

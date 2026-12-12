@@ -398,7 +398,8 @@ export function TaskBoard({
               moveDragged(status, null);
             }}
             onDrop={onDrop}
-            className="flex min-h-40 flex-col gap-2 rounded-lg bg-muted/50 p-2"
+            // (min-w-0: a long word in a card never widens the column past the screen)
+            className="flex min-h-40 min-w-0 flex-col gap-2 rounded-lg bg-muted/50 p-2"
           >
             <h3 className="flex items-center justify-between px-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
               {STATUS_LABEL[status]}
@@ -537,7 +538,7 @@ function TaskCard({
         <span className="shrink-0 font-mono text-xs leading-5 text-muted-foreground tabular-nums">
           #{task.id}
         </span>
-        <span className={`min-w-0 flex-1 font-medium ${done ? "text-muted-foreground" : ""}`}>
+        <span className={`min-w-0 flex-1 font-medium break-words ${done ? "text-muted-foreground" : ""}`}>
           {task.title}
         </span>
         {agent &&
@@ -570,7 +571,7 @@ function TaskCard({
         </div>
       )}
       {task.description && (
-        <p className="line-clamp-3 text-xs whitespace-pre-wrap text-muted-foreground">
+        <p className="line-clamp-3 text-xs break-words whitespace-pre-wrap text-muted-foreground">
           {task.description}
         </p>
       )}

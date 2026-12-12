@@ -52,8 +52,9 @@ export default async function ProjectLayout({
 
   return (
     <ProjectFrame>
-      <div className="flex items-center justify-between gap-4">
-        <div>
+      {/* (on a phone the buttons wrap under the title, right-aligned, rather than off the screen) */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
           <Link href="/" className="text-sm text-muted-foreground hover:underline">
             ← All projects
           </Link>
@@ -70,7 +71,7 @@ export default async function ProjectLayout({
             )}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2">
           <RescanProjectButton slug={project.slug} />
           {!project.archived && <DeleteProjectButton slug={project.slug} />}
         </div>
