@@ -878,6 +878,11 @@ function TicketView({ api, id, me, onDeleted }: { api: Api; id: number; me: Me; 
   const [body, setBody] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  // The answers just sent to the planning's questions (their numbers, and whether the last turn had failed then):
+  // Claude's next turn starts a moment after the server takes them, so until the ticket shows it under way (busy,
+  // the questions changed, the stage moved on, or a failure that wasn't there before) the page says it is thinking
+  // rather than offering the same questions again.
+  const [answered, setAnswered] = useState<{ key: string; failed: boolean } | null>(null);
   const onPaste = (e: React.ClipboardEvent) => {
     const pasted = pastedFiles(e);
     if (!pasted.length) return;
@@ -892,8 +897,10 @@ function TicketView({ api, id, me, onDeleted }: { api: Api; id: number; me: Me; 
         .catch((e: Error) => setError(e.message)),
     [api, id],
   );
+  const pendingKey = ticket?.planning?.pending.map((q) => q.n).join(",") ?? "";
+  const awaitingTurn = !!answered && !!ticket?.planning && ticket.planning.stage === "asking" && answered.key === pendingKey && !(ticket.planning.failed && !answered.failed);
   // (every 10 s; every 3 s while Claude writes its next turn of the planning)
-  const thinking = !!ticket?.planning && ticket.planning.stage === "asking" && (ticket.planning.busy || ticket.planning.round === 0);
+  const thinking = (!!ticket?.planning && ticket.planning.stage === "asking" && (ticket.planning.busy || ticket.planning.round === 0)) || awaitingTurn;
   useEffect(() => {
     void load();
     const t = setInterval(() => document.visibilityState === "visible" && void load(), thinking ? 3_000 : 10_000);
@@ -983,16 +990,24 @@ function TicketView({ api, id, me, onDeleted }: { api: Api; id: number; me: Me; 
             // (a new turn's questions start blank)
             key={ticket.planning.pending.map((q) => q.n).join(",")}
             planning={ticket.planning}
+            sent={awaitingTurn}
             canAnswer={me.can.comment}
             canSkip={ticket.mine}
             busy={busy}
-            onAnswer={(text) =>
-              act(async () => {
+            onAnswer={(text) => {
+              // (thinking from the tap on, not from the next poll)
+              setAnswered({ key: pendingKey, failed: ticket.planning?.failed ?? false });
+              return act(async () => {
                 const form = new FormData();
                 form.set("body", text);
-                await api(`tickets/${id}/comments`, { method: "POST", body: form });
-              })
-            }
+                try {
+                  await api(`tickets/${id}/comments`, { method: "POST", body: form });
+                } catch (e) {
+                  setAnswered(null);
+                  throw e;
+                }
+              });
+            }}
             onSkip={() => act(() => api(`tickets/${id}/discovery`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "skip" }) }))}
           />
         )}
@@ -1019,11 +1034,11 @@ function TicketView({ api, id, me, onDeleted }: { api: Api; id: number; me: Me; 
  * optional; the picks go as one message on the request), the wait while it writes its next turn, and for the person
  * who filed the request a way to go without the questions ("build it as written").
  */
-function Planning({ planning, canAnswer, canSkip, busy, onAnswer, onSkip }: { planning: NonNullable<Ticket["planning"]>; canAnswer: boolean; canSkip: boolean; busy: boolean; onAnswer: (text: string) => Promise<void>; onSkip: () => Promise<void> }) {
+function Planning({ planning, sent, canAnswer, canSkip, busy, onAnswer, onSkip }: { planning: NonNullable<Ticket["planning"]>; /** the answers to these questions were just sent: Claude's turn is coming */ sent: boolean; canAnswer: boolean; canSkip: boolean; busy: boolean; onAnswer: (text: string) => Promise<void>; onSkip: () => Promise<void> }) {
   const [picks, setPicks] = useState<Record<number, string>>({});
   const [note, setNote] = useState("");
   const text = answersComment(planning.pending, picks, note);
-  const waiting = planning.busy || (planning.round === 0 && !planning.failed);
+  const waiting = sent || planning.busy || (planning.round === 0 && !planning.failed);
   return (
     <div className="space-y-3 rounded-lg border border-dashed p-3">
       {waiting ? (
