@@ -6,6 +6,7 @@ import {
   FolderKanban,
   MessageSquareWarning,
   MoonStar,
+  Orbit,
   Search,
   SquareTerminal,
   Sun,
@@ -16,6 +17,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { useTheme } from "next-themes";
 import { useSubject } from "subjecto/react";
 
+import { openAgentTeam } from "@/components/agent-team-overlay";
 import { openFeedback } from "@/components/feedback-dialog";
 import { NAV_FLAT } from "@/components/nav-items";
 import { SETTINGS_PANES } from "@/components/settings/panes";
@@ -181,6 +183,17 @@ function Palette() {
         run: () => {
           close();
           setTheme(dark ? "light" : "dark");
+        },
+      },
+      {
+        id: "action:agents",
+        kind: "action",
+        label: "Agents of a Claude session",
+        keywords: "agents advisors workers team subagents chief staff session overlay constellation",
+        icon: Orbit,
+        run: () => {
+          close();
+          openAgentTeam();
         },
       },
       {

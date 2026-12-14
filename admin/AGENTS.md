@@ -338,6 +338,27 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   (`src/lib/genie-mcp.ts`: a `tools/call` with the box's bearer token, the answer a JSON body or an event stream;
   `genie-mcp-core.ts` tested), with the `genie-<service>` entries of `/opt/project/.mcp.json` as the only copy of
   that token; `GET /api/feedback` says whether the tracker is set up, and the dialog says so when it isn't.
+- **The Agents overlay** (a terminal window's Orbit button, "Its agents", beside the cockpit's, and in the phone's
+  full-screen terminal header; ⌘K "Agents of a Claude session"; `src/components/agent-team-overlay.tsx`, opened through
+  `agentTeam` in `src/store/ui.ts`, mounted once in `app/layout.tsx`, over the terminals at `Z_AGENT_TEAM`): a Claude
+  session's agents as a constellation. The session (the chief of staff) at the centre, its advisors on the inner ring as
+  hexagons, its workers further out as circles, each coloured by its model (Fable, Opus, Sonnet, Haiku); a running one
+  spins and pulses, its line to the centre flowing, the others settle with a badge (done, failed, quiet, stopped). Pause
+  stops the motion (remembered; with reduced motion asked for there is none). A click opens its brief, its latest steps,
+  its numbers (tool calls, context, output and cache tokens, how long) and its report, all as text, never HTML. The
+  session picker lists every session that started agents, the latest first; from a terminal it opens on that terminal's
+  session. Data: `GET /api/claude/team` (`src/lib/agent-team.ts`; pure parts in `agent-team-core.ts` and
+  `agent-team-layout.ts`, tested): the agents' outputs Claude Code links as
+  `/tmp/claude-<uid>/<project-slug>/<session-id>/tasks/<agentId>.output` (to the transcripts in
+  `~/.claude/projects/<slug>/<session-id>/subagents/agent-<id>.jsonl`; `CLAUDE_TASKS_ROOT` overrides the root; a
+  background shell's `b….output` is left out), each read once and then only what was appended (one over 64 MB from its
+  last 8 MB, counted as partial), redacted (the Comms redaction plus header and token rules anchored where those are
+  written) and capped (brief 24 KB, report 48 KB, 48 agents). The session's name, terminal and whether it still runs
+  come from the registry (`readRegistry`) and tmux (`paneFor`). The transcripts don't say an agent's role: an advisor
+  is a Fable agent or one its brief calls an advisor. Nor who briefed whom beyond the session, the session's own model or
+  the Agent tool's description, so none of that shows. States: running; quiet after 5 minutes mid-task with nothing
+  written; done once it ended its turn on words (a stop reason, else 45 s quiet); failed on an API error; stopped when
+  interrupted, or its session is gone while it was mid-task.
 - **Slack bot** (`src/lib/slack/`, docs in `docs/slack.md`). Runs in the prod
   process only, started by `src/instrumentation.ts` (`SLACK_ON_DEV=1` runs it on
   dev). It uses Socket Mode over `ws` with `fetch` for the Web API, no Slack SDK

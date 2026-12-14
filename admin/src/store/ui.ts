@@ -20,3 +20,10 @@ export const mobileNav = new Subject<boolean>(false, { name: "mobileNav" });
 
 /** Whether the "Report a bug or idea" dialog is open (components/feedback-dialog.tsx). */
 export const feedbackDialog = new Subject<boolean>(false, { name: "feedbackDialog" });
+
+/**
+ * The Agents overlay (components/agent-team-overlay.tsx): open or not, and on whose team: a terminal's session, a
+ * session by id, or (neither) the latest one that started agents. `seq` makes each opening a fresh view.
+ */
+export type AgentTeamOpen = { open: boolean; terminal?: string; session?: string; seq: number };
+export const agentTeam = new Subject<AgentTeamOpen>({ open: false, seq: 0 }, { name: "agentTeam" });

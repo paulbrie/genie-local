@@ -28,3 +28,6 @@ export const Z_GLOBAL_CONTROLS = 1_000_000;
 
 /** Full-screen terminal on phones, and Jarvis's speaking orb: on top of all of it. */
 export const Z_GLOBAL_OVERLAY = 1_000_010;
+
+/** The Agents overlay (agent-team-overlay.tsx): opened from a terminal, so over it, the phone's full-screen one too. */
+export const Z_AGENT_TEAM = 1_000_020;

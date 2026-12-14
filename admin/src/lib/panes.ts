@@ -73,7 +73,8 @@ async function listPanes(): Promise<Map<number, string>> {
   }
 }
 
-async function paneFor(entry: { pid: number; tmux: string | null }, panes: Map<number, string>): Promise<string | null> {
+/** (also the Agents overlay's, lib/agent-team.ts: which terminal a session runs in) */
+export async function paneFor(entry: { pid: number; tmux: string | null }, panes: Map<number, string>): Promise<string | null> {
   const fromRegistry = entry.tmux?.match(/(%\d+)$/)?.[1];
   if (fromRegistry) return fromRegistry;
   const fromEnv = await paneFromEnviron(entry.pid);

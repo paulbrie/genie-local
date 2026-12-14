@@ -3,6 +3,7 @@ import { Fredoka, Geist, Geist_Mono } from "next/font/google";
 import { headers } from "next/headers";
 import "./globals.css";
 import { ActivityBeacon } from "@/components/activity-beacon";
+import { AgentTeamOverlay } from "@/components/agent-team-overlay";
 import { AskHost } from "@/components/ask-host";
 import { AppShell } from "@/components/desktop/app-shell";
 import { RunDock } from "@/components/run-dock";
@@ -99,6 +100,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
               <ProjectMemoryMonitor />
               <ActivityBeacon />
               <FeedbackDialog />
+              <AgentTeamOverlay />
             </>
           )}
           <Toaster richColors position="top-right" />

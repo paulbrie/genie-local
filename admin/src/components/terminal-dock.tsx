@@ -11,6 +11,7 @@ import {
   Gauge,
   Mic,
   Minus,
+  Orbit,
   Palette,
   Pencil,
   Pipette,
@@ -22,6 +23,7 @@ import { useSubject } from "subjecto/react";
 
 import "@xterm/xterm/css/xterm.css";
 
+import { openAgentTeam } from "@/components/agent-team-overlay";
 import { ClaudeGlyph, claudeGlyphState } from "@/components/claude-glyph";
 import { SpeechLangSelect } from "@/components/dictation";
 import { Button } from "@/components/ui/button";
@@ -706,6 +708,15 @@ function TerminalWindow({
         </button>
         <button
           type="button"
+          onClick={() => openAgentTeam({ terminal: name })}
+          aria-label="Its agents"
+          title="Its agents: the advisors and workers its Claude session talks to"
+          className={iconBtn}
+        >
+          <Orbit className="size-3.5" />
+        </button>
+        <button
+          type="button"
           onClick={cycleFontSize}
           aria-label="Font size"
           title={`Font size: ${fontLabel(fontSize)} — click to cycle`}
@@ -893,6 +904,13 @@ function MobileTerminalSheet({
             {name}
           </span>
         )}
+        <button
+          onClick={() => openAgentTeam({ terminal: name })}
+          aria-label="Its agents"
+          className={iconBtn}
+        >
+          <Orbit className="size-5" />
+        </button>
         <button
           onClick={cycleFontSize}
           aria-label="Font size"

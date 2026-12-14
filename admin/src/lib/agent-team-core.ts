@@ -1,0 +1,456 @@
+import { cleanLine, firstLine } from "@/lib/agent-steps";
+import { redact } from "@/lib/claude-comms-parse";
+import { SECRET_PATTERNS } from "@/lib/repo-file-guard";
+
+/**
+ * A Claude Code session's team, read from its agents' transcripts (the Agents overlay, agent-team-overlay.tsx). A
+ * session that uses the Agent tool writes each agent's transcript as JSONL, one entry per line, and links it as
+ * /tmp/claude-<uid>/<project-slug>/<session-id>/tasks/<agentId>.output. Pure: lines go in one by one (`ingestLine`,
+ * fed incrementally by lib/agent-team.ts), a summary or a detail comes out (`agentSummary`, `agentDetail`), every
+ * text in it redacted and capped. What the transcripts don't hold (who briefed whom past the session, the parent's
+ * own model) is left out.
+ *
+ * What a line can be: `type` user (the brief first, then tool results, or a later message to the agent), assistant
+ * (`message.model`, `message.usage`, `message.content` with text / thinking / tool_use blocks; one block a line, the
+ * lines of one message sharing `message.id` and repeating its usage), and others (attachments, progress) that only
+ * move the clock. `isApiErrorMessage` (model "<synthetic>") is an API error the agent ended on.
+ */
+
+export type ModelFamily = "fable" | "opus" | "sonnet" | "haiku" | "other";
+export type AgentRole = "advisor" | "worker";
+/** running: mid-task, writing lately; quiet: mid-task with nothing written for QUIET_MS (a long command, or gone);
+ *  done: ended its turn with words (its report); failed: ended on an API error; stopped: interrupted, or its session
+ *  is gone while it was mid-task */
+export type AgentState = "running" | "quiet" | "done" | "failed" | "stopped";
+
+export type TokenCounts = { input: number; output: number; cacheRead: number; cacheWrite: number };
+export type AgentStep = { at: string | null; text: string };
+
+/** What a transcript's lines add up to, kept per file and fed line by line. */
+export type AgentParse = {
+  firstAt: string | null;
+  lastAt: string | null;
+  cwd: string | null;
+  brief: string | null;
+  briefTruncated: boolean;
+  /** the brief was found, or the agent already spoke: later user text is a message to it, not its brief */
+  briefDone: boolean;
+  model: string | null;
+  toolCalls: number;
+  toolErrors: number;
+  /** the usage of every message before the latest */
+  committed: TokenCounts;
+  msgId: string | null;
+  msgUsage: TokenCounts | null;
+  /** the latest message's words (its text blocks, joined), its report once it ends on them */
+  msgText: string;
+  msgTextTruncated: boolean;
+  msgHasTool: boolean;
+  stopReason: string | null;
+  /** the latest message's input, cached and not: how full its context is */
+  context: number;
+  last: "none" | "prompt" | "text" | "thinking" | "tool" | "result" | "interrupt" | "error";
+  error: string | null;
+  steps: AgentStep[];
+};
+
+export type AgentTokens = TokenCounts & { context: number };
+
+export type AgentSummary = {
+  id: string;
+  /** the brief's first line */
+  title: string;
+  model: string | null;
+  family: ModelFamily;
+  role: AgentRole;
+  state: AgentState;
+  startedAt: string | null;
+  lastAt: string | null;
+  /** start to its last line; to now while it runs */
+  durationMs: number | null;
+  /** since it last wrote anything */
+  quietMs: number;
+  toolCalls: number;
+  toolErrors: number;
+  tokens: AgentTokens;
+  /** one line: what it's doing (running), its report's first line (done), the error (failed) */
+  doing: string | null;
+  /** counted from the file's tail only (it was too big to read whole) */
+  partial: boolean;
+};
+
+export type AgentDetail = AgentSummary & {
+  brief: string | null;
+  briefTruncated: boolean;
+  /** its last words: the report once done, else what it said last */
+  words: string | null;
+  wordsTruncated: boolean;
+  steps: AgentStep[];
+  error: string | null;
+  cwd: string | null;
+  size: number;
+};
+
+export const BRIEF_MAX = 24 * 1024;
+export const WORDS_MAX = 48 * 1024;
+export const STEPS_KEPT = 12;
+/** ended on words with no stop reason recorded: done once it has been this quiet */
+export const DONE_QUIET_MS = 45_000;
+/** mid-task and silent this long: "quiet" */
+export const QUIET_MS = 5 * 60_000;
+/** mid-task, its session gone, silent this long: "stopped" */
+export const GONE_MS = 60_000;
+
+export function newParse(): AgentParse {
+  return {
+    firstAt: null,
+    lastAt: null,
+    cwd: null,
+    brief: null,
+    briefTruncated: false,
+    briefDone: false,
+    model: null,
+    toolCalls: 0,
+    toolErrors: 0,
+    committed: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    msgId: null,
+    msgUsage: null,
+    msgText: "",
+    msgTextTruncated: false,
+    msgHasTool: false,
+    stopReason: null,
+    context: 0,
+    last: "none",
+    error: null,
+    steps: [],
+  };
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+const rec = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+
+/** The harness's own notes in a prompt (<system-reminder>…), which are not the brief. */
+export function stripReminders(text: string): string {
+  return text.replace(/<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)/g, "").trim();
+}
+
+/**
+ * What a brief or a report needs on top of the Comms redaction (prose, like the messages between sessions): the
+ * terminal rules (claude-comms-parse.ts), but a header only where a header is written (a line's start, after -H), not
+ * "the session cookie: …" in a sentence, which the panes' rule would blank to the line's end.
+ */
+const PROSE_REDACTIONS: [RegExp, string][] = [
+  [/^([\s>*<-]*|.*?-H\s*['"]?)(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key)(\s*:\s*)\S.*$/gim, "$1$2$3***"],
+  [/^(\s*(?:export\s+)?[A-Z][A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASS|PASSWORD|PWD|AUTH|CREDENTIAL|COOKIE|SESSION|PRIVATE|DSN|URL)[A-Z0-9_]*\s*=\s*).+$/gm, "$1***"],
+  [/\b(?=[A-Za-z0-9+/_-]{40,}={0,2})(?=[^\s]*[a-z])(?=[^\s]*[A-Z])(?=[^\s]*\d)[A-Za-z0-9+/_-]{40,}={0,2}/g, "[redacted token]"],
+  [/\b[0-9a-f]{48,}\b/gi, "[redacted hex]"],
+];
+
+/** A text made safe to show, newlines kept: the Comms redaction, the rules above and the secrets hook's patterns. */
+export function redactText(text: string): string {
+  let out = redact(text);
+  for (const [re, rep] of PROSE_REDACTIONS) out = out.replace(re, rep);
+  for (const [rx] of SECRET_PATTERNS) out = out.replace(new RegExp(rx.source, rx.flags.includes("g") ? rx.flags : `${rx.flags}g`), "***");
+  return out;
+}
+
+function cap(text: string, max: number): { text: string; truncated: boolean } {
+  return text.length > max ? { text: text.slice(0, max), truncated: true } : { text, truncated: false };
+}
+
+function usageOf(u: Record<string, unknown>): TokenCounts {
+  return {
+    input: num(u.input_tokens),
+    output: num(u.output_tokens),
+    cacheRead: num(u.cache_read_input_tokens),
+    cacheWrite: num(u.cache_creation_input_tokens),
+  };
+}
+
+function addTokens(into: TokenCounts, u: TokenCounts): void {
+  into.input += u.input;
+  into.output += u.output;
+  into.cacheRead += u.cacheRead;
+  into.cacheWrite += u.cacheWrite;
+}
+
+/** A path as short as it reads well: under the agent's folder, relative to it; else its last three parts. */
+function shortPath(p: string, cwd: string | null): string {
+  if (cwd && p.startsWith(`${cwd}/`)) return p.slice(cwd.length + 1);
+  const parts = p.split("/").filter(Boolean);
+  return parts.length > 3 ? `…/${parts.slice(-3).join("/")}` : p;
+}
+
+/** A tool call in words, one line, redacted: "Read src/lib/x.ts", "$ npm test", "Grep "foo" in src". */
+export function stepText(tool: string, input: Record<string, unknown>, cwd: string | null = null): string {
+  const s = (k: string) => str(input[k]) ?? "";
+  const file = s("file_path") || s("notebook_path") || s("path");
+  const firstOf = (t: string) => t.split("\n").find((l) => l.trim())?.trim() ?? "";
+  let out: string;
+  switch (tool) {
+    case "Read":
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+    case "NotebookEdit":
+      out = `${tool === "MultiEdit" ? "Edit" : tool === "NotebookEdit" ? "Edit notebook" : tool} ${file ? shortPath(file, cwd) : ""}`;
+      break;
+    case "Bash":
+      out = `$ ${firstOf(s("command"))}`;
+      break;
+    case "Grep":
+      out = `Grep "${s("pattern")}"${file ? ` in ${shortPath(file, cwd)}` : ""}`;
+      break;
+    case "Glob":
+      out = `Glob ${s("pattern")}`;
+      break;
+    case "WebFetch":
+      out = `Fetch ${s("url").replace(/^https?:\/\//, "")}`;
+      break;
+    case "WebSearch":
+      out = `Search "${s("query")}"`;
+      break;
+    case "Agent":
+    case "Task":
+      out = `Agent: ${s("description") || firstOf(s("prompt"))}`;
+      break;
+    case "SendMessage":
+      out = `Message ${s("to") || s("recipient")}`;
+      break;
+    case "TodoWrite":
+      out = "Update its to-do list";
+      break;
+    case "Skill":
+      out = `Skill ${s("skill")}`;
+      break;
+    default: {
+      const mcp = tool.match(/^mcp__(.+?)__(.+)$/);
+      out = mcp ? `${mcp[1]} › ${mcp[2]}` : tool;
+    }
+  }
+  return cleanLine(out.trim() || tool);
+}
+
+/** The text of a user entry's content: a string, or its text blocks joined; and whether it carried tool results. */
+function userContent(content: unknown): { text: string; results: number; errors: number } {
+  if (typeof content === "string") return { text: content, results: 0, errors: 0 };
+  let results = 0, errors = 0;
+  const texts: string[] = [];
+  if (Array.isArray(content))
+    for (const raw of content) {
+      const b = rec(raw);
+      if (!b) continue;
+      if (b.type === "tool_result") {
+        results++;
+        if (b.is_error === true) errors++;
+      } else if (b.type === "text" && typeof b.text === "string") texts.push(b.text);
+    }
+  return { text: texts.join("\n\n"), results, errors };
+}
+
+/** One transcript line into the parse. Lines that aren't JSON objects are skipped. */
+export function ingestLine(p: AgentParse, line: string): void {
+  let obj: Record<string, unknown> | null;
+  try {
+    obj = rec(JSON.parse(line));
+  } catch {
+    return;
+  }
+  if (!obj) return;
+  const ts = str(obj.timestamp);
+  if (ts) {
+    if (!p.firstAt) p.firstAt = ts;
+    if (!p.lastAt || ts > p.lastAt) p.lastAt = ts;
+  }
+  if (!p.cwd && str(obj.cwd)) p.cwd = obj.cwd as string;
+  const msg = rec(obj.message);
+  if (!msg) return;
+
+  if (obj.type === "assistant") {
+    p.briefDone = true;
+    const synthetic = msg.model === "<synthetic>" || obj.isApiErrorMessage === true;
+    if (!synthetic && str(msg.model)) p.model = msg.model as string;
+    const id = str(msg.id) ?? str(obj.requestId) ?? str(obj.uuid);
+    if (id === null || id !== p.msgId) {
+      if (p.msgUsage) addTokens(p.committed, p.msgUsage);
+      p.msgId = id;
+      p.msgUsage = null;
+      p.msgText = "";
+      p.msgTextTruncated = false;
+      p.msgHasTool = false;
+      p.stopReason = null;
+    }
+    const usage = rec(msg.usage);
+    if (usage && !synthetic) {
+      p.msgUsage = usageOf(usage);
+      p.context = p.msgUsage.input + p.msgUsage.cacheRead + p.msgUsage.cacheWrite;
+    }
+    if (str(msg.stop_reason)) p.stopReason = msg.stop_reason as string;
+    const blocks = Array.isArray(msg.content) ? msg.content : typeof msg.content === "string" ? [{ type: "text", text: msg.content }] : [];
+    for (const raw of blocks) {
+      const b = rec(raw);
+      if (!b) continue;
+      if (b.type === "text" && typeof b.text === "string" && b.text.trim()) {
+        const joined = cap(p.msgText ? `${p.msgText}\n\n${b.text}` : b.text, WORDS_MAX);
+        p.msgText = joined.text;
+        p.msgTextTruncated ||= joined.truncated;
+        p.last = "text";
+      } else if (b.type === "thinking" || b.type === "redacted_thinking") {
+        p.last = "thinking";
+      } else if (b.type === "tool_use") {
+        p.toolCalls++;
+        p.msgHasTool = true;
+        p.last = "tool";
+        p.steps.push({ at: ts, text: stepText(str(b.name) ?? "tool", rec(b.input) ?? {}, p.cwd) });
+        if (p.steps.length > STEPS_KEPT) p.steps.splice(0, p.steps.length - STEPS_KEPT);
+      }
+    }
+    if (obj.isApiErrorMessage === true || (synthetic && /^\s*API Error/i.test(p.msgText))) {
+      p.error = p.msgText || "API error";
+      p.last = "error";
+    }
+    return;
+  }
+
+  if (obj.type === "user") {
+    // (the harness's own notes don't move it: they come before a turn, and a late one after its report isn't news)
+    if (obj.isMeta === true) return;
+    const { text, results, errors } = userContent(msg.content);
+    if (results) {
+      p.last = "result";
+      p.toolErrors += errors;
+    }
+    const words = stripReminders(text);
+    if (/^\[Request interrupted by user/.test(words)) {
+      p.last = "interrupt";
+      return;
+    }
+    if (!words) return;
+    if (!p.briefDone) {
+      const b = cap(words, BRIEF_MAX);
+      p.brief = b.text;
+      p.briefTruncated = b.truncated;
+      p.briefDone = true;
+      p.last = "prompt";
+    } else if (!results) {
+      // a later message to it (it was sent more work): it's going again
+      p.last = "prompt";
+    }
+  }
+}
+
+/** Fable, Opus, Sonnet, Haiku, from a model id as the transcripts give it ("claude-opus-4-1-…"). */
+export function modelFamily(model: string | null): ModelFamily {
+  const m = (model ?? "").toLowerCase();
+  if (m.includes("fable")) return "fable";
+  if (m.includes("opus")) return "opus";
+  if (m.includes("sonnet")) return "sonnet";
+  if (m.includes("haiku")) return "haiku";
+  return "other";
+}
+
+/**
+ * Advisor or worker. The transcripts don't say: an advisor is a Fable agent (the chief of staff's convention: Fable
+ * advises, Opus and Sonnet build), or one whose brief calls it one near its start.
+ */
+export function roleOf(family: ModelFamily, brief: string | null): AgentRole {
+  if (family === "fable") return "advisor";
+  return /\badvis(?:or|e|ing)\b/i.test((brief ?? "").slice(0, 400)) ? "advisor" : "worker";
+}
+
+/** Its state now. `sessionLive`: whether its session still runs (null when that isn't known). */
+export function stateOf(p: AgentParse, now: number, mtimeMs: number, sessionLive: boolean | null): AgentState {
+  const quiet = now - lastMs(p, mtimeMs);
+  if (p.last === "error") return "failed";
+  if (p.last === "interrupt") return "stopped";
+  if (p.last === "text" && !p.msgHasTool) {
+    if (p.stopReason && p.stopReason !== "tool_use") return "done";
+    return quiet >= DONE_QUIET_MS ? "done" : "running";
+  }
+  if (sessionLive === false && quiet >= GONE_MS) return "stopped";
+  return quiet >= QUIET_MS ? "quiet" : "running";
+}
+
+function lastMs(p: AgentParse, mtimeMs: number): number {
+  return Math.max(mtimeMs || 0, Date.parse(p.lastAt ?? "") || 0);
+}
+
+function doingOf(p: AgentParse, state: AgentState): string | null {
+  const lastStep = p.steps[p.steps.length - 1]?.text ?? null;
+  switch (state) {
+    case "done":
+      return p.msgText ? firstLine(redactText(p.msgText)) : null;
+    case "failed":
+      return p.error ? firstLine(redactText(p.error)) : "API error";
+    case "stopped":
+      return p.last === "interrupt" ? "Interrupted" : "Its session ended mid-task";
+    default:
+      if (p.last === "text") return p.msgText ? firstLine(redactText(p.msgText)) : null;
+      if (p.last === "thinking") return "Thinking";
+      if (p.last === "prompt" || p.last === "none") return "Reading its brief";
+      return lastStep;
+  }
+}
+
+export function agentSummary(
+  id: string,
+  p: AgentParse,
+  opts: { now: number; mtimeMs: number; sessionLive: boolean | null; partial?: boolean },
+): AgentSummary {
+  const family = modelFamily(p.model);
+  const state = stateOf(p, opts.now, opts.mtimeMs, opts.sessionLive);
+  const start = Date.parse(p.firstAt ?? "");
+  const end = state === "running" || state === "quiet" ? opts.now : lastMs(p, opts.mtimeMs);
+  const tokens: AgentTokens = { ...p.committed, context: p.context };
+  if (p.msgUsage) addTokens(tokens, p.msgUsage);
+  return {
+    id,
+    title: (p.brief && firstLine(redactText(p.brief))) || `Agent ${id.slice(0, 8)}`,
+    model: p.model,
+    family,
+    role: roleOf(family, p.brief),
+    state,
+    startedAt: p.firstAt,
+    lastAt: p.lastAt,
+    durationMs: Number.isFinite(start) ? Math.max(0, end - start) : null,
+    quietMs: Math.max(0, opts.now - lastMs(p, opts.mtimeMs)),
+    toolCalls: p.toolCalls,
+    toolErrors: p.toolErrors,
+    tokens,
+    doing: doingOf(p, state),
+    partial: !!opts.partial,
+  };
+}
+
+export function agentDetail(
+  id: string,
+  p: AgentParse,
+  opts: { now: number; mtimeMs: number; sessionLive: boolean | null; partial?: boolean; size: number },
+): AgentDetail {
+  const summary = agentSummary(id, p, opts);
+  return {
+    ...summary,
+    brief: p.brief ? redactText(p.brief) : null,
+    briefTruncated: p.briefTruncated,
+    words: p.msgText ? redactText(p.msgText) : null,
+    wordsTruncated: p.msgTextTruncated,
+    steps: p.steps.slice(),
+    error: p.error ? redactText(p.error).slice(0, 4000) : null,
+    cwd: p.cwd,
+    size: opts.size,
+  };
+}
+
+/** Sessions and agents ids as the tasks folder names them; anything else is refused before it touches a path. */
+export const SESSION_ID_RE = /^[0-9A-Za-z][0-9A-Za-z_-]{3,80}$/;
+export const AGENT_ID_RE = /^[0-9A-Za-z][0-9A-Za-z_-]{3,80}$/;
+/** An agent's output in the tasks folder ("a" and hex); a background shell's is "b…" and plain text. */
+export const AGENT_OUTPUT_RE = /^a[0-9a-f]{6,40}\.output$/;
+/** where an agent's output links to: …/subagents/agent-<id>.jsonl */
+export const AGENT_LINK_RE = /(?:^|\/)agent-[^/]+\.jsonl$/;
+
+/** A terminal's name from its tmux session's ("admin-<name>"; others aren't the admin's). */
+export function terminalOf(tmuxSession: string | null): string | null {
+  return tmuxSession?.startsWith("admin-") ? tmuxSession.slice("admin-".length) || null : null;
+}
