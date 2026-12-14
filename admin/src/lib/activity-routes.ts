@@ -38,6 +38,7 @@ export const PAGE_ROUTES = [
   "/projects/[slug]/production",
   "/projects/[slug]/railway",
   "/projects/[slug]/vercel",
+  "/remote-control",
   "/projects/[slug]/scripts",
   "/projects/[slug]/tasks",
   "/railway",

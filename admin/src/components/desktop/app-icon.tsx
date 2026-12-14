@@ -30,7 +30,7 @@ const TINTS: Record<string, Tint> = {
   "/db": { from: "#6ee7b7", to: "#047857" },
   "/processes": { from: "#fca5a5", to: "#dc2626" },
   "/chrome": { from: "#ffffff", to: "#dbe1ea", glyph: "#2563eb", light: true },
-  "/browsers": { from: "#f0abfc", to: "#a21caf" },
+  "/remote-control": { from: "#f0abfc", to: "#a21caf" },
   "/agents": { from: "#c4b5fd", to: "#6d28d9" },
   "/docker": { from: "#1e40af", to: "#0b1a42", glyph: "#7dd3fc" },
   "/services": { from: "#94a3b8", to: "#334155" },

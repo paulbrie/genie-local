@@ -2,7 +2,7 @@
 /**
  * MCP server (stdio) that lets a Claude Code session, or any MCP client, drive
  * the tabs people share with Spiridus through the Spiridus Bridge extension
- * (/browsers): list browsers and tabs, open and navigate, read a page (its
+ * (Remote Control, /remote-control): list browsers and tabs, open and navigate, read a page (its
  * interactive elements with refs, its text, a screenshot), click, type, press
  * keys, scroll, run JavaScript, any DevTools command, and read the console.
  * A thin client of the HTTP API in src/app/api/browsers; no dependencies.
@@ -81,7 +81,7 @@ async function browserId(a) {
   const { browsers } = await api("");
   const online = browsers.filter((b) => b.online && b.kind !== "desktop");
   if (online.length === 1) return (lastBrowser = online[0].id);
-  if (!online.length) throw new Error("no browser is connected: pair one on Spiridus's Browsers page and keep Chrome open");
+  if (!online.length) throw new Error("no browser is connected: pair one on Spiridus's Remote Control page and keep Chrome open");
   throw new Error(`${online.length} browsers are connected (${online.map((b) => `${b.id} ${b.name}`).join(", ")}): pass browser`);
 }
 
@@ -93,7 +93,7 @@ async function computerId(a) {
   const { browsers } = await api("");
   const online = browsers.filter((b) => b.online && b.kind === "desktop");
   if (online.length === 1) return (lastComputer = online[0].id);
-  if (!online.length) throw new Error("no computer is connected: someone installs Spiridus Desktop and pairs it on Spiridus's Browsers page");
+  if (!online.length) throw new Error("no computer is connected: someone installs Spiridus Desktop and pairs it on Spiridus's Remote Control page");
   throw new Error(`${online.length} computers are connected (${online.map((b) => `${b.id} ${b.name}`).join(", ")}): pass computer`);
 }
 
@@ -140,7 +140,7 @@ const TOOLS = [
     inputSchema: obj({}),
     run: async () => {
       const { browsers } = await api("");
-      if (!browsers.length) return text("No browser paired: someone pairs one on Spiridus's Browsers page.");
+      if (!browsers.length) return text("No browser paired: someone pairs one on Spiridus's Remote Control page.");
       return text(
         browsers
           .map((b) =>

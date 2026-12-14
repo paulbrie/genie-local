@@ -32,6 +32,8 @@ const DESKTOP_DOWNLOADS = [
   { label: "macOS (Apple Silicon)", file: "Spiridus-Desktop-macos-arm64.dmg" },
   { label: "macOS (Intel)", file: "Spiridus-Desktop-macos-x64.dmg" },
   { label: "Windows", file: "Spiridus-Desktop-windows-x64-setup.exe" },
+  { label: "Linux (AppImage)", file: "Spiridus-Desktop-linux-x64.AppImage" },
+  { label: "Linux (Debian, Ubuntu)", file: "Spiridus-Desktop-linux-x64.deb" },
 ];
 
 type Tab = { id: number; windowId: number; url: string; title: string; active: boolean; opened?: boolean; attached?: boolean };
@@ -169,7 +171,8 @@ export function BrowsersPanel() {
             ))}
             <p className="px-2 pt-1 text-xs text-muted-foreground">
               Unsigned test builds. macOS: right-click the app → Open the first time, then allow Screen Recording and
-              Accessibility. Windows: More info → Run anyway.
+              Accessibility. Windows: More info → Run anyway. Linux: make the AppImage executable and run it, or
+              install the deb; an X11 session works best.
             </p>
           </div>
         </details>
