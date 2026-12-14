@@ -178,7 +178,8 @@ export function DelegateManyDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3 text-sm">
+        {/* (min-w-0: the dialog's column must not grow to the longest title, which the rows truncate) */}
+        <div className="flex min-w-0 flex-col gap-3 text-sm">
           <div className="flex gap-1 rounded-lg bg-muted p-[3px]" role="radiogroup" aria-label="How">
             {(
               [
@@ -210,7 +211,7 @@ export function DelegateManyDialog({
                   ) : (
                     <UserPlus className="size-3.5 shrink-0 text-muted-foreground" />
                   )}
-                  <span className="min-w-0 flex-1 truncate">
+                  <span className="min-w-0 flex-1 truncate" title={t.title}>
                     <span className="font-mono text-xs text-muted-foreground">#{t.id}</span> {t.title}
                   </span>
                   {mode === "one" ? (
