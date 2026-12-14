@@ -25,11 +25,18 @@ export type DesktopState = {
   hostname?: string;
   user?: string;
   paused?: boolean;
-  /** what this computer's owner lets Spiridush do here */
-  allow?: { input?: boolean; shell?: boolean; files?: boolean };
+  /** what this computer's owner lets Spiridush do here (a pairing can allow the local models alone) */
+  allow?: { screen?: boolean; input?: boolean; shell?: boolean; files?: boolean; models?: boolean };
   /** what macOS lets the app do (Screen Recording, Accessibility) */
   permissions?: { screen?: boolean; accessibility?: boolean };
+  /** its local models (Ollama), when allowed: the address and the list, or why it can't be reached */
+  models?: { url?: string; list?: { name: string; size?: number; family?: string; parameters?: string }[]; error?: string } | null;
+  /** model calls under way there */
+  runs?: number;
 };
+
+/** A piece of a streamed answer (Spiridush Desktop's `ollama` command): the head first, then the body's text. */
+export type Chunk = { head?: { status: number; contentType: string }; data?: string };
 
 type Live = {
   id: number;
@@ -51,7 +58,7 @@ type Hub = {
   createPairCode(createdBy: string | null): { code: string; expiresAt: number };
   connected(): Live[];
   get(id: number): Live | null;
-  command(id: number, type: string, args?: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
+  command(id: number, type: string, args?: Record<string, unknown>, timeoutMs?: number, onChunk?: (c: Chunk) => void): Promise<unknown>;
   events(id: number, after?: number, waitMs?: number): Promise<{ seq: number; events: BridgeEvent[] }>;
   disconnect(id: number): boolean;
 };

@@ -534,7 +534,14 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
     its owner allows, paused), and takes its own commands (screenshot per display, click/type/key/scroll/drag in
     display points, ui_tree, apps/open/focus, clipboard, run, ls/read/write). The Remote Control page shows a desktop
     panel (`desktop-control.tsx`); browsers-mcp has `desktop_*` tools; its chat window uses the ext routes with
-    `computer: true`. Builds: `.github/workflows/desktop.yml` (one job per OS: dmg ×2, nsis, AppImage + deb) → the `desktop-latest` pre-release.
+    `computer: true`. **Local models**: its owner can share the computer's Ollama, alone or with the rest
+    (`allow.models`; "Only my local models" when pairing sets `allow` to that and nothing else, the app refusing the
+    rest itself). The `ollama` command (`models.rs`) relays only Ollama's list/show/chat/generate/embed calls to the
+    one address in its settings, answered in pieces (`{t:"chunk", id, head | data}` before the `result`; the hub's
+    `command(…, onChunk)` passes them on and gives the answer its whole timeout again at each piece).
+    `GET|POST /api/browsers/[id]/ollama/[...path]` is that computer's Ollama from here (the path Ollama's own, the
+    body streamed as it comes, a refusal a 502): the panel's Local models (the list from its state, a prompt
+    streamed), browsers-mcp's `desktop_models` and `desktop_models_chat`, or any Ollama client pointed at it. Builds: `.github/workflows/desktop.yml` (one job per OS: dmg ×2, nsis, AppImage + deb) → the `desktop-latest` pre-release.
   · `GET /api/browsers/extension` zips `extension/` with `config.js` rewritten to
     the address it was downloaded from; people install it with Load unpacked.
     Editing the extension means a re-download (or a reload of the unpacked folder).

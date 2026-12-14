@@ -23,7 +23,7 @@ import { Input } from "@/components/ui/input";
 import { StatusDot } from "@/components/ui/status-dot";
 import { BASE_PATH } from "@/lib/config";
 import { cn } from "@/lib/utils";
-import { DesktopControl } from "@/components/browsers/desktop-control";
+import { DesktopControl, modelsOnly } from "@/components/browsers/desktop-control";
 import type { DesktopState } from "@/lib/browsers/db";
 
 // Spiridush Desktop's builds (admin/desktop, .github/workflows/desktop.yml): the latest, unsigned
@@ -236,12 +236,23 @@ export function BrowsersPanel() {
                 </button>
               </div>
               <div className="mt-0.5 text-xs text-muted-foreground">
-                {b.kind === "desktop" ? [b.info.os, b.info.hostname].filter(Boolean).join(" · ") : browserLabel(b.info.userAgent)}
+                {b.kind === "desktop"
+                  ? [
+                      b.info.os,
+                      b.info.hostname,
+                      modelsOnly(b.state.allow) ? "local models only" : b.state.allow?.models ? "local models" : null,
+                      b.state.models?.list?.length ? `${b.state.models.list.length} model${b.state.models.list.length === 1 ? "" : "s"}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : browserLabel(b.info.userAgent)}
                 {b.online
                   ? b.kind === "desktop"
                     ? b.state.paused
                       ? " · paused"
-                      : ` · ${b.state.displays?.length ?? 0} display${b.state.displays?.length === 1 ? "" : "s"}`
+                      : modelsOnly(b.state.allow)
+                        ? ""
+                        : ` · ${b.state.displays?.length ?? 0} display${b.state.displays?.length === 1 ? "" : "s"}`
                     : ` · ${b.tabs.length} shared tab${b.tabs.length === 1 ? "" : "s"}`
                   : b.lastSeenAt
                     ? ` · seen ${new Date(b.lastSeenAt).toLocaleString()}`

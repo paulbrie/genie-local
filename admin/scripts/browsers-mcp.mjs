@@ -346,6 +346,31 @@ const TOOLS = [
     inputSchema: obj({ ...computerArg, action: { type: "string", enum: ["ls", "read", "write"] }, path: { type: "string", description: "~ is the home folder" }, text: { type: "string" }, base64: { type: "string" }, append: { type: "boolean" }, max: { type: "number", description: "read: bytes (default 1 MB)" } }, ["action", "path"]),
     run: async ({ action, ...a }) => text(await cmd(`desktop:${action}`, a, 120_000)),
   },
+  {
+    name: "desktop_models",
+    description: "The local models (Ollama) a paired computer shares: their names and sizes. A computer can share only these (nothing of its screen, input, commands or files).",
+    inputSchema: obj({ ...computerArg }),
+    run: async (a) => text(await api(`/${await computerId(a)}/ollama/api/tags`, { headers: { "x-spiridush-by": AGENT } })),
+  },
+  {
+    name: "desktop_models_chat",
+    description: "Ask one of a paired computer's local models (Ollama's chat): the answer, whole. Ollama's full API is at <admin>/api/browsers/<computer>/ollama for anything else (generate, embed, the OpenAI-shaped calls).",
+    inputSchema: obj(
+      {
+        ...computerArg,
+        model: { type: "string", description: "a name from desktop_models" },
+        prompt: { type: "string", description: "the user message" },
+        system: { type: "string", description: "a system message, if any" },
+        messages: { type: "array", description: "a whole conversation instead of prompt: [{role, content}]", items: { type: "object" } },
+      },
+      ["model"],
+    ),
+    run: async ({ model, prompt, system, messages, ...a }) => {
+      const msgs = Array.isArray(messages) && messages.length ? messages : [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: prompt ?? "" }];
+      const r = await api(`/${await computerId(a)}/ollama/api/chat`, { method: "POST", headers: { "x-spiridush-by": AGENT }, body: JSON.stringify({ model, messages: msgs, stream: false }) });
+      return text(r.message?.content ?? r);
+    },
+  },
 ];
 const seen = new Map();
 

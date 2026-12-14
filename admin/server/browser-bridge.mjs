@@ -141,14 +141,29 @@ class Browser {
   send(msg) {
     if (this.ws.readyState === 1) this.ws.send(JSON.stringify(msg));
   }
-  command(type, args, timeoutMs) {
+  /**
+   * One command; `onChunk` takes the pieces a long answer comes in (Spiridush Desktop's `ollama`: the head, then
+   * the body as it streams), and each piece gives the answer its whole timeout again: a model that keeps writing
+   * is never cut off, one that goes quiet is.
+   */
+  command(type, args, timeoutMs, onChunk) {
     const id = this.nextCmd++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const expire = () => {
         this.pending.delete(id);
         reject(new Error(`the browser didn't answer "${type}" within ${Math.round(timeoutMs / 1000)} s`));
-      }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      };
+      const p = { resolve, reject, timer: setTimeout(expire, timeoutMs), onChunk };
+      p.chunk = (msg) => {
+        clearTimeout(p.timer);
+        p.timer = setTimeout(expire, timeoutMs);
+        try {
+          onChunk?.(msg);
+        } catch {
+          /* the reader's problem, not the browser's */
+        }
+      };
+      this.pending.set(id, p);
       this.send({ t: "cmd", id, type, args });
     });
   }
@@ -274,6 +289,11 @@ export function handleBrowserConnection(ws, ip) {
       case "state":
         browser.state = cleanState(msg.state);
         return;
+      case "chunk": {
+        const p = browser.pending.get(msg.id);
+        if (p) p.chunk({ head: msg.head, data: typeof msg.data === "string" ? msg.data : undefined });
+        return;
+      }
       case "result": {
         const p = browser.pending.get(msg.id);
         if (!p) return;
@@ -328,12 +348,12 @@ const hub = {
   get(id) {
     return browsers.get(Number(id))?.summary() ?? null;
   },
-  /** Run one command in a browser; resolves with its data, rejects with its error. */
-  async command(id, type, args = {}, timeoutMs = COMMAND_TIMEOUT_MS) {
+  /** Run one command in a browser; resolves with its data, rejects with its error; `onChunk` gets a streamed answer's pieces. */
+  async command(id, type, args = {}, timeoutMs = COMMAND_TIMEOUT_MS, onChunk) {
     const b = browsers.get(Number(id));
     if (!b) throw new Error("that browser isn't connected (is Chrome open, with the extension paired?)");
     const ms = Math.min(Math.max(Number(timeoutMs) || COMMAND_TIMEOUT_MS, 1000), COMMAND_TIMEOUT_MAX_MS);
-    return b.command(type, args, ms);
+    return b.command(type, args, ms, onChunk);
   },
   /** Events after `after`, waiting up to `waitMs` for one when there are none yet. */
   async events(id, after = 0, waitMs = 0) {

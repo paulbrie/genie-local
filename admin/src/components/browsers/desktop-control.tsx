@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, ClipboardCopy, File, Folder, ListTree, Monitor, Play, Upload } from "lucide-react";
+import { Camera, ClipboardCopy, File, Folder, ListTree, Monitor, Play, Sparkles, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -20,10 +20,16 @@ type DesktopState = {
   hostname?: string;
   user?: string;
   paused?: boolean;
-  allow?: { input?: boolean; shell?: boolean; files?: boolean };
+  allow?: { screen?: boolean; input?: boolean; shell?: boolean; files?: boolean; models?: boolean };
   /** what macOS lets the app do (Screen Recording, Accessibility) */
   permissions?: { screen?: boolean; accessibility?: boolean };
+  /** its local models (Ollama), when allowed */
+  models?: { url?: string; list?: { name: string; size?: number; parameters?: string }[]; error?: string } | null;
+  runs?: number;
 };
+
+/** A pairing that shares the local models and nothing else. */
+export const modelsOnly = (a: DesktopState["allow"] | undefined) => !!a?.models && a.screen === false && a.input === false && a.shell === false && a.files === false;
 type Shot = { dataUrl: string; display: number; width: number; height: number };
 
 async function command<T = unknown>(id: number, type: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
@@ -49,12 +55,16 @@ function keyName(e: React.KeyboardEvent): string | null {
   return [...mods, k].join("+");
 }
 
-/** A paired computer (Spiridush Desktop): its screens live, mouse and keyboard, its UI, a shell, files, the clipboard, apps. */
+/**
+ * A paired computer (Spiridush Desktop): its screens live, mouse and keyboard, its UI, a shell, files, the
+ * clipboard, apps; its local models (Ollama) when its owner shares them, and only those when that is all it shares.
+ */
 export function DesktopControl({ id, name, state }: { id: number; name: string; state: DesktopState }) {
   const displays = state.displays ?? [];
   const [display, setDisplay] = useState<number | null>(null);
   const shown = displays.find((d) => d.id === display) ?? displays.find((d) => d.primary) ?? displays[0] ?? null;
   const allow = state.allow ?? {};
+  const only = modelsOnly(allow);
   const run = useCallback(<T,>(type: string, args: Record<string, unknown> = {}, timeoutMs?: number) => command<T>(id, type, { by: "Spiridush", ...args }, timeoutMs), [id]);
 
   return (
@@ -76,10 +86,20 @@ export function DesktopControl({ id, name, state }: { id: number; name: string; 
             no mouse/keyboard (Accessibility)
           </Badge>
         )}
-        {allow.input === false && <Badge variant="secondary">no mouse/keyboard</Badge>}
-        {allow.shell === false && <Badge variant="secondary">no commands</Badge>}
-        {allow.files === false && <Badge variant="secondary">no files</Badge>}
-        {displays.length > 1 && (
+        {only ? (
+          <Badge variant="secondary" title="Its owner shares the local models and nothing else: no screen, no input, no commands, no files">
+            local models only
+          </Badge>
+        ) : (
+          <>
+            {allow.screen === false && <Badge variant="secondary">no screen</Badge>}
+            {allow.input === false && <Badge variant="secondary">no mouse/keyboard</Badge>}
+            {allow.shell === false && <Badge variant="secondary">no commands</Badge>}
+            {allow.files === false && <Badge variant="secondary">no files</Badge>}
+            {allow.models && <Badge variant="secondary">local models</Badge>}
+          </>
+        )}
+        {!only && displays.length > 1 && (
           <div className="ml-auto flex gap-1">
             {displays.map((d) => (
               <Button key={d.id} size="sm" variant={shown?.id === d.id ? "secondary" : "outline"} onClick={() => setDisplay(d.id)}>
@@ -89,14 +109,120 @@ export function DesktopControl({ id, name, state }: { id: number; name: string; 
           </div>
         )}
       </div>
-      {shown && <Screen key={shown.id} display={shown} run={run} />}
+      {!only && shown && <Screen key={shown.id} display={shown} run={run} />}
       <div className="grid gap-3 lg:grid-cols-2">
-        <Shell run={run} />
-        <Files run={run} />
-        <UiTree run={run} />
-        <Extras run={run} />
+        {allow.models && <Models id={id} state={state} />}
+        {!only && (
+          <>
+            <Shell run={run} />
+            <Files run={run} />
+            <UiTree run={run} />
+            <Extras run={run} />
+          </>
+        )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The computer's local models: the list its app reports, and a prompt to try one, streamed as the model writes
+ * (POST /api/browsers/<id>/ollama/api/chat: Ollama's own chat call, an NDJSON line per piece). Agents and tools
+ * take the same path: `<admin>/api/browsers/<id>/ollama` is that computer's Ollama.
+ */
+function Models({ id, state }: { id: number; state: DesktopState }) {
+  const m = state.models;
+  const list = m?.list ?? [];
+  const [model, setModel] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [out, setOut] = useState("");
+  const [busy, setBusy] = useState(false);
+  const chosen = list.some((x) => x.name === model) ? model : (list[0]?.name ?? "");
+  const base = `${location.origin}${API}/${id}/ollama`;
+
+  const ask = async () => {
+    const q = prompt.trim();
+    if (!q || !chosen) return;
+    setBusy(true);
+    setOut("");
+    try {
+      const res = await fetch(`${API}/${id}/ollama/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-spiridush-by": "Spiridush" },
+        body: JSON.stringify({ model: chosen, messages: [{ role: "user", content: q }], stream: true }),
+      });
+      if (!res.ok || !res.body) {
+        const t = await res.text();
+        let why = t.slice(0, 300) || `HTTP ${res.status}`;
+        try {
+          why = JSON.parse(t).error ?? why;
+        } catch {
+          /* not JSON */
+        }
+        throw new Error(why);
+      }
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          let j: { message?: { content?: string }; error?: string };
+          try {
+            j = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (j.error) throw new Error(j.error);
+          if (j.message?.content) setOut((o) => o + j.message!.content);
+        }
+      }
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel title="Local models" icon={<Sparkles className="size-3.5" />}>
+      {!m ? (
+        <div className="text-xs text-muted-foreground">Waiting for the app to say which models it has…</div>
+      ) : m.error ? (
+        <div className="text-xs text-destructive">Ollama isn&apos;t answering on that computer ({m.url}): {m.error}</div>
+      ) : list.length === 0 ? (
+        <div className="text-xs text-muted-foreground">Ollama answers at {m.url} but has no model yet.</div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {list.map((x) => (
+              <button
+                key={x.name}
+                type="button"
+                onClick={() => setModel(x.name)}
+                className={cn("rounded-full border px-2 py-0.5 font-mono text-[11px]", x.name === chosen ? "border-primary bg-primary/10" : "text-muted-foreground hover:bg-muted")}
+                title={[x.parameters, x.size && `${(x.size / 1e9).toFixed(1)} GB`].filter(Boolean).join(" · ")}
+              >
+                {x.name}
+              </button>
+            ))}
+            {!!state.runs && <span className="text-xs text-muted-foreground">answering ({state.runs})</span>}
+          </div>
+          {out && <pre className="max-h-56 overflow-auto rounded-md bg-muted/50 p-2 text-xs whitespace-pre-wrap">{out}</pre>}
+          <form onSubmit={(e) => (e.preventDefault(), ask())}>
+            <Input value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={busy} placeholder={busy ? `${chosen} is writing…` : `Ask ${chosen}…`} className="h-8 text-xs" />
+          </form>
+          <div className="truncate font-mono text-[11px] text-muted-foreground" title="Point an Ollama client at this address: it is that computer's Ollama, with your session or the agents' key in front">
+            {base}
+          </div>
+        </>
+      )}
+    </Panel>
   );
 }
 
