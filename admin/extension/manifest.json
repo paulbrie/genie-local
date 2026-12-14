@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Spiridus Bridge",
+  "name": "Spiridush Bridge",
   "version": "0.2.1",
-  "description": "Lets your Spiridus admin (and its agents) see and drive the tabs you share with it.",
+  "description": "Lets your Spiridush admin (and its agents) see and drive the tabs you share with it.",
   "minimum_chrome_version": "116",
   "permissions": [
     "debugger",
@@ -19,7 +19,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "Spiridus Bridge",
+    "default_title": "Spiridush Bridge",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icon16.png",

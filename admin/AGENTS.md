@@ -173,8 +173,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
 - **One interface: the desktop.** (There was a Classic / Desktop switch, kept in the `admin_shell` cookie; both are
   gone, and an old cookie is ignored.) `src/components/desktop/app-shell.tsx`: the sidebar at the left, the whole
   height, the top bar beside it, and under that the content area (`Workspace` in `desktop.tsx`). The sidebar's header
-  is the Spiridus lockup (the wisp alone on the collapsed rail) and the collapse toggle; the logo opens the Spiridus
-  menu (`SpiridusMenu`, desktop-menu.tsx: Settings, Show Home, theme, log out) as a dropdown
+  is the Spiridush lockup (the wisp alone on the collapsed rail) and the collapse toggle; the logo opens the Spiridush
+  menu (`SpiridushMenu`, desktop-menu.tsx: Settings, Show Home, theme, log out) as a dropdown
   under it. The top bar's left, before the rings, has the name of the page inline and its detach icon (`PageTitle`,
   `PictureInPicture2`; there so it never covers a page's own controls; not on a phone). The page shows inline, the
   content area scrolling it, no frame around it. Home ("/", the sidebar's House item; `src/app/page.tsx` renders
@@ -211,7 +211,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
     `onNavigate`, so a modifier-click is a new tab) shows the page inline, unless the app is popped out: then its
     window comes to the front, un-minimized (`raiseApp`; the live one too). Projects and boards under their items,
     widget rows (`useOpenPath` / `useOpenApp`), Settings and ⌘K do the same (`openPage`, `raisePath`). Right-click:
-    open, in a new window (not on a phone) or tab, close its windows, hide from the sidebar. "Show Home" (Spiridus
+    open, in a new window (not on a phone) or tab, close its windows, hide from the sidebar. "Show Home" (Spiridush
     menu) goes Home (it's already there behind a live page) and minimizes every pop-up (`minimizeAll`). On a phone
     it's a drawer (the top bar's menu button), its header the same lockup opening the same menu; no detach and no new
     windows there, and the widgets go one a row. Pop-ups and the widgets have the whole content area: nothing is
@@ -328,7 +328,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   ticket's thread saying its place (`batchNote`: "2 of 3, in order #10, #12, #15"); or each ticket gets a new agent of
   its own (`delegateToNewAgentAction`, one by one; the dialog lists the outcomes). The lock and planning checks are
   those of one ticket, per ticket; the agent given several moves them to in_progress one at a time.
-- **Report a bug or idea** (an icon always in the top bar, `FeedbackButton`, beside Search; the Spiridus menu; ⌘K; `src/components/feedback-dialog.tsx`, opened through
+- **Report a bug or idea** (an icon always in the top bar, `FeedbackButton`, beside Search; the Spiridush menu; ⌘K; `src/components/feedback-dialog.tsx`, opened through
   `feedbackDialog` in `src/store/ui.ts`, mounted once in `app/layout.tsx`): a kind, a title and the details from
   whoever is signed in go to `POST /api/feedback`, which files them in Genie's tracker for this server
   (`tracker_create_issue`: "[Bug] …" on the board, "[Idea] …" in the backlog, the person's words first, then who,
@@ -496,7 +496,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
     (`/opt/project/.board-assets/<id>/`), served by `/api/boards/assets/<id>/<file>`;
     raster types only.
 - **Remote Control (`/remote-control`; `/browsers`, its name of before, redirects) — people's own Chrome, driven from here** through the
-  Spiridus Bridge extension (`extension/`, Manifest V3, no build step).
+  Spiridush Bridge extension (`extension/`, Manifest V3, no build step).
   · Pairing: "Pair a browser" makes a single-use code (10 min, in memory); the
     person types it into the extension's popup. The extension's service worker
     opens `<basePath>/browser-ws` and claims it; the hub (`server/browser-bridge.mjs`,
@@ -508,7 +508,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
     popup) sets `revoked_at` and drops the socket. A DB error answers 1011, never
     4401: 4401 makes the extension forget its token.
   · Control: only tabs the person shared from the popup (or "Share every tab"),
-    plus tabs Spiridus opened itself. Everything goes through `chrome.debugger`
+    plus tabs Spiridush opened itself. Everything goes through `chrome.debugger`
     (real mouse/key events, Runtime.evaluate, Page.captureScreenshot, raw CDP), so
     Chrome shows its "being debugged" bar; cancelling it unshares the tab. The
     command list is at the top of `extension/background.js`.
@@ -523,13 +523,13 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   · In the page (`extension/overlay.js`, a content script in a closed shadow root): in shared tabs, the actor's cursor
     gliding to what it clicks/types/scrolls with "<by> · <what>", a pill with the last action, a glow and a "… is
     working here" badge (background.js `show()`; commands take `by`, which browsers-mcp sets to its terminal's name).
-    And, while paired, a chat bubble: talk to any Spiridus terminal (typed and submitted; Claude terminals through
+    And, while paired, a chat bubble: talk to any Spiridush terminal (typed and submitted; Claude terminals through
     `sendBrief`), see its screen live (`paneExcerpt`, as the Slack bot), answer its choices, or start a new talk
     (`startAgent`, in a project). "Include this page" adds the tab, URL and browser id to the message. Its calls go
     through the background to `/api/browsers/ext/{terminals,screen,talk,key}`, which take the pairing token
     (`Authorization: Bearer`, `src/lib/browsers/ext.ts`) instead of a session: proxy-rules.ts lets that prefix past
     the session and origin checks. The overlay ignores untrusted (page-made) events.
-  · **Computers** (Spiridus Desktop, `desktop/`, see its README): a Tauri app for macOS, Windows and Linux on the same hub.
+  · **Computers** (Spiridush Desktop, `desktop/`, see its README): a Tauri app for macOS, Windows and Linux on the same hub.
     Its claim says `kind: "desktop"` (`browser_links.kind`), it reports `{t:"state"}` (displays, OS, user, what
     its owner allows, paused), and takes its own commands (screenshot per display, click/type/key/scroll/drag in
     display points, ui_tree, apps/open/focus, clipboard, run, ls/read/write). The Remote Control page shows a desktop

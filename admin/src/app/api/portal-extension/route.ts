@@ -13,7 +13,7 @@ const EXT_DIR = join(process.cwd(), "portal-extension");
 const SKIP = new Set(["CHROMEWEBSTORE.md", "README.md"]);
 
 /**
- * The Spiridus Portal extension as a zip (the project's Access tab): for chrome://extensions → Load unpacked, or as
+ * The Spiridush Portal extension as a zip (the project's Access tab): for chrome://extensions → Load unpacked, or as
  * the Chrome Web Store upload. The same for every server: it learns where to go from the person's invitation link.
  */
 export async function GET() {

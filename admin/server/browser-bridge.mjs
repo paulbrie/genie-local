@@ -1,9 +1,9 @@
 /**
- * The browser bridge: Spiridus driving tabs of people's own Chrome, through the
- * Spiridus Bridge extension (../extension), hosted in the custom server next to
+ * The browser bridge: Spiridush driving tabs of people's own Chrome, through the
+ * Spiridush Bridge extension (../extension), hosted in the custom server next to
  * the PTY and board sockets (see server.mjs).
  *
- * Pairing. Someone signed in to Spiridus asks for a code on /browsers
+ * Pairing. Someone signed in to Spiridush asks for a code on /browsers
  * (`hub.createPairCode`, 10 minutes, single use) and types it into the
  * extension's popup. The extension connects to `<basePath>/browser-ws` and
  * claims it; the hub stores a new `browser_links` row (only the token's
@@ -19,7 +19,7 @@
  * since Next runs in this process: `hub.command(id, type, args)` sends
  * `{t:"cmd", id, type, args}` and resolves with the extension's
  * `{t:"result", id, ok, data | error}`. The extension only acts in tabs its user
- * shared from the popup (or that Spiridus opened), through chrome.debugger, so a
+ * shared from the popup (or that Spiridush opened), through chrome.debugger, so a
  * command can do anything DevTools can: see background.js for the list.
  *
  * Events (console messages, errors, navigations, dialogs, tabs shared or not)
@@ -34,9 +34,9 @@
  *   event {kind, tabId?, data}
  *   ping {}
  *   unpair {}
- *   state {state}                          (Spiridus Desktop: its displays, OS, what it may do)
+ *   state {state}                          (Spiridush Desktop: its displays, OS, what it may do)
  *
- * A claim says its `kind`: "chrome" (the extension) or "desktop" (Spiridus Desktop, admin/desktop: a whole
+ * A claim says its `kind`: "chrome" (the extension) or "desktop" (Spiridush Desktop, admin/desktop: a whole
  * computer, its screens, input, files and shell). Both share everything here; only the commands differ.
  */
 import { createHash, randomBytes, randomInt } from "node:crypto";
@@ -107,13 +107,13 @@ const cleanInfo = (v) => {
     userAgent: str(o.userAgent),
     platform: str(o.platform, 60),
     version: str(o.version, 30),
-    // Spiridus Desktop (admin/desktop) says these instead of a user agent
+    // Spiridush Desktop (admin/desktop) says these instead of a user agent
     os: str(o.os, 80),
     hostname: str(o.hostname, 120),
     user: str(o.user, 80),
   };
 };
-/** What a pairing is: the Chrome extension, or the Spiridus Desktop app (a whole computer). */
+/** What a pairing is: the Chrome extension, or the Spiridush Desktop app (a whole computer). */
 const KINDS = new Set(["chrome", "desktop"]);
 /** A desktop's state as it reports it (its displays, what it may do), kept small. */
 const cleanState = (v) => {
@@ -225,8 +225,8 @@ export function handleBrowserConnection(ws, ip) {
         try {
           ({ rows } = await db().query("select id, name, kind from browser_links where token_hash = $1 and revoked_at is null", [sha256(msg.token)]));
         } catch {
-          // Not 4401: that makes the extension forget its token, and this is only Spiridus having a moment.
-          return refuse(1011, "Spiridus couldn't check the pairing just now");
+          // Not 4401: that makes the extension forget its token, and this is only Spiridush having a moment.
+          return refuse(1011, "Spiridush couldn't check the pairing just now");
         }
         if (!rows[0]) return refuse(4401, "unknown or revoked pairing: pair this browser again");
         db().query("update browser_links set info = $2 where id = $1", [rows[0].id, info]).catch(() => {});
@@ -244,7 +244,7 @@ export function handleBrowserConnection(ws, ip) {
         if (!entry) {
           tries.tries++;
           claimTries.set(ip, tries);
-          return refuse(4401, "wrong or expired code: make a new one on Spiridus's Browsers page");
+          return refuse(4401, "wrong or expired code: make a new one on Spiridush's Browsers page");
         }
         codes.delete(code);
         const info = cleanInfo(msg.info);
@@ -296,7 +296,7 @@ export function handleBrowserConnection(ws, ip) {
   };
 
   // A failed query must not become an unhandled rejection: that would take the whole server down.
-  ws.on("message", (raw) => onMessage(raw).catch(() => ws.close(1011, "Spiridus had an error")));
+  ws.on("message", (raw) => onMessage(raw).catch(() => ws.close(1011, "Spiridush had an error")));
 
   ws.on("close", () => {
     clearTimeout(helloTimer);

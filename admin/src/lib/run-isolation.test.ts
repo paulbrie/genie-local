@@ -41,7 +41,7 @@ describe("scopeArgs", () => {
       "--scope",
       "--collect",
       "--unit=spiridus-a-dev-1.scope",
-      "--description=Spiridus spiridus-a-dev-1.scope",
+      "--description=Spiridush spiridus-a-dev-1.scope",
       "-p",
       "OOMPolicy=kill",
       "--",

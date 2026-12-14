@@ -34,7 +34,7 @@ describe("a finding as a ticket", () => {
   it("finds the marker again in a ticket's description, and nothing in others", () => {
     const t = findingTicket(review, finding);
     assert.deepEqual(markerKeys(t.description), [findingKey(finding)]);
-    assert.deepEqual(markerKeys("(From Spiridus's Vercel tab, issue #3.)"), []);
+    assert.deepEqual(markerKeys("(From Spiridush's Vercel tab, issue #3.)"), []);
     assert.deepEqual(markerKeys(null), []);
   });
 

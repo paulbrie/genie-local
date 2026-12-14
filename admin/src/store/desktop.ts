@@ -175,7 +175,7 @@ export function openInFiles(dir: string, push: (href: string) => void) {
   focusWin(LIVE_ID);
 }
 
-/** Every pop-up minimized, the live one too (the Spiridus menu's "Show Home"). */
+/** Every pop-up minimized, the live one too (the Spiridush menu's "Show Home"). */
 export function minimizeAll() {
   const list = frames.getValue();
   const live = liveWin.getValue();
@@ -235,7 +235,7 @@ export function hydrateDesk(apps: readonly string[], here: string) {
   loadDesk(apps);
 }
 
-/** A widget: open, folded to its header, or off (the Spiridus menu brings it back). */
+/** A widget: open, folded to its header, or off (the Spiridush menu brings it back). */
 export function setWidgetMode(id: WidgetId, mode: WidgetMode) {
   // (a widget off at first remembers "open"; one on at first remembers nothing for it)
   patchWidget(id, { mode: mode === "open" && !WIDGETS_OFF.has(id) ? undefined : mode });

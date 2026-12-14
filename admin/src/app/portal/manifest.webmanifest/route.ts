@@ -6,7 +6,7 @@ import { BASE_PATH } from "@/lib/config";
 export function GET() {
   return NextResponse.json(
     {
-      name: "Spiridus Portal",
+      name: "Spiridush Portal",
       short_name: "Portal",
       description: "Ask for changes to your project and follow them.",
       start_url: `${BASE_PATH}/portal`,

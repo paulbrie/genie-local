@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * MCP server (stdio) that lets a Claude Code session, or any MCP client, drive
- * the tabs people share with Spiridus through the Spiridus Bridge extension
+ * the tabs people share with Spiridush through the Spiridush Bridge extension
  * (Remote Control, /remote-control): list browsers and tabs, open and navigate, read a page (its
  * interactive elements with refs, its text, a screenshot), click, type, press
  * keys, scroll, run JavaScript, any DevTools command, and read the console.
@@ -31,7 +31,7 @@ function fromEnvFile(name) {
 }
 
 const KEY = process.env.BROWSERS_API_KEY || fromEnvFile("BROWSERS_API_KEY");
-// The name on the cursor people see in the tab (the extension's overlay): BROWSERS_AGENT, else the Spiridus terminal
+// The name on the cursor people see in the tab (the extension's overlay): BROWSERS_AGENT, else the Spiridush terminal
 // this runs in (its tmux session, "admin-<name>"), else "Claude".
 function terminalName() {
   if (!process.env.TMUX) return "";
@@ -81,7 +81,7 @@ async function browserId(a) {
   const { browsers } = await api("");
   const online = browsers.filter((b) => b.online && b.kind !== "desktop");
   if (online.length === 1) return (lastBrowser = online[0].id);
-  if (!online.length) throw new Error("no browser is connected: pair one on Spiridus's Remote Control page and keep Chrome open");
+  if (!online.length) throw new Error("no browser is connected: pair one on Spiridush's Remote Control page and keep Chrome open");
   throw new Error(`${online.length} browsers are connected (${online.map((b) => `${b.id} ${b.name}`).join(", ")}): pass browser`);
 }
 
@@ -93,7 +93,7 @@ async function computerId(a) {
   const { browsers } = await api("");
   const online = browsers.filter((b) => b.online && b.kind === "desktop");
   if (online.length === 1) return (lastComputer = online[0].id);
-  if (!online.length) throw new Error("no computer is connected: someone installs Spiridus Desktop and pairs it on Spiridus's Remote Control page");
+  if (!online.length) throw new Error("no computer is connected: someone installs Spiridush Desktop and pairs it on Spiridush's Remote Control page");
   throw new Error(`${online.length} computers are connected (${online.map((b) => `${b.id} ${b.name}`).join(", ")}): pass computer`);
 }
 
@@ -123,7 +123,7 @@ const computerArg = { computer: { type: "number", description: "computer id (bro
 const pointArgs = { ...computerArg, display: { type: "number", description: "display id; default: the one of your last screenshot" }, x: { type: "number" }, y: { type: "number" } };
 /** per computer and display: the display's points per pixel of the last screenshot of it */
 const shots = new Map();
-/** x, y (and toX, toY) from screenshot pixels to the display's points, as Spiridus Desktop takes them */
+/** x, y (and toX, toY) from screenshot pixels to the display's points, as Spiridush Desktop takes them */
 async function points(a) {
   const id = await computerId(a);
   const display = a.display ?? shots.get(`${id}:main`);
@@ -136,11 +136,11 @@ async function points(a) {
 const TOOLS = [
   {
     name: "browsers_list",
-    description: "The browsers (the Spiridus Bridge extension) and computers (Spiridus Desktop) paired with Spiridus: which are connected, the tabs each browser shares, each computer's displays.",
+    description: "The browsers (the Spiridush Bridge extension) and computers (Spiridush Desktop) paired with Spiridush: which are connected, the tabs each browser shares, each computer's displays.",
     inputSchema: obj({}),
     run: async () => {
       const { browsers } = await api("");
-      if (!browsers.length) return text("No browser paired: someone pairs one on Spiridus's Remote Control page.");
+      if (!browsers.length) return text("No browser paired: someone pairs one on Spiridush's Remote Control page.");
       return text(
         browsers
           .map((b) =>
@@ -149,7 +149,7 @@ const TOOLS = [
                   .concat((b.state?.displays ?? []).map((d) => `   display ${d.id}${d.primary ? " (main)" : ""}: ${d.width}×${d.height} points`))
                   .join("\n")
               : [`#${b.id} ${b.name} — ${b.online ? "connected" : "offline"}${b.online && b.unsharedTabs ? ` (${b.unsharedTabs} tabs not shared)` : ""}`]
-                  .concat(b.tabs.map((t) => `   tab ${t.id}${t.active ? " (active)" : ""}${t.opened ? " (opened by Spiridus)" : ""}: ${t.title} — ${t.url}`))
+                  .concat(b.tabs.map((t) => `   tab ${t.id}${t.active ? " (active)" : ""}${t.opened ? " (opened by Spiridush)" : ""}: ${t.title} — ${t.url}`))
                   .join("\n"),
           )
           .join("\n"),
@@ -158,7 +158,7 @@ const TOOLS = [
   },
   {
     name: "browser_open",
-    description: "Open a new tab in the person's browser at an http(s) URL (it's shared with you, marked as opened by Spiridus); waits for it to load.",
+    description: "Open a new tab in the person's browser at an http(s) URL (it's shared with you, marked as opened by Spiridush); waits for it to load.",
     inputSchema: obj({ ...browserArg, url: { type: "string" }, active: { type: "boolean", description: "bring it to the front (default true)" } }, ["url"]),
     run: async (a) => text(await cmd("open", a)),
   },
@@ -269,7 +269,7 @@ const TOOLS = [
     },
   },
 
-  // ------------------------------------------------ computers (Spiridus Desktop, admin/desktop)
+  // ------------------------------------------------ computers (Spiridush Desktop, admin/desktop)
   {
     name: "desktop_screenshot",
     description: "A screenshot of a paired computer's display. x, y for desktop_click and the like are pixels of this picture (converted for you); its size is said with it.",

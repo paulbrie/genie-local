@@ -28,7 +28,7 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-// The Spiridus wordmark face (SemiBold only: it sets just "spiridus").
+// The Spiridush wordmark face (SemiBold only: it sets just "spiridush").
 const fredoka = Fredoka({
   variable: "--font-fredoka",
   subsets: ["latin"],

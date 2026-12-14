@@ -1,11 +1,11 @@
 /**
- * Spiridus Bridge, in the page (a content script on every http(s) page; the background is background.js).
+ * Spiridush Bridge, in the page (a content script on every http(s) page; the background is background.js).
  *
  * Two things, drawn in a closed shadow root so the page can neither style nor read them:
- *  - In a tab shared with Spiridus, what Spiridus does there: its cursor gliding to where it clicks, types or scrolls,
+ *  - In a tab shared with Spiridush, what Spiridush does there: its cursor gliding to where it clicks, types or scrolls,
  *    with who it is and what it does; a line at the bottom with the last thing it did; a glow round the window and a
  *    badge while it is at work.
- *  - While this browser is paired, a chat bubble: talk to any of Spiridus's terminals (what you write is typed into it
+ *  - While this browser is paired, a chat bubble: talk to any of Spiridush's terminals (what you write is typed into it
  *    and submitted; its screen shows live under it), answer what Claude asks there, or start a new talk (a new Claude
  *    terminal, in a project if you pick one). "Include this page" tells the terminal which tab you said it from, so its
  *    agent can work in it with the browsers MCP tools.
@@ -33,7 +33,7 @@
   const ask = (msg) => chrome.runtime.sendMessage(msg).catch((e) => ({ ok: false, error: e?.message ?? String(e) }));
   const api = async (method, path, opts = {}) => {
     const r = await ask({ kind: "ext-api", method, path, ...opts });
-    if (!r?.ok) throw new Error(r?.error ?? "Spiridus didn't answer");
+    if (!r?.ok) throw new Error(r?.error ?? "Spiridush didn't answer");
     return r.data;
   };
 
@@ -107,15 +107,15 @@
 <div class="cursor"><svg viewBox="0 0 20 20"><path d="M2 2 L17 9 L10 11 L8 18 Z" fill="#7c3aed" stroke="white" stroke-width="1.5"/></svg><span class="tag"></span></div>
 <div class="trace"></div>
 <div class="badge hidden">${WISP}<span></span></div>
-<button class="bubble hidden" title="Talk to Spiridus">${WISP}</button>
-<div class="panel hidden" role="dialog" aria-label="Talk to Spiridus">
+<button class="bubble hidden" title="Talk to Spiridush">${WISP}</button>
+<div class="panel hidden" role="dialog" aria-label="Talk to Spiridush">
   <div class="head">${WISP}<select class="pick"></select><button class="x refresh" title="Refresh the list">↻</button><button class="x close" title="Close">×</button></div>
   <div class="status hidden"><i></i><span></span></div>
   <pre class="screen hidden"></pre>
   <div class="new hidden">
     <label>Project (the new terminal starts in it)<select class="project"></select></label>
     <label>Name (optional)<input class="name" placeholder="talk-…" maxlength="64"></label>
-    <div class="note">A new Claude starts in its own terminal with what you write below as its first message. It shows in Spiridus's Terminals like the others.</div>
+    <div class="note">A new Claude starts in its own terminal with what you write below as its first message. It shows in Spiridush's Terminals like the others.</div>
   </div>
   <div class="keys hidden"></div>
   <div class="compose">
@@ -140,8 +140,8 @@
   let state = { paired: false, connected: false, shared: false, bubble: "all", server: "" };
   function applyState(s) {
     state = { ...state, ...s };
-    const onSpiridus = state.server && location.href.startsWith(state.server);
-    const showBubble = state.paired && !onSpiridus && (state.bubble === "all" || (state.bubble === "shared" && state.shared));
+    const onSpiridush = state.server && location.href.startsWith(state.server);
+    const showBubble = state.paired && !onSpiridush && (state.bubble === "all" || (state.bubble === "shared" && state.shared));
     el.bubble.classList.toggle("hidden", !showBubble);
     if (!showBubble) el.panel.classList.add("hidden");
     renderBadge();
@@ -151,21 +151,21 @@
     if (document.visibilityState === "visible") ask({ kind: "overlay-hello" }).then((s) => s && s.kind === "overlay-state" && applyState(s));
   });
 
-  // ---------------------------------------------------------------- what Spiridus does here
+  // ---------------------------------------------------------------- what Spiridush does here
 
-  let lastAction = 0, actor = "Spiridus", traceTimer, workTimer;
+  let lastAction = 0, actor = "Spiridush", traceTimer, workTimer;
   function renderBadge() {
     const working = Date.now() - lastAction < 6000;
     const show = state.shared && state.connected;
     el.badge.classList.toggle("hidden", !show);
     el.badge.classList.toggle("idle", !working);
-    el.badgeText.textContent = working ? `${actor} is working here` : "Shared with Spiridus";
+    el.badgeText.textContent = working ? `${actor} is working here` : "Shared with Spiridush";
     el.glow.classList.toggle("on", show && working);
     if (!working) el.cursor.classList.remove("on");
   }
   function onAction(m) {
     lastAction = Date.now();
-    actor = m.by || "Spiridus";
+    actor = m.by || "Spiridush";
     el.tag.textContent = `${actor} · ${m.what}`;
     if (typeof m.x === "number" && typeof m.y === "number") {
       el.cursor.style.transform = `translate(${m.x - 2}px, ${m.y - 2}px)`;

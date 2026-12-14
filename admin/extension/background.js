@@ -1,8 +1,8 @@
 /**
- * Spiridus Bridge, the service worker. It keeps one WebSocket open to Spiridus
+ * Spiridush Bridge, the service worker. It keeps one WebSocket open to Spiridush
  * (<server>/browser-ws, see admin/server/browser-bridge.mjs) and runs the
- * commands Spiridus sends in the tabs its user shared from the popup, or that
- * Spiridus opened itself. Control goes through chrome.debugger (the DevTools
+ * commands Spiridush sends in the tabs its user shared from the popup, or that
+ * Spiridush opened itself. Control goes through chrome.debugger (the DevTools
  * protocol), so clicks and keys are real input events, and `cdp` passes any
  * DevTools command straight through. Chrome shows its "being debugged" bar on
  * the tabs being controlled; cancelling it unshares the tab.
@@ -10,7 +10,7 @@
  * Commands ({type, args}; `tabId` defaults to the only shared tab, else the
  * focused window's active tab when it's shared):
  *   tabs                                  the shared tabs
- *   open {url, active?}                   a new tab (shared, marked as opened by Spiridus)
+ *   open {url, active?}                   a new tab (shared, marked as opened by Spiridush)
  *   close | activate | reload | back | forward {tabId}
  *   navigate {tabId, url}                 waits for the load (up to 20 s)
  *   screenshot {tabId, format?, quality?, fullPage?}  data URL + the CSS viewport it shows
@@ -172,7 +172,7 @@ async function onMessage(sock, raw) {
       lastError = msg.reason;
       return;
     case "revoked":
-      lastError = "unpaired from Spiridus";
+      lastError = "unpaired from Spiridush";
       return;
     case "cmd": {
       let reply;
@@ -205,7 +205,7 @@ async function pair(serverRaw, code, name) {
 }
 
 async function unpair() {
-  send({ t: "unpair" }); // Spiridus revokes the pairing too
+  send({ t: "unpair" }); // Spiridush revokes the pairing too
   if (ws) {
     ws.onclose = null;
     ws.close();
@@ -316,7 +316,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   reportTabs();
 });
 
-// ------------------------------------------------------------------ events to Spiridus
+// ------------------------------------------------------------------ events to Spiridush
 
 const buckets = new Map();
 /** At most ~30 events a second per tab, so a chatty console can't flood the socket. */
@@ -373,7 +373,7 @@ chrome.debugger.onDetach.addListener(async (src, reason) => {
 // ------------------------------------------------------------------ debugger
 
 async function ensureAttached(tabId) {
-  if (!isShared(tabId)) throw new Error(`tab ${tabId} isn't shared with Spiridus: share it from the extension's popup`);
+  if (!isShared(tabId)) throw new Error(`tab ${tabId} isn't shared with Spiridush: share it from the extension's popup`);
   if (attached.has(tabId)) return;
   const tab = await chrome.tabs.get(tabId);
   if (RESTRICTED.test(tab.url ?? "")) throw new Error(`Chrome doesn't let extensions control ${tab.url}`);
@@ -623,7 +623,7 @@ async function defaultTab() {
   if (tabs.length === 1) return tabs[0].id;
   const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (active && isShared(active.id)) return active.id;
-  if (!tabs.length) throw new Error("no tab is shared with Spiridus: share one from the extension's popup, or open one");
+  if (!tabs.length) throw new Error("no tab is shared with Spiridush: share one from the extension's popup, or open one");
   throw new Error(`${tabs.length} tabs are shared: say which (tabId)`);
 }
 
@@ -645,9 +645,9 @@ async function ensureOverlay(tabId) {
   }
 }
 
-/** What Spiridus is doing, shown in the tab: its cursor glides to `at` with a few words. */
+/** What Spiridush is doing, shown in the tab: its cursor glides to `at` with a few words. */
 function show(tabId, a, what, at) {
-  const by = typeof a.by === "string" && a.by.trim() ? a.by.trim().slice(0, 40) : "Spiridus";
+  const by = typeof a.by === "string" && a.by.trim() ? a.by.trim().slice(0, 40) : "Spiridush";
   const msg = { kind: "action", by, what, x: at?.x, y: at?.y };
   chrome.tabs.sendMessage(tabId, msg).catch(async () => {
     if (await ensureOverlay(tabId)) chrome.tabs.sendMessage(tabId, msg).catch(() => {});
@@ -676,12 +676,12 @@ async function pushOverlay(tabId) {
   for (const t of tabs) chrome.tabs.sendMessage(t.id, await overlayState(t.id)).catch(() => {});
 }
 
-/** The chat bubble's calls to Spiridus, made here with the pairing token (the page never sees it). Only these. */
+/** The chat bubble's calls to Spiridush, made here with the pairing token (the page never sees it). Only these. */
 const EXT_API = new Set(["GET terminals", "GET screen", "POST talk", "POST key"]);
 async function extApi({ method, path, query, body }) {
   if (!EXT_API.has(`${method} ${path}`)) throw new Error(`not allowed: ${method} ${path}`);
   const s = await settings();
-  if (!s.token || !s.server) throw new Error("this browser isn't paired with Spiridus");
+  if (!s.token || !s.server) throw new Error("this browser isn't paired with Spiridush");
   const qs = query ? `?${new URLSearchParams(query)}` : "";
   const res = await fetch(`${s.server}/api/browsers/ext/${path}${qs}`, {
     method,
@@ -705,7 +705,7 @@ async function run(type, a) {
   }
 
   const tabId = Number(a.tabId) || (await defaultTab());
-  if (!isShared(tabId)) throw new Error(`tab ${tabId} isn't shared with Spiridus`);
+  if (!isShared(tabId)) throw new Error(`tab ${tabId} isn't shared with Spiridush`);
 
   switch (type) {
     case "close":

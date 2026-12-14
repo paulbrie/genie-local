@@ -279,7 +279,7 @@ export async function ticketFromIssue(projectId: number, slug: string, id: numbe
     lines.push("", "Recent occurrences:");
     for (const r of recent) lines.push(`- ${r.at ? when(new Date(r.at)) : ""} ${r.method ?? ""} ${r.path ?? ""} ${r.status ?? ""}`.replace(/\s+/g, " ").trim());
   }
-  lines.push("", `(From Spiridus's Vercel tab, issue #${i.id}.)`);
+  lines.push("", `(From Spiridush's Vercel tab, issue #${i.id}.)`);
   const title = `${i.level === "warning" ? "Production warning" : i.kind === "build" ? "Build" : "Production error"}: ${i.title}`.slice(0, 200);
   const taskId = await addTask(projectId, title.replace(/^Build: Production build failed/, "Production build failed"), lines.filter((l, k, a) => l !== "" || a[k - 1] !== "").join("\n"));
   await db.update(vercelIssues).set({ taskId }).where(eq(vercelIssues.id, i.id));

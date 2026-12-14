@@ -15,9 +15,9 @@ export function findingKey(f: Pick<Finding, "file" | "title">): string {
 }
 
 /** The line a finding's ticket ends with, which is how it's found again. */
-export const ticketMarker = (resultId: string, key: string) => `(From Spiridus's review before push ${resultId}, finding ${key}.)`;
+export const ticketMarker = (resultId: string, key: string) => `(From Spiridush's review before push ${resultId}, finding ${key}.)`;
 
-const MARKER_RE = /\(From Spiridus's review before push [\w-]+, finding ([0-9a-f]{8})\.\)/g;
+const MARKER_RE = /\(From Spiridush's review before push [\w-]+, finding ([0-9a-f]{8})\.\)/g;
 
 /** The findings a ticket's description is for (their keys). */
 export function markerKeys(description: string | null | undefined): string[] {

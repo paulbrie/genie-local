@@ -7,7 +7,7 @@ import { Bot, ChevronDown, LogOut, MemoryStick, PanelLeftClose, PanelLeftOpen, F
 import { useSubject } from "subjecto/react";
 
 import { DeskNavLink, DeskVsCodeLink } from "@/components/desktop/desktop";
-import { SpiridusMenu } from "@/components/desktop/desktop-menu";
+import { SpiridushMenu } from "@/components/desktop/desktop-menu";
 import { fmtTokens, memoryTitle, shortBytes, termLabel, TermDot } from "@/components/nav-status";
 import { isActive, NAV, NAV_HREFS, type NavItem } from "@/components/nav-items";
 import { NewProjectDialog } from "@/components/new-project-dialog";
@@ -43,8 +43,8 @@ const SideContext = createContext<Side>({ size: SIDEBAR_ICON.default, sub: {}, o
 /**
  * Collapsible left navigation rail. Holds every top-level route plus the global
  * theme + logout controls. Collapsed/expanded state persists in localStorage.
- * Its header is the Spiridus lockup (the wisp alone on the rail), which opens
- * the Spiridus menu (desktop-menu.tsx), and the collapse toggle. Settings →
+ * Its header is the Spiridush lockup (the wisp alone on the rail), which opens
+ * the Spiridush menu (desktop-menu.tsx), and the collapse toggle. Settings →
  * General picks which items it shows (desk.hiddenNav, this browser's: Home and
  * Settings always) and its size; an item's right-click hides it too. Lit is the
  * page inline (Home at "/", or while the page floats over it, live), a dot by
@@ -152,7 +152,7 @@ export function AppSidebar() {
         />
       )}
       <aside
-        // (as wide as its icons need; a layer over the content area's, so the Spiridus menu, wider than the rail, shows
+        // (as wide as its icons need; a layer over the content area's, so the Spiridush menu, wider than the rail, shows
         // whole over it)
         style={{ "--side-w": `${sidebarWidth(size, rail)}px` } as React.CSSProperties}
         className={`fixed inset-y-0 left-0 z-50 flex h-screen w-60 shrink-0 flex-col border-r bg-background/95 transition-transform duration-200 md:static md:z-40 md:w-(--side-w) md:transition-[width] ${
@@ -160,8 +160,8 @@ export function AppSidebar() {
         }`}
       >
         <div className={`flex h-10 shrink-0 items-center gap-2 border-b ${rail ? "justify-center px-2" : "px-3"}`}>
-          {/* The Spiridus lockup (the wisp alone on the rail), opening the Spiridus menu. */}
-          <SpiridusMenu rail={rail} onPick={closeMobile} />
+          {/* The Spiridush lockup (the wisp alone on the rail), opening the Spiridush menu. */}
+          <SpiridushMenu rail={rail} onPick={closeMobile} />
           {/* Collapse toggle — not on the phone's drawer (on the rail, the footer's expands). */}
           <button
             onClick={toggle}

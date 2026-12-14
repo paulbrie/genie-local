@@ -320,7 +320,7 @@ export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime }: 
       <section className="space-y-2">
         <h2 className="text-sm font-semibold">Chrome side panel</h2>
         <p className="text-sm text-muted-foreground">
-          The portal works in any browser, and Chrome can install it as an app (its address bar&apos;s Install button). The Spiridus Portal extension
+          The portal works in any browser, and Chrome can install it as an app (its address bar&apos;s Install button). The Spiridush Portal extension
           puts it in Chrome&apos;s side panel and adds the page the person is on (address and screenshot) to a request. Until it is in the Chrome Web
           Store, it loads from chrome://extensions with Developer mode on (Load unpacked): fine for you, not for a non-technical user.
         </p>

@@ -12,7 +12,7 @@ import { useScrollActivity } from "@/lib/use-scroll-activity";
 import { openTerminalsIn } from "@/store/terminals";
 
 /**
- * The app's frame around every page: the sidebar at the left, the whole height (the Spiridus menu on its logo), the
+ * The app's frame around every page: the sidebar at the left, the whole height (the Spiridush menu on its logo), the
  * top bar beside it, and under that the content area (Workspace: the page inline, Home, the pop-ups). The login page
  * has none of it.
  */

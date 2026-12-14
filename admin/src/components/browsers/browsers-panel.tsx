@@ -26,14 +26,14 @@ import { cn } from "@/lib/utils";
 import { DesktopControl } from "@/components/browsers/desktop-control";
 import type { DesktopState } from "@/lib/browsers/db";
 
-// Spiridus Desktop's builds (admin/desktop, .github/workflows/desktop.yml): the latest, unsigned
+// Spiridush Desktop's builds (admin/desktop, .github/workflows/desktop.yml): the latest, unsigned
 const DESKTOP_RELEASE = "https://github.com/paulbrie/genie-local/releases/download/desktop-latest";
 const DESKTOP_DOWNLOADS = [
-  { label: "macOS (Apple Silicon)", file: "Spiridus-Desktop-macos-arm64.dmg" },
-  { label: "macOS (Intel)", file: "Spiridus-Desktop-macos-x64.dmg" },
-  { label: "Windows", file: "Spiridus-Desktop-windows-x64-setup.exe" },
-  { label: "Linux (AppImage)", file: "Spiridus-Desktop-linux-x64.AppImage" },
-  { label: "Linux (Debian, Ubuntu)", file: "Spiridus-Desktop-linux-x64.deb" },
+  { label: "macOS (Apple Silicon)", file: "Spiridush-Desktop-macos-arm64.dmg" },
+  { label: "macOS (Intel)", file: "Spiridush-Desktop-macos-x64.dmg" },
+  { label: "Windows", file: "Spiridush-Desktop-windows-x64-setup.exe" },
+  { label: "Linux (AppImage)", file: "Spiridush-Desktop-linux-x64.AppImage" },
+  { label: "Linux (Debian, Ubuntu)", file: "Spiridush-Desktop-linux-x64.deb" },
 ];
 
 type Tab = { id: number; windowId: number; url: string; title: string; active: boolean; opened?: boolean; attached?: boolean };
@@ -75,7 +75,7 @@ const browserLabel = (ua?: string) => {
   return [name, os].filter(Boolean).join(" · ");
 };
 
-/** Pair browsers with the Spiridus Bridge extension, and drive the tabs they share. */
+/** Pair browsers with the Spiridush Bridge extension, and drive the tabs they share. */
 export function BrowsersPanel() {
   const [browsers, setBrowsers] = useState<Browser[] | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -160,7 +160,7 @@ export function BrowsersPanel() {
         </a>
         <details className="relative">
           <summary className={cn(buttonVariants({ variant: "outline" }), "cursor-pointer list-none")}>
-            <Monitor /> Spiridus Desktop
+            <Monitor /> Spiridush Desktop
           </summary>
           <div className="absolute z-10 mt-1 flex w-72 flex-col gap-1 rounded-lg border bg-background p-2 text-sm shadow-lg">
             {DESKTOP_DOWNLOADS.map((d) => (
@@ -190,7 +190,7 @@ export function BrowsersPanel() {
               </Button>
             </div>
             <p className="mt-2 text-muted-foreground">
-              <b>A computer</b>: open Spiridus Desktop, type this address and code:{" "}
+              <b>A computer</b>: open Spiridush Desktop, type this address and code:{" "}
               <span className="font-mono">{typeof window !== "undefined" ? `${location.origin}${BASE_PATH}` : ""}</span>
             </p>
             <p className="mt-1 text-muted-foreground"><b>Chrome</b>:</p>
@@ -201,7 +201,7 @@ export function BrowsersPanel() {
                 <b>Load unpacked</b> and pick the <span className="font-mono">spiridus-bridge</span> folder.
               </li>
               <li>Click the extension&apos;s icon, type this code and a name for the browser, then Pair.</li>
-              <li>Share a tab from the same popup (or every tab); Spiridus can then see and drive it.</li>
+              <li>Share a tab from the same popup (or every tab); Spiridush can then see and drive it.</li>
             </ol>
           </div>
         )}
@@ -257,7 +257,7 @@ export function BrowsersPanel() {
           ) : !browser.online ? (
             <p className="text-sm text-muted-foreground">
               {browser.kind === "desktop"
-                ? `${browser.name} isn't connected: it's off or asleep, nobody is logged in, or Spiridus Desktop was quit or unpaired.`
+                ? `${browser.name} isn't connected: it's off or asleep, nobody is logged in, or Spiridush Desktop was quit or unpaired.`
                 : `${browser.name} isn't connected: Chrome is closed, or its extension was removed or unpaired.`}
             </p>
           ) : browser.kind === "desktop" ? (

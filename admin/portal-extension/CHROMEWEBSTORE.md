@@ -1,25 +1,25 @@
-# Spiridus Portal: Chrome Web Store listing
+# Spiridush Portal: Chrome Web Store listing
 
 Last updated: 2026-12-08. Status: not submitted. Everything the Developer Dashboard asks for, to copy from.
 
 ## Listing
 
-- **Name:** Spiridus Portal
+- **Name:** Spiridush Portal
 - **Summary (132 max):** Your project's requests in Chrome's side panel: ask for a change with the page you're on attached, and follow it.
 - **Category:** Workflow & Planning
 - **Language:** English
 - **Description:**
-  Spiridus Portal puts your project's requests next to the page you're looking at.
+  Spiridush Portal puts your project's requests next to the page you're looking at.
   - Open the side panel and paste the invitation link the project's owner sent you.
   - See what has been asked for and where each request stands: Requested, Being built, Done.
   - Ask for a change in a few words. "Attach this page" adds the address of the tab you're on and a screenshot of it, so nobody has to ask "where did you see that?".
   - Follow the conversation on each request and answer questions.
   - Ask questions about the project in plain language.
-  You need an invitation link from the owner of a project on a Spiridus server. Without one the extension does nothing.
+  You need an invitation link from the owner of a project on a Spiridush server. Without one the extension does nothing.
 
 ## Single purpose
 
-Show a Spiridus project's portal in the side panel and attach the current tab (address, title, screenshot) to a new request, when the user asks.
+Show a Spiridush project's portal in the side panel and attach the current tab (address, title, screenshot) to a new request, when the user asks.
 
 ## Permissions justification
 
@@ -35,13 +35,13 @@ Show a Spiridus project's portal in the side panel and attach the current tab (a
 ## Privacy and data use
 
 - **Collected:** on "Attach this page" only: the active tab's address, title and a screenshot of what is visible (web history / website content). The invitation token (authentication information), stored locally.
-- **Sent to:** the Spiridus server named in the user's invitation link, and nowhere else. No analytics, no third parties.
+- **Sent to:** the Spiridush server named in the user's invitation link, and nowhere else. No analytics, no third parties.
 - **Not sold, not used for anything but the request the user is filing.**
 - **Privacy policy URL:** to be published by the server's owner (TODO before submitting).
 
 ## Assets to prepare
 
-- Icon 128×128: `icon128.png` (shared with Spiridus Bridge; a distinct one would be better).
+- Icon 128×128: `icon128.png` (shared with Spiridush Bridge; a distinct one would be better).
 - At least one screenshot, 1280×800: the side panel beside a page, with a request being written (TODO).
 
 ## Version history

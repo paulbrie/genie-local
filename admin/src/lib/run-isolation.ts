@@ -59,7 +59,7 @@ export function scopeArgs(unit: string, s: Pick<RunSettings, "memMaxMb" | "cpus"
   const props: string[] = ["-p", "OOMPolicy=kill"];
   if (s.memMaxMb) props.push("-p", `MemoryMax=${s.memMaxMb}M`, "-p", "MemorySwapMax=0");
   if (s.cpus) props.push("-p", `CPUQuota=${Math.round(s.cpus * 100)}%`);
-  return ["--user", "--scope", "--collect", `--unit=${unit}`, `--description=Spiridus ${unit}`, ...props, "--", ...unshielded(argv)];
+  return ["--user", "--scope", "--collect", `--unit=${unit}`, `--description=Spiridush ${unit}`, ...props, "--", ...unshielded(argv)];
 }
 
 /** The container a run gets ("spiridus-shop-app-dev"): one per app and script. */

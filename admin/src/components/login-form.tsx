@@ -63,7 +63,7 @@ export function LoginForm({ genie, genieError }: { genie: boolean; genieError: s
         <CardHeader className="items-center">
           {/* The stacked lockup: square spaces such as the login screen. */}
           <Lockup size={56} layout="stacked" motion="blink" className="mx-auto py-2" />
-          <CardTitle className="sr-only">Spiridus · sign in</CardTitle>
+          <CardTitle className="sr-only">Spiridush · sign in</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           {genie && (

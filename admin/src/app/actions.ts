@@ -221,7 +221,7 @@ export async function checkProductionAction(slug: string) {
   if (!row) return { error: "no production URL saved" };
   const started = Date.now();
   try {
-    const res = await fetch(row.url, { redirect: "follow", signal: AbortSignal.timeout(15_000), headers: { "User-Agent": "Spiridus production check" } });
+    const res = await fetch(row.url, { redirect: "follow", signal: AbortSignal.timeout(15_000), headers: { "User-Agent": "Spiridush production check" } });
     await res.body?.cancel();
     return { status: res.status, ok: res.ok, ms: Date.now() - started, finalUrl: res.url };
   } catch (e) {

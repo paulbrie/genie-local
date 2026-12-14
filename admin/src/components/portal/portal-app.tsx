@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 // The project portal's page (/portal): what someone outside the server sees of a project. Requests (the project's
 // tickets, in plain words) and a chat about the project, all through /api/portal with the token of their invitation
 // link. Someone on several projects has a link for each: the page keeps every one opened or pasted on the device
-// (src/lib/portal/accounts.ts) and switches between the projects from its header. Inside the Spiridus Portal
+// (src/lib/portal/accounts.ts) and switches between the projects from its header. Inside the Spiridush Portal
 // extension's side panel (admin/portal-extension) it also takes the page the person is on (address, title,
 // screenshot) onto a new request.
 
@@ -244,7 +244,7 @@ function Centered({ children }: { children: React.ReactNode }) {
 function Join({ error, onToken }: { error: string | null; onToken: (t: string) => void }) {
   return (
     <Centered>
-      <LinkForm error={error} onToken={onToken} title="Spiridus Portal" lead="Open the invitation link you were sent, or paste it here." />
+      <LinkForm error={error} onToken={onToken} title="Spiridush Portal" lead="Open the invitation link you were sent, or paste it here." />
     </Centered>
   );
 }
@@ -1124,7 +1124,7 @@ function Progress({ body, live }: { body: string; live: boolean }) {
 }
 
 /**
- * The chat, as a Spiridus bubble at the bottom right of every view: a click opens it in a floating panel, another
+ * The chat, as a Spiridush bubble at the bottom right of every view: a click opens it in a floating panel, another
  * (or its X, or Escape) closes it; the conversation stays while the panel is closed.
  */
 function AskBubble({ api, project }: { api: Api; project: string }) {

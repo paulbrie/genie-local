@@ -214,7 +214,7 @@ export async function ticketFromRailwayIssue(projectId: number, slug: string, id
     lines.push("", "Recent occurrences:");
     for (const r of recent) lines.push(`- ${r.at ? when(new Date(r.at)) : ""} ${r.service ?? ""} ${r.method ?? ""} ${r.path ?? ""} ${r.status ?? ""}`.replace(/\s+/g, " ").trim());
   }
-  lines.push("", `(From Spiridus's Railway tab, issue #${i.id}.)`);
+  lines.push("", `(From Spiridush's Railway tab, issue #${i.id}.)`);
   const title = (i.kind === "runtime" ? `${i.level === "warning" ? "Production warning" : "Production error"}: ${i.title}` : i.title).slice(0, 200);
   const taskId = await addTask(projectId, title, lines.filter((l, k, a) => l !== "" || a[k - 1] !== "").join("\n"));
   await db.update(railwayIssues).set({ taskId }).where(eq(railwayIssues.id, i.id));

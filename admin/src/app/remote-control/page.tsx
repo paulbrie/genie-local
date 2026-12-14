@@ -9,8 +9,8 @@ export default function RemoteControlPage() {
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Remote Control</h1>
         <p className="text-sm text-muted-foreground">
-          Your own Chrome and your computers, driven from here: pair a browser through the Spiridus Bridge extension,
-          or a computer through Spiridus Desktop (macOS, Windows, Linux), then see them live, click and type in them,
+          Your own Chrome and your computers, driven from here: pair a browser through the Spiridush Bridge extension,
+          or a computer through Spiridush Desktop (macOS, Windows, Linux), then see them live, click and type in them,
           run JavaScript or commands, or let an agent do it through <span className="font-mono">/api/browsers</span> (or{" "}
           <span className="font-mono">scripts/browsers-mcp.mjs</span>).
         </p>

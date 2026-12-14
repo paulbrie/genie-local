@@ -12,8 +12,8 @@ export const dynamic = "force-dynamic";
 const EXT_DIR = join(process.cwd(), "extension");
 
 /**
- * The Spiridus Bridge extension as a zip, its config.js pointing at this
- * Spiridus (the address this was downloaded from), ready for chrome://extensions
+ * The Spiridush Bridge extension as a zip, its config.js pointing at this
+ * Spiridush (the address this was downloaded from), ready for chrome://extensions
  * → Developer mode → Load unpacked.
  */
 export async function GET(req: NextRequest) {

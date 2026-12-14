@@ -22,7 +22,7 @@ const POLL_MS = 5000;
 
 /**
  * Slim top bar beside the sidebar: the page's name and its detach icon, live
- * system telemetry, search, "Report a bug or idea". Navigation, the Spiridus menu (on its logo) and the
+ * system telemetry, search, "Report a bug or idea". Navigation, the Spiridush menu (on its logo) and the
  * theme/logout controls live in {@link AppSidebar}.
  */
 export function StatsToolbar() {

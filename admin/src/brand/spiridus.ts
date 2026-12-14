@@ -1,6 +1,6 @@
 // Pure, dependency-free: safe for server and client.
 /**
- * Spiridus, the brand (V2, 17 Oct 2026): the wisp mark, its colours and its
+ * Spiridush, the brand (V2, 17 Oct 2026): the wisp mark, its colours and its
  * motion, ported from the brand research project (/opt/project/projects/
  * genie-brand, src/brand/*; the guideline at /projects/genie-brand/v2).
  *

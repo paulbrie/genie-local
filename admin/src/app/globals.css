@@ -9,7 +9,7 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-  /* Spiridus wordmark: Fredoka SemiBold, lowercase (src/brand/spiridus.ts) */
+  /* Spiridush wordmark: Fredoka SemiBold, lowercase (src/brand/spiridus.ts) */
   --font-wordmark: var(--font-fredoka);
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -51,7 +51,7 @@
 }
 
 :root {
-  /* Spiridus logo, monochrome in the admin: the wisp and word in the ink, the
+  /* Spiridush logo, monochrome in the admin: the wisp and word in the ink, the
      eyes in the ground (black on light, white on dark; the eyes follow the body) */
   --wisp-body: var(--foreground);
   --wisp-eyes: var(--background);

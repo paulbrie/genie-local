@@ -1,6 +1,6 @@
 # Project portal: implementation plan
 
-Goal (from the board "Spiridush Chrome Plugin"): **let users manage a project from outside the Spiridus server.**
+Goal (from the board "Spiridush Chrome Plugin"): **let users manage a project from outside the Spiridush server.**
 The users are not technical. Before a dev increment reaches prod, its build is tested so it cannot break prod.
 
 Written 2026-12-08; verified the same day (ticket #475 of genie-local has the findings). Status words used below:
@@ -150,5 +150,5 @@ pill and the audit log), bringing the planning to tickets filed in the admin its
    the owner by default, with a per-project "automatic when green" switch.
 2. "Ready to try" needs somewhere to try it. Dev is never exposed, so either a short-lived preview of the gated
    build behind the invitation token, or drop that status and go straight to Live.
-3. Chrome Web Store account: under which name, and one listing for every Spiridus server (the build already allows it)?
+3. Chrome Web Store account: under which name, and one listing for every Spiridush server (the build already allows it)?
 4. Should chat questions and answers be kept (today only the question goes to the audit log)?

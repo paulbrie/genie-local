@@ -66,7 +66,7 @@ export async function proxy(req: NextRequest) {
       const headers = new Headers(req.headers);
       headers.set(BARE_HEADER, "1");
       const res = NextResponse.next({ request: { headers } });
-      // framed only by this site and by an extension's page (the Spiridus Portal side panel): never by another website
+      // framed only by this site and by an extension's page (the Spiridush Portal side panel): never by another website
       res.headers.set("Content-Security-Policy", "frame-ancestors 'self' chrome-extension:");
       return res;
     }
@@ -99,7 +99,7 @@ export async function proxy(req: NextRequest) {
     return NextResponse.next();
   }
 
-  // And for browsers: agents drive the tabs people share through the Spiridus Bridge extension with BROWSERS_API_KEY.
+  // And for browsers: agents drive the tabs people share through the Spiridush Bridge extension with BROWSERS_API_KEY.
   const browsersKey = process.env.BROWSERS_API_KEY;
   if (
     browsersKey &&

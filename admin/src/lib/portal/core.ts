@@ -1,6 +1,6 @@
 // The project portal's rules, pure (core.test.ts): who may do what, what an outside user is shown, how often they may
 // ask, and how what they send is written onto a ticket. The portal lets people manage a project from outside the
-// Spiridus server: the owner invites them from the project's Access tab (src/lib/portal/db.ts), they use /portal
+// Spiridush server: the owner invites them from the project's Access tab (src/lib/portal/db.ts), they use /portal
 // (and its Chrome side panel, admin/portal-extension), which talks to /api/portal with their token.
 
 export const PORTAL_ROLES = ["read", "ticket", "delegate"] as const;

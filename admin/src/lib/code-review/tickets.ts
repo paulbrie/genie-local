@@ -25,7 +25,7 @@ async function openTickets(projectId: number): Promise<Map<string, number>> {
   const rows = await db
     .select({ id: tasks.id, description: tasks.description })
     .from(tasks)
-    .where(and(eq(tasks.projectId, projectId), ne(tasks.status, "done"), like(tasks.description, "%(From Spiridus's review before push %")));
+    .where(and(eq(tasks.projectId, projectId), ne(tasks.status, "done"), like(tasks.description, "%(From Spiridush's review before push %")));
   const out = new Map<string, number>();
   for (const r of rows) for (const key of markerKeys(r.description)) if (!out.has(key)) out.set(key, r.id);
   return out;

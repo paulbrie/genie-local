@@ -37,7 +37,7 @@ async function command<T = unknown>(id: number, type: string, args: Record<strin
   return r.data as T;
 }
 
-/** A browser key event → Spiridus Desktop's key names ("ctrl+shift+tab", "enter", "f5"). */
+/** A browser key event → Spiridush Desktop's key names ("ctrl+shift+tab", "enter", "f5"). */
 function keyName(e: React.KeyboardEvent): string | null {
   const named: Record<string, string> = {
     Enter: "enter", Tab: "tab", Escape: "esc", Backspace: "backspace", Delete: "delete", ArrowUp: "up", ArrowDown: "down",
@@ -49,13 +49,13 @@ function keyName(e: React.KeyboardEvent): string | null {
   return [...mods, k].join("+");
 }
 
-/** A paired computer (Spiridus Desktop): its screens live, mouse and keyboard, its UI, a shell, files, the clipboard, apps. */
+/** A paired computer (Spiridush Desktop): its screens live, mouse and keyboard, its UI, a shell, files, the clipboard, apps. */
 export function DesktopControl({ id, name, state }: { id: number; name: string; state: DesktopState }) {
   const displays = state.displays ?? [];
   const [display, setDisplay] = useState<number | null>(null);
   const shown = displays.find((d) => d.id === display) ?? displays.find((d) => d.primary) ?? displays[0] ?? null;
   const allow = state.allow ?? {};
-  const run = useCallback(<T,>(type: string, args: Record<string, unknown> = {}, timeoutMs?: number) => command<T>(id, type, { by: "Spiridus", ...args }, timeoutMs), [id]);
+  const run = useCallback(<T,>(type: string, args: Record<string, unknown> = {}, timeoutMs?: number) => command<T>(id, type, { by: "Spiridush", ...args }, timeoutMs), [id]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -67,12 +67,12 @@ export function DesktopControl({ id, name, state }: { id: number; name: string; 
         </span>
         {state.paused && <Badge variant="destructive">paused by its owner</Badge>}
         {state.permissions?.screen === false && (
-          <Badge variant="destructive" title="On the Mac: System Settings → Privacy & Security → Screen Recording → allow Spiridus Desktop, then reopen it">
+          <Badge variant="destructive" title="On the Mac: System Settings → Privacy & Security → Screen Recording → allow Spiridush Desktop, then reopen it">
             can&apos;t see the screen (Screen Recording)
           </Badge>
         )}
         {state.permissions?.accessibility === false && (
-          <Badge variant="destructive" title="On the Mac: System Settings → Privacy & Security → Accessibility → allow Spiridus Desktop">
+          <Badge variant="destructive" title="On the Mac: System Settings → Privacy & Security → Accessibility → allow Spiridush Desktop">
             no mouse/keyboard (Accessibility)
           </Badge>
         )}

@@ -51,7 +51,7 @@ const basePath = process.env.APP_BASE_PATH || "/admin";
 const PTY_PATH = `${basePath}/pty`;
 // Real-time whiteboards (/boards): one socket per open board, ?board=<id>.
 const BOARDS_PATH = `${basePath}/boards-ws`;
-// The Spiridus Bridge Chrome extension (server/browser-bridge.mjs): one socket per paired browser.
+// The Spiridush Bridge Chrome extension (server/browser-bridge.mjs): one socket per paired browser.
 const BROWSER_PATH = `${basePath}/browser-ws`;
 
 // Loopback by default: nginx is the only public entry point (and the only place

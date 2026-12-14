@@ -16,7 +16,7 @@ async function render() {
   $("paired").classList.toggle("hidden", !s.paired);
 
   if (!s.paired) {
-    text($("statusLine"), "Not paired with a Spiridus yet.");
+    text($("statusLine"), "Not paired with a Spiridush yet.");
     if (!formFilled) {
       $("server").value = s.server ?? "";
       formFilled = true;
@@ -40,14 +40,14 @@ async function render() {
     const btn = $("shareBtn");
     btn.disabled = t.restricted || s.shareAll;
     btn.className = t.shared ? "" : "primary";
-    text(btn, t.shared ? "Stop sharing this tab" : "Share this tab with Spiridus");
+    text(btn, t.shared ? "Stop sharing this tab" : "Share this tab with Spiridush");
     btn.onclick = async () => {
       await ask({ kind: "share", tabId: t.id, on: !t.shared });
       render();
     };
     text(
       $("tabNote"),
-      t.restricted ? "Chrome doesn't let extensions control this page." : s.shareAll ? "Every tab is shared." : t.opened ? "Spiridus opened this tab." : "",
+      t.restricted ? "Chrome doesn't let extensions control this page." : s.shareAll ? "Every tab is shared." : t.opened ? "Spiridush opened this tab." : "",
     );
   }
 
@@ -86,7 +86,7 @@ $("pairForm").addEventListener("submit", async (e) => {
   render();
 });
 $("shareAll").addEventListener("change", async (e) => {
-  if (e.target.checked && !confirm("Let Spiridus see and control every tab in this browser?")) {
+  if (e.target.checked && !confirm("Let Spiridush see and control every tab in this browser?")) {
     e.target.checked = false;
     return;
   }

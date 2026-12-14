@@ -10,7 +10,7 @@ import { browserLinks } from "@/db/schema";
 export type ExtLink = { id: number; name: string; kind: string; createdBy: string | null };
 
 /**
- * The paired browser behind a request from the Spiridus Bridge extension
+ * The paired browser behind a request from the Spiridush Bridge extension
  * (`Authorization: Bearer <its pairing token>`), or null. The /api/browsers/ext
  * routes are let through the proxy without a session (proxy-rules.ts) and check
  * this instead: the token is as good as a signed-in session for what they do.

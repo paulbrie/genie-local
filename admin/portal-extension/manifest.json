@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Spiridus Portal",
+  "name": "Spiridush Portal",
   "version": "0.1.0",
   "description": "Your project's requests in Chrome's side panel: ask for a change with the page you're on attached, and follow it.",
   "minimum_chrome_version": "116",
@@ -8,7 +8,7 @@
   "optional_host_permissions": ["<all_urls>"],
   "background": { "service_worker": "sw.js" },
   "action": {
-    "default_title": "Spiridus Portal",
+    "default_title": "Spiridush Portal",
     "default_icon": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png" }
   },
   "side_panel": { "default_path": "panel.html" },

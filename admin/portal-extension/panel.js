@@ -1,5 +1,5 @@
-// Spiridus Portal's side panel: a thin shell around the project portal's page (https://<server>/…/portal), which is
-// served by the Spiridus server and so always its latest. The shell holds no code of the portal: it frames the page
+// Spiridush Portal's side panel: a thin shell around the project portal's page (https://<server>/…/portal), which is
+// served by the Spiridush server and so always its latest. The shell holds no code of the portal: it frames the page
 // and adds the one thing a web page can't see, the tab the person is on (its address, title and a screenshot),
 // when they click "Attach this page".
 //

@@ -2,7 +2,7 @@ import { WISP_BODY, WISP_CSS, WISP_EYES, type WispMotion } from "@/brand/spiridu
 import { cn } from "@/lib/utils";
 
 /**
- * The Spiridus wisp, inline, in the theme's brand colours (--wisp-body /
+ * The Spiridush wisp, inline, in the theme's brand colours (--wisp-body /
  * --wisp-eyes, globals.css: Deep wish + white eyes on light, Wish + Night eyes
  * on dark) and in a motion state. Drawn on the 32-unit grid with room around it
  * for the bob / lean, so it never clips.
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 export function Wisp({
   size = 24,
   motion = "still",
-  title = "Spiridus",
+  title = "Spiridush",
   className,
 }: {
   size?: number;
@@ -52,7 +52,7 @@ export function Wisp({
 }
 
 /**
- * The lockup: the wisp with the wordmark, lowercase "spiridus" in Fredoka
+ * The lockup: the wisp with the wordmark, lowercase "spiridush" in Fredoka
  * SemiBold. Horizontal: the word at 0.9 × the mark's height, ¼ mark apart.
  * Stacked: the word under the mark at half its height.
  */
@@ -83,7 +83,7 @@ export function Lockup({
           letterSpacing: "-0.01em",
         }}
       >
-        spiridus
+        spiridush
       </span>
     </span>
   );

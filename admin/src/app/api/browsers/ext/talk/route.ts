@@ -18,7 +18,7 @@ const schema = z.object({
   name: z.string().trim().min(1).max(64).optional(),
   // the tab it was said from, so the agent knows where "this page" is (and can drive it with the browsers MCP)
   page: z.object({ url: z.string().max(2000), title: z.string().max(300), tabId: z.number().int().optional() }).optional(),
-  // said from Spiridus Desktop's chat, about that computer ("this screen")
+  // said from Spiridush Desktop's chat, about that computer ("this screen")
   computer: z.boolean().optional(),
 });
 
@@ -36,16 +36,16 @@ export async function POST(req: NextRequest) {
 
   // One line: a newline typed into a terminal would submit there and then.
   const said = text.replace(/\s*\n\s*/g, " ");
-  // Only a tab the person shared (or Spiridus opened) can be driven: say which, so the agent doesn't assume it can.
+  // Only a tab the person shared (or Spiridush opened) can be driven: say which, so the agent doesn't assume it can.
   const shared = page?.tabId != null && !!browserBridge()?.get(link.id)?.tabs.some((t) => t.id === page.tabId);
   const reach = shared
     ? "the browsers MCP tools can read and drive that tab"
-    : "that tab is not shared with Spiridus, so the browsers MCP tools can't reach it: ask them to share it from the extension's popup, or open the page in a new tab with browser_open";
+    : "that tab is not shared with Spiridush, so the browsers MCP tools can't reach it: ask them to share it from the extension's popup, or open the page in a new tab with browser_open";
   const where =
     computer && link.kind === "desktop"
-      ? ` (Said from the computer "${link.name}", Spiridus device #${link.id}: the browsers MCP desktop_* tools can see its screen and drive it.)`
+      ? ` (Said from the computer "${link.name}", Spiridush device #${link.id}: the browsers MCP desktop_* tools can see its screen and drive it.)`
       : page
-        ? ` (Said from ${link.name}'s Chrome, tab ${page.tabId ?? "?"}: "${page.title.replace(/\s+/g, " ")}" ${page.url}. It is Spiridus browser #${link.id}: ${reach}.)`
+        ? ` (Said from ${link.name}'s Chrome, tab ${page.tabId ?? "?"}: "${page.title.replace(/\s+/g, " ")}" ${page.url}. It is Spiridush browser #${link.id}: ${reach}.)`
         : "";
   const brief = said + where;
 

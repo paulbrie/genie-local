@@ -4,7 +4,7 @@ import { PortalApp } from "@/components/portal/portal-app";
 import { BASE_PATH } from "@/lib/config";
 
 export const metadata: Metadata = {
-  title: "Spiridus Portal",
+  title: "Spiridush Portal",
   description: "Ask for changes to your project and follow them.",
   manifest: `${BASE_PATH}/portal/manifest.webmanifest`,
   robots: { index: false, follow: false },

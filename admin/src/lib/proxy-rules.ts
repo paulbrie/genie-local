@@ -3,7 +3,7 @@
 // basePath-stripped, as the proxy sees them.
 
 export const GENIE_CALLBACK = "/api/auth/genie/callback";
-/** The Spiridus Bridge extension's own routes: they check its pairing token (src/lib/browsers/ext.ts), not a session. */
+/** The Spiridush Bridge extension's own routes: they check its pairing token (src/lib/browsers/ext.ts), not a session. */
 export const BROWSER_EXT_PREFIX = "/api/browsers/ext/";
 
 /**

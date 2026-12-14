@@ -531,7 +531,7 @@ function ProductionIssues({ get, api, slug }: { get: <T>(q: Record<string, strin
             : collector.error
               ? `Not listening: ${collector.error}`
               : "Starting to listen to production…"}
-        {" "}Vercel keeps no log history its API serves, so this starts from when Spiridus began listening.
+        {" "}Vercel keeps no log history its API serves, so this starts from when Spiridush began listening.
       </p>
       {error && <p className="text-sm text-destructive">{error}</p>}
       {issues && shown.length === 0 && (

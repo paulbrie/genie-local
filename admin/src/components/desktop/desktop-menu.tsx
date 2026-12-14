@@ -20,11 +20,11 @@ export function openSettings(push: (href: string) => void) {
 }
 
 /**
- * The Spiridus menu, from the sidebar's logo (the lockup, the wisp alone on the rail; the wisp shows the agents' state,
+ * The Spiridush menu, from the sidebar's logo (the lockup, the wisp alone on the rail; the wisp shows the agents' state,
  * winks on hover): Settings, Home, the theme, a bug report or idea for the Spiridush team, log out, as a dropdown under it (the widgets are shown or hidden from the
  * wallpaper's right-click and Settings). `onPick`: after an item is picked (the phone's drawer closes).
  */
-export function SpiridusMenu({ rail, onPick }: { rail: boolean; onPick?: () => void }) {
+export function SpiridushMenu({ rail, onPick }: { rail: boolean; onPick?: () => void }) {
   const router = useRouter();
   const { motion, title, wink } = useWispState();
   const { resolvedTheme, setTheme } = useTheme();
@@ -63,7 +63,7 @@ export function SpiridusMenu({ rail, onPick }: { rail: boolean; onPick?: () => v
         onMouseEnter={wink}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Spiridus menu"
+        aria-label="Spiridush menu"
         title={title}
         className={`flex items-center rounded-md transition-colors hover:bg-accent/60 ${rail ? "p-0.5" : "-ml-1 px-1 py-0.5"} ${open ? "bg-accent/60" : ""}`}
       >

@@ -1,6 +1,6 @@
-# Spiridus Portal (Chrome extension)
+# Spiridush Portal (Chrome extension)
 
-A thin shell: Chrome's side panel framing the project portal's page (`/portal` on a Spiridus server), plus one
+A thin shell: Chrome's side panel framing the project portal's page (`/portal` on a Spiridush server), plus one
 button, "Attach this page", which hands the page the active tab's address, title and a screenshot for a new request.
 
 - No code of the portal lives here, and none is fetched: the UI is a web page in an iframe, so it is always the

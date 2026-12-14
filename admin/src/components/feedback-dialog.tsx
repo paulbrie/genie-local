@@ -13,7 +13,7 @@ import { BASE_PATH } from "@/lib/config";
 import { FEEDBACK_BODY_MAX, FEEDBACK_TITLE_MAX, type FeedbackKind } from "@/lib/feedback-core";
 import { feedbackDialog } from "@/store/ui";
 
-/** Opens the dialog (the top bar's icon, the Spiridus menu, ⌘K). */
+/** Opens the dialog (the top bar's icon, the Spiridush menu, ⌘K). */
 export function openFeedback() {
   feedbackDialog.next(true);
 }

@@ -5,27 +5,27 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { browserLinks } from "@/db/schema";
 
-/** A tab the extension shares with Spiridus, as it reports them. */
+/** A tab the extension shares with Spiridush, as it reports them. */
 export type BrowserTab = {
   id: number;
   windowId: number;
   url: string;
   title: string;
   active: boolean;
-  /** Opened by Spiridus (rather than shared by its user). */
+  /** Opened by Spiridush (rather than shared by its user). */
   opened?: boolean;
   /** chrome.debugger is attached to it. */
   attached?: boolean;
 };
 
-/** What Spiridus Desktop reports about its computer (admin/desktop). */
+/** What Spiridush Desktop reports about its computer (admin/desktop). */
 export type DesktopState = {
   displays?: { id: number; name: string; x: number; y: number; width: number; height: number; scale: number; primary: boolean }[];
   os?: string;
   hostname?: string;
   user?: string;
   paused?: boolean;
-  /** what this computer's owner lets Spiridus do here */
+  /** what this computer's owner lets Spiridush do here */
   allow?: { input?: boolean; shell?: boolean; files?: boolean };
   /** what macOS lets the app do (Screen Recording, Accessibility) */
   permissions?: { screen?: boolean; accessibility?: boolean };
