@@ -1,0 +1,1 @@
+ALTER TABLE "browser_links" ADD COLUMN "serves_ollama" boolean DEFAULT false NOT NULL;

@@ -541,7 +541,14 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
     `command(…, onChunk)` passes them on and gives the answer its whole timeout again at each piece).
     `GET|POST /api/browsers/[id]/ollama/[...path]` is that computer's Ollama from here (the path Ollama's own, the
     body streamed as it comes, a refusal a 502): the panel's Local models (the list from its state, a prompt
-    streamed), browsers-mcp's `desktop_models` and `desktop_models_chat`, or any Ollama client pointed at it. Builds: `.github/workflows/desktop.yml` (one job per OS: dmg ×2, nsis, AppImage + deb) → the `desktop-latest` pre-release.
+    streamed), browsers-mcp's `desktop_models` and `desktop_models_chat`, or any Ollama client pointed at it.
+    **This box's own Ollama** (`server/ollama-gateway.mjs`): an HTTP listener on the loopback, port 11434 (Ollama's
+    default; `OLLAMA_GATEWAY=host:port`, or `off`), relaying every call through the hub to the computer marked
+    "Serve as this server's Ollama" (`browser_links.serves_ollama`, one at a time: `setServesOllama`,
+    `PATCH /api/browsers/[id] {servesOllama}`, the panel's checkbox; with none marked, the only connected computer
+    sharing its models), so an agent's curl, the ollama CLI, or an app's ollama client with its default host use
+    that computer's models with no key and no configuration (loopback is the box itself). No computer to serve:
+    a 503 saying why. `GET /api/browsers` says the gateway's address (`ollamaGateway`). Builds: `.github/workflows/desktop.yml` (one job per OS: dmg ×2, nsis, AppImage + deb) → the `desktop-latest` pre-release.
   · `GET /api/browsers/extension` zips `extension/` with `config.js` rewritten to
     the address it was downloaded from; people install it with Load unpacked.
     Editing the extension means a re-download (or a reload of the unpacked folder).

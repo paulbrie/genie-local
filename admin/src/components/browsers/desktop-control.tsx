@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { BASE_PATH } from "@/lib/config";
 import { cn } from "@/lib/utils";
@@ -59,7 +60,23 @@ function keyName(e: React.KeyboardEvent): string | null {
  * A paired computer (Spiridush Desktop): its screens live, mouse and keyboard, its UI, a shell, files, the
  * clipboard, apps; its local models (Ollama) when its owner shares them, and only those when that is all it shares.
  */
-export function DesktopControl({ id, name, state }: { id: number; name: string; state: DesktopState }) {
+export function DesktopControl({
+  id,
+  name,
+  state,
+  servesOllama = false,
+  gateway = "",
+  onChanged,
+}: {
+  id: number;
+  name: string;
+  state: DesktopState;
+  /** its local models are this server's own Ollama (server/ollama-gateway.mjs) */
+  servesOllama?: boolean;
+  /** where that gateway listens on the box ("" when off) */
+  gateway?: string;
+  onChanged?: () => void;
+}) {
   const displays = state.displays ?? [];
   const [display, setDisplay] = useState<number | null>(null);
   const shown = displays.find((d) => d.id === display) ?? displays.find((d) => d.primary) ?? displays[0] ?? null;
@@ -111,7 +128,7 @@ export function DesktopControl({ id, name, state }: { id: number; name: string; 
       </div>
       {!only && shown && <Screen key={shown.id} display={shown} run={run} />}
       <div className="grid gap-3 lg:grid-cols-2">
-        {allow.models && <Models id={id} state={state} />}
+        {allow.models && <Models id={id} state={state} servesOllama={servesOllama} gateway={gateway} onChanged={onChanged} />}
         {!only && (
           <>
             <Shell run={run} />
@@ -130,8 +147,34 @@ export function DesktopControl({ id, name, state }: { id: number; name: string; 
  * (POST /api/browsers/<id>/ollama/api/chat: Ollama's own chat call, an NDJSON line per piece). Agents and tools
  * take the same path: `<admin>/api/browsers/<id>/ollama` is that computer's Ollama.
  */
-function Models({ id, state }: { id: number; state: DesktopState }) {
+function Models({
+  id,
+  state,
+  servesOllama,
+  gateway,
+  onChanged,
+}: {
+  id: number;
+  state: DesktopState;
+  servesOllama: boolean;
+  gateway: string;
+  onChanged?: () => void;
+}) {
   const m = state.models;
+  const [marking, setMarking] = useState(false);
+  const mark = async (on: boolean) => {
+    setMarking(true);
+    try {
+      const res = await fetch(`${API}/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ servesOllama: on }) });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+      toast.success(on ? `${gateway || "the box"}: this server's Ollama is ${state.hostname ?? "this computer"}'s now` : "No longer this server's Ollama");
+      onChanged?.();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setMarking(false);
+    }
+  };
   const list = m?.list ?? [];
   const [model, setModel] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -220,6 +263,14 @@ function Models({ id, state }: { id: number; state: DesktopState }) {
           <div className="truncate font-mono text-[11px] text-muted-foreground" title="Point an Ollama client at this address: it is that computer's Ollama, with your session or the agents' key in front">
             {base}
           </div>
+          {gateway && (
+            <label className="flex items-start gap-2 border-t pt-2 text-xs" title="Anything on this server that speaks Ollama (an agent's curl, the ollama CLI, an app's ollama client with its default host) then uses this computer's models through the box's loopback port, with no key and no configuration; one computer at a time">
+              <Checkbox checked={servesOllama} onCheckedChange={(v) => void mark(!!v)} disabled={marking} className="mt-0.5" />
+              <span>
+                Serve as this server&apos;s Ollama: <span className="font-mono">http://{gateway}</span> on the box is this computer&apos;s Ollama
+              </span>
+            </label>
+          )}
         </>
       )}
     </Panel>

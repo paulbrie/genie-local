@@ -81,6 +81,8 @@ export type BrowserSummary = {
   tabs: BrowserTab[];
   unsharedTabs: number;
   state: DesktopState;
+  /** a computer whose local models stand in for this server's own Ollama (server/ollama-gateway.mjs) */
+  servesOllama: boolean;
 };
 
 /** Every paired (not revoked) browser, connected ones first. */
@@ -107,6 +109,7 @@ export async function listBrowsers(): Promise<BrowserSummary[]> {
         tabs: l?.tabs ?? [],
         unsharedTabs: l?.unsharedTabs ?? 0,
         state: l?.state ?? {},
+        servesOllama: r.servesOllama,
       };
     })
     .sort((a, b) => Number(b.online) - Number(a.online));
@@ -119,6 +122,25 @@ export async function renameBrowser(id: number, name: string): Promise<boolean> 
     .where(and(eq(browserLinks.id, id), isNull(browserLinks.revokedAt)))
     .returning({ id: browserLinks.id });
   return rows.length > 0;
+}
+
+/** Mark a computer as the one whose local models are this server's Ollama (one at a time), or unmark it. */
+export async function setServesOllama(id: number, on: boolean): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    if (on) await tx.update(browserLinks).set({ servesOllama: false }).where(eq(browserLinks.servesOllama, true));
+    const rows = await tx
+      .update(browserLinks)
+      .set({ servesOllama: on })
+      .where(and(eq(browserLinks.id, id), isNull(browserLinks.revokedAt)))
+      .returning({ id: browserLinks.id });
+    return rows.length > 0;
+  });
+}
+
+/** Where this box's Ollama gateway listens (OLLAMA_GATEWAY; "" when off). */
+export function ollamaGateway(): string {
+  const spec = (process.env.OLLAMA_GATEWAY ?? "127.0.0.1:11434").trim();
+  return spec === "off" || spec === "0" ? "" : spec;
 }
 
 /** Unpair: the token stops working and the socket, if any, is dropped. */

@@ -253,6 +253,13 @@
       "when": 1796957420130,
       "tag": "0035_task_discovery",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797274438852,
+      "tag": "0036_browser_links_serves_ollama",
+      "breakpoints": true
     }
   ]
 }

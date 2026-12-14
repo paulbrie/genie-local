@@ -30,6 +30,7 @@ import { WebSocketServer } from "ws";
 import { handlePtyConnection, verifySessionToken, getCookie, reapOrphanedAttaches } from "./server/pty.mjs";
 import { flushBoards, handleBoardConnection } from "./server/boards.mjs";
 import { handleBrowserConnection } from "./server/browser-bridge.mjs";
+import { startOllamaGateway } from "./server/ollama-gateway.mjs";
 import { clientIpOf } from "./src/lib/activity-core.mjs";
 
 // Browser terminals of a previous run of this server are still attached to
@@ -90,6 +91,8 @@ const wss = new WebSocketServer({ noServer: true });
 const boardsWss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 // Screenshots and page HTML come back through it, so frames can be large.
 const browserWss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+// This box's own Ollama (loopback :11434): a paired computer's local models, through the hub (server/ollama-gateway.mjs).
+startOllamaGateway();
 
 // Open terminal and board sockets are re-checked every so often: a session that has expired, or whose person was
 // disabled or removed on the Users page, is closed (4401) rather than kept until the tab goes away.

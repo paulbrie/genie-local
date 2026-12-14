@@ -561,6 +561,9 @@ export const browserLinks = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    // A computer (Spiridush Desktop) whose local models (Ollama) stand in for this server's own, on its loopback
+    // port 11434 (server/ollama-gateway.mjs): one at a time (setServesOllama clears the others).
+    servesOllama: boolean("serves_ollama").notNull().default(false),
   },
   (t) => [uniqueIndex("browser_links_token_hash_key").on(t.tokenHash)],
 );

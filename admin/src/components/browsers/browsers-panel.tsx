@@ -48,6 +48,7 @@ type Browser = {
   online: boolean;
   tabs: Tab[];
   unsharedTabs: number;
+  servesOllama: boolean;
 };
 type Shot = { dataUrl: string; viewport: { width: number; height: number } };
 type Ev = { seq: number; at: number; kind: string; tabId?: number; data?: Record<string, unknown> };
@@ -78,6 +79,8 @@ const browserLabel = (ua?: string) => {
 /** Pair browsers with the Spiridush Bridge extension, and drive the tabs they share. */
 export function BrowsersPanel() {
   const [browsers, setBrowsers] = useState<Browser[] | null>(null);
+  // where this box's own Ollama listens (server/ollama-gateway.mjs), "" when off
+  const [gateway, setGateway] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   const [pickedTab, setTabId] = useState<number | null>(null);
   const [pairing, setPairing] = useState<{ code: string; expiresAt: number } | null>(null);
@@ -89,6 +92,7 @@ export function BrowsersPanel() {
       const json = await res.json();
       const list: Browser[] = json.browsers ?? [];
       setBrowsers(list);
+      setGateway(typeof json.ollamaGateway === "string" ? json.ollamaGateway : "");
       setSelected((cur) => (cur && list.some((b) => b.id === cur) ? cur : (list.find((b) => b.online)?.id ?? null)));
     } catch {
       /* next poll */
@@ -241,6 +245,7 @@ export function BrowsersPanel() {
                       b.info.os,
                       b.info.hostname,
                       modelsOnly(b.state.allow) ? "local models only" : b.state.allow?.models ? "local models" : null,
+                      b.servesOllama ? "this server's Ollama" : null,
                       b.state.models?.list?.length ? `${b.state.models.list.length} model${b.state.models.list.length === 1 ? "" : "s"}` : null,
                     ]
                       .filter(Boolean)
@@ -272,7 +277,7 @@ export function BrowsersPanel() {
                 : `${browser.name} isn't connected: Chrome is closed, or its extension was removed or unpaired.`}
             </p>
           ) : browser.kind === "desktop" ? (
-            <DesktopControl id={browser.id} name={browser.name} state={browser.state} />
+            <DesktopControl id={browser.id} name={browser.name} state={browser.state} servesOllama={browser.servesOllama} gateway={gateway} onChanged={load} />
           ) : (
             <BrowserControl browser={browser} tabId={tabId} setTabId={setTabId} />
           )}
