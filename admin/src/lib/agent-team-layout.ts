@@ -102,6 +102,38 @@ export function layoutTeam(w: number, h: number, agents: { id: string; role: "ad
   };
 }
 
+/** a node's label shows about this much of its title: two titles with the same first characters read alike */
+export const LOOKALIKE = 40;
+
+/**
+ * The nodes' labels, told apart where their titles read alike (two briefs that open the same way): the title's first
+ * two words, then from the word before the one where it parts from the others ("Goal: we … set B (the pumping…");
+ * one the same word for word as another, its place among them by start ("#2 Goal: …"). The others: their titles.
+ */
+export function distinctLabels(items: { title: string; startedAt: string | null }[]): string[] {
+  const key = (t: string) => t.slice(0, LOOKALIKE).toLowerCase();
+  const words = items.map((a) => a.title.split(/\s+/).filter(Boolean));
+  const same = (i: number, j: number, k: number) => words[i][k].toLowerCase() === words[j][k]?.toLowerCase();
+  return items.map((a, i) => {
+    const alike = items.flatMap((b, j) => (j !== i && key(b.title) === key(a.title) ? [j] : []));
+    if (!alike.length) return a.title;
+    let common = 0;
+    for (const j of alike) {
+      let k = 0;
+      while (k < words[i].length && same(i, j, k)) k++;
+      common = Math.max(common, k);
+    }
+    if (common >= words[i].length) {
+      const started = (j: number) => Date.parse(items[j].startedAt ?? "") || 0;
+      const twins = [i, ...alike.filter((j) => words[j].length === words[i].length && words[i].every((_, k) => same(i, j, k)))];
+      twins.sort((x, y) => started(x) - started(y) || x - y);
+      return `#${twins.indexOf(i) + 1} ${a.title}`;
+    }
+    const from = common - 1;
+    return from <= 2 ? a.title : `${words[i].slice(0, 2).join(" ")} … ${words[i].slice(from).join(" ")}`;
+  });
+}
+
 /** "45s", "4m 12s", "1h 03m", "2d 4h". */
 export function formatDuration(ms: number | null): string {
   if (ms == null || !Number.isFinite(ms)) return "—";

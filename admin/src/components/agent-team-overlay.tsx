@@ -8,10 +8,12 @@ import { useSubject } from "subjecto/react";
 import { usePolled } from "@/components/desktop/widget-parts";
 import type { Team, TeamSessionRow } from "@/lib/agent-team";
 import type { AgentDetail, AgentState, AgentSummary, ModelFamily } from "@/lib/agent-team-core";
-import { formatDuration, formatTokens, layoutTeam, type TeamLayout, type TeamPlace } from "@/lib/agent-team-layout";
+import { distinctLabels, formatDuration, formatTokens, layoutTeam, type TeamLayout, type TeamPlace } from "@/lib/agent-team-layout";
 import { formatBytes, formatDateTime, formatRelativeTime } from "@/lib/format";
 import { Z_AGENT_TEAM } from "@/lib/z-layers";
 import { agentTeam } from "@/store/ui";
+
+import "./agent-team-overlay.css";
 
 /**
  * The Agents overlay: a Claude session's team as a constellation. The session (the chief of staff) at the centre, its
@@ -19,6 +21,8 @@ import { agentTeam } from "@/store/ui";
  * spins and pulses, its line to the centre flowing, a finished one settles with a check. A click opens its brief, its
  * steps, its numbers and its report. Polls GET /api/claude/team (lib/agent-team.ts); every text from a transcript is
  * shown as text. Mounted once (app/layout.tsx); opened with `openAgentTeam` (a terminal window's header, ⌘K).
+ * Its look is its own stylesheet's (agent-team-overlay.css, the `team-…` classes; why there, it says), and the surface
+ * is set inline too: whatever happens to a stylesheet, the overlay is an opaque layer over everything, terminals too.
  */
 
 type TeamAnswer = {
@@ -44,11 +48,11 @@ const STATE_LABEL: Record<AgentState, string> = {
 };
 
 const STATE_TONE: Record<AgentState, string> = {
-  running: "bg-sky-400/15 text-sky-200 ring-sky-400/30",
-  quiet: "bg-amber-400/15 text-amber-200 ring-amber-400/30",
-  done: "bg-emerald-400/15 text-emerald-200 ring-emerald-400/30",
-  failed: "bg-red-500/15 text-red-200 ring-red-400/40",
-  stopped: "bg-zinc-400/15 text-zinc-300 ring-zinc-400/30",
+  running: "team-tone-running",
+  quiet: "team-tone-quiet",
+  done: "team-tone-done",
+  failed: "team-tone-failed",
+  stopped: "team-tone-stopped",
 };
 
 const HEX = "polygon(25% 4%, 75% 4%, 100% 50%, 75% 96%, 25% 96%, 0% 50%)";
@@ -67,12 +71,12 @@ export function AgentTeamOverlay() {
     <DialogPrimitive.Root open={state.open} onOpenChange={(open) => !open && close()}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop
-          className="fixed inset-0 bg-black/55 duration-150 supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
-          style={{ zIndex: Z_AGENT_TEAM }}
+          className="team-backdrop"
+          style={{ position: "fixed", inset: 0, zIndex: Z_AGENT_TEAM, backgroundColor: "rgb(0 0 0 / 0.7)" }}
         />
         <DialogPrimitive.Popup
-          className="team-space fixed inset-0 flex flex-col overflow-hidden text-zinc-100 shadow-2xl outline-none duration-150 sm:inset-4 sm:rounded-2xl sm:ring-1 sm:ring-white/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0"
-          style={{ zIndex: Z_AGENT_TEAM }}
+          className="team-popup team-space"
+          style={{ position: "fixed", zIndex: Z_AGENT_TEAM, backgroundColor: "#0b0b14", color: "#f4f4f5" }}
         >
           {state.open && <TeamView key={state.seq} terminal={state.terminal} session={state.session} />}
         </DialogPrimitive.Popup>
@@ -130,9 +134,9 @@ function TeamView({ terminal, session }: { terminal?: string; session?: string }
 
   return (
     <>
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-white/10 bg-black/25 px-3 py-2 sm:px-4">
+      <header className="team-bar border-b">
         <DialogPrimitive.Title className="flex items-center gap-2 text-sm font-semibold tracking-tight">
-          <Orbit className="size-4 text-fuchsia-300" />
+          <Orbit className="size-4" style={{ color: "#f0abfc" }} />
           Agents
         </DialogPrimitive.Title>
         {sessions.length > 0 && (
@@ -143,7 +147,7 @@ function TeamView({ terminal, session }: { terminal?: string; session?: string }
               setPicked(null);
             }}
             aria-label="Claude session"
-            className="h-7 min-w-0 flex-1 basis-40 truncate rounded-md border border-white/15 bg-white/5 px-2 text-xs text-zinc-100 outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300/60 sm:max-w-96 sm:flex-none"
+            className="team-select"
           >
             {sid && !sessions.some((s) => s.id === sid) && <option value={sid}>{sid.slice(0, 8)}</option>}
             {sessions.map((s) => (
@@ -153,10 +157,10 @@ function TeamView({ terminal, session }: { terminal?: string; session?: string }
             ))}
           </select>
         )}
-        <div className="order-last flex basis-full flex-wrap items-center gap-1.5 text-[11px] sm:order-none sm:basis-auto">
+        <div className="team-chips">
           {(["running", "quiet", "done", "failed", "stopped"] as AgentState[]).map((s) =>
             counts[s] ? (
-              <span key={s} className={`rounded-full px-2 py-0.5 ring-1 ${STATE_TONE[s]}`}>
+              <span key={s} className={`team-pill ring-1 ${STATE_TONE[s]}`}>
                 {counts[s]} {STATE_LABEL[s].toLowerCase()}
               </span>
             ) : null,
@@ -168,21 +172,18 @@ function TeamView({ terminal, session }: { terminal?: string; session?: string }
             onClick={toggleMotion}
             aria-label={motion ? "Pause the motion" : "Play the motion"}
             title={motion ? "Pause the motion" : "Play the motion"}
-            className="rounded-md p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
+            className="team-icon-btn"
           >
             {motion ? <Pause className="size-4" /> : <Play className="size-4" />}
           </button>
-          <DialogPrimitive.Close
-            aria-label="Close"
-            className="rounded-md p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
-          >
+          <DialogPrimitive.Close aria-label="Close" className="team-icon-btn">
             <X className="size-4" />
           </DialogPrimitive.Close>
         </div>
       </header>
 
       {fellBack && (
-        <p className="shrink-0 border-b border-white/10 bg-amber-400/10 px-4 py-1.5 text-[11px] text-amber-100">
+        <p className="team-note">
           {data?.terminal?.session
             ? `${terminal}'s Claude session hasn't started any agents: showing the latest session that has.`
             : `No running Claude session found in ${terminal}: showing the latest session that started agents.`}
@@ -196,12 +197,12 @@ function TeamView({ terminal, session }: { terminal?: string; session?: string }
         )}
       </div>
 
-      <footer className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/10 bg-black/25 px-3 py-1.5 text-[10px] text-zinc-400 sm:px-4">
+      <footer className="team-bar team-foot">
         <span className="flex items-center gap-1.5">
-          <span className="inline-block size-3 bg-zinc-300" style={{ clipPath: HEX }} /> advisor
+          <span className="inline-block size-3" style={{ clipPath: HEX, background: "#d4d4d8" }} /> advisor
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block size-3 rounded-full bg-zinc-300" /> worker
+          <span className="inline-block size-3 rounded-full" style={{ background: "#d4d4d8" }} /> worker
         </span>
         {families.map((f) => (
           <span key={f} className="flex items-center gap-1.5">
@@ -209,7 +210,7 @@ function TeamView({ terminal, session }: { terminal?: string; session?: string }
             {FAMILY[f].label}
           </span>
         ))}
-        <span className="hidden md:inline">An advisor is a Fable agent, or one its brief calls an advisor.</span>
+        <span className="team-wide-only">An advisor is a Fable agent, or one whose brief opens by calling it an advisor.</span>
         <span className="ml-auto">
           {failed ? "Couldn't refresh" : team ? `Updated ${new Date(team.generatedAt).toLocaleTimeString()}` : ""}
         </span>
@@ -250,6 +251,10 @@ function Constellation({
     [size.w, size.h, roles],
   );
   const anyRunning = agents.some((a) => a.state === "running");
+  const labels = useMemo(() => {
+    const l = distinctLabels(agents);
+    return new Map(agents.map((a, i) => [a.id, l[i]]));
+  }, [agents]);
 
   return (
     <div
@@ -259,9 +264,9 @@ function Constellation({
       onClick={(e) => e.target === e.currentTarget && onPick(null)}
     >
       {!team ? (
-        <div className="grid h-full place-items-center p-6 text-center text-sm text-zinc-400">
+        <div className="team-dim grid h-full place-items-center p-6 text-center text-sm">
           {loading ? (
-            <Loader2 className="size-6 animate-spin text-zinc-500" />
+            <Loader2 className="team-faint size-6 animate-spin" />
           ) : (
             <p className="max-w-md">
               No Claude session has started agents yet. When one uses its Agent tool, its team shows here: the agents,
@@ -279,6 +284,7 @@ function Constellation({
               <AgentNode
                 key={a.id}
                 a={a}
+                label={labels.get(a.id) ?? a.title}
                 place={place}
                 size={layout.node}
                 stageH={layout.h}
@@ -288,7 +294,9 @@ function Constellation({
             ) : null;
           })}
           {agents.length === 0 && (
-            <p className="absolute inset-x-0 bottom-6 text-center text-xs text-zinc-400">This session has no agents.</p>
+            <p className="team-dim absolute inset-x-0 text-center text-xs" style={{ bottom: 32 }}>
+              This session has no agents.
+            </p>
           )}
         </>
       ) : null}
@@ -372,51 +380,50 @@ function Chief({ layout, team, running }: { layout: TeamLayout; team: Team; runn
       style={{ left: layout.cx - w / 2, top: layout.cy - layout.chief / 2, width: w }}
     >
       <span className="relative block" style={{ width: layout.chief, height: layout.chief }}>
-        {running && <span className="team-halo-slow absolute inset-0 rounded-full bg-fuchsia-400/30" />}
+        {running && (
+          <span className="team-halo-slow absolute inset-0 rounded-full" style={{ background: "rgb(232 121 249 / 0.3)" }} />
+        )}
+        <span className={`${running ? "team-spin-slow " : ""}team-chief-orbit`} />
         <span
-          className={`${running ? "team-spin-slow " : ""}absolute -inset-2 rounded-full border border-dashed border-white/25`}
-        />
-        <span
-          className="absolute inset-0 grid place-items-center rounded-full shadow-[0_0_44px_-6px] shadow-fuchsia-500/70 ring-1 ring-white/30"
+          className="team-chief-core"
           style={{ background: "radial-gradient(circle at 32% 26%, #e0e7ff, #6366f1 46%, #a21caf 100%)" }}
         >
-          <Crown className="size-[44%] text-white drop-shadow" strokeWidth={2.2} />
+          <Crown className="team-glyph" strokeWidth={2.2} />
         </span>
       </span>
-      <span className="mt-2 flex max-w-full flex-col items-center rounded-md bg-[#0b0b14]/75 px-1.5 py-0.5">
+      <span className="team-label mt-2">
         <span className="text-xs font-semibold text-white">Chief of staff</span>
-        <span className="max-w-full truncate text-[10px] text-zinc-300">{name}</span>
-        <span className="text-[10px] text-zinc-500">{s.live ? "session running" : "session ended"}</span>
+        <span className="team-label-meta">{name}</span>
+        <span className="team-label-doing">{s.live ? "session running" : "session ended"}</span>
       </span>
     </div>
   );
 }
 
 function StateBadge({ state }: { state: AgentState }) {
-  const base = "absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full ring-2 ring-[#0b0b14]";
   switch (state) {
     case "done":
       return (
-        <span className={`${base} bg-emerald-500`}>
-          <Check className="size-3 text-white" strokeWidth={3} />
+        <span className="team-badge" style={{ background: "#10b981" }}>
+          <Check className="size-3" strokeWidth={3} />
         </span>
       );
     case "failed":
       return (
-        <span className={`${base} bg-red-500`}>
-          <X className="size-3 text-white" strokeWidth={3} />
+        <span className="team-badge" style={{ background: "#ef4444" }}>
+          <X className="size-3" strokeWidth={3} />
         </span>
       );
     case "stopped":
       return (
-        <span className={`${base} bg-zinc-500`}>
-          <Square className="size-2.5 fill-white text-white" />
+        <span className="team-badge" style={{ background: "#71717a" }}>
+          <Square className="size-2.5" fill="currentColor" />
         </span>
       );
     case "quiet":
       return (
-        <span className={`${base} bg-amber-500`}>
-          <Hourglass className="size-3 text-white" strokeWidth={2.5} />
+        <span className="team-badge" style={{ background: "#f59e0b" }}>
+          <Hourglass className="size-3" strokeWidth={2.5} />
         </span>
       );
     default:
@@ -426,6 +433,7 @@ function StateBadge({ state }: { state: AgentState }) {
 
 function AgentNode({
   a,
+  label,
   place,
   size,
   stageH,
@@ -433,6 +441,8 @@ function AgentNode({
   onPick,
 }: {
   a: AgentSummary;
+  /** its title, or told apart from a look-alike's (distinctLabels) */
+  label: string;
   place: TeamPlace;
   size: number;
   stageH: number;
@@ -455,9 +465,8 @@ function AgentNode({
       aria-pressed={selected}
       aria-label={`${a.title}. ${advisor ? "Advisor" : "Worker"}, ${f.label}, ${STATE_LABEL[a.state].toLowerCase()}.`}
       title={a.title}
-      className={`group absolute flex items-center rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
-        place.above ? "flex-col-reverse" : "flex-col"
-      }`}
+      data-above={place.above || undefined}
+      className="team-node group"
       // (above the centre its label is over it, held by the node's bottom edge; below, under it)
       style={
         place.above
@@ -471,37 +480,33 @@ function AgentNode({
         )}
         {isLive(a.state) && (
           <span
-            className={`${a.state === "running" ? "team-spin" : "team-spin-slow"} absolute -inset-[6px] rounded-full border-2 border-transparent`}
+            className={`${a.state === "running" ? "team-spin" : "team-spin-slow"} team-ring`}
             style={{ borderTopColor: f.glow, borderRightColor: `${f.glow}66` }}
           />
         )}
-        {selected && <span className="absolute -inset-[10px] rounded-full ring-2 ring-white/85" />}
+        {selected && <span className="team-picked" />}
         <span
-          className={`absolute inset-0 grid place-items-center shadow-lg transition-transform duration-150 group-hover:scale-110 ${
-            a.state === "stopped" ? "grayscale" : ""
-          } ${settled ? "opacity-85" : ""}`}
+          className="team-shape"
+          data-settled={settled || undefined}
+          data-stopped={a.state === "stopped" || undefined}
           style={shape}
         >
-          <Icon className="size-[44%] text-white drop-shadow" strokeWidth={2.2} />
+          <Icon className="team-glyph" strokeWidth={2.2} />
         </span>
-        {a.state === "failed" && <span className="absolute -inset-[3px] rounded-full ring-2 ring-red-400/80" />}
+        {a.state === "failed" && <span className="team-failed-ring" />}
         <StateBadge state={a.state} />
       </span>
       {/* (on a backdrop: a line to the centre may run under it) */}
-      <span
-        className={`${place.above ? "mb-1.5" : "mt-1.5"} flex max-w-full flex-col items-center rounded-md bg-[#0b0b14]/75 px-1.5 py-0.5`}
-      >
-        <span className="line-clamp-2 text-center text-[11px] leading-tight font-medium break-words text-zinc-100">
-          {a.title}
-        </span>
-        <span className="mt-0.5 max-w-full truncate text-[10px] text-zinc-400">
+      <span className="team-label">
+        <span className="team-label-title">{label}</span>
+        <span className="team-label-meta">
           <span className="font-semibold" style={{ color: f.glow }}>
             {f.label}
           </span>
           {` · ${formatDuration(a.durationMs)} · ${a.toolCalls} tool${a.toolCalls === 1 ? "" : "s"}`}
         </span>
         {a.doing && (
-          <span className={`max-w-full truncate text-[10px] ${isLive(a.state) ? "text-zinc-300 italic" : "text-zinc-500"}`}>
+          <span className="team-label-doing" data-live={isLive(a.state) || undefined}>
             {a.doing}
           </span>
         )}
@@ -514,19 +519,19 @@ function AgentNode({
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="min-w-0 rounded-lg bg-white/5 px-2.5 py-1.5 ring-1 ring-white/10" title={hint}>
-      <div className="text-[10px] text-zinc-400">{label}</div>
-      <div className="truncate text-sm font-medium text-zinc-100 tabular-nums">{value}</div>
+    <div className="team-stat" title={hint}>
+      <div className="team-stat-label">{label}</div>
+      <div className="team-stat-value">{value}</div>
     </div>
   );
 }
 
 function TextBlock({ text, truncated, empty }: { text: string | null; truncated?: boolean; empty: string }) {
-  if (!text) return <p className="text-zinc-500 italic">{empty}</p>;
+  if (!text) return <p className="team-faint italic">{empty}</p>;
   return (
-    <div className="max-h-[42vh] overflow-y-auto rounded-lg bg-black/30 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-zinc-200 ring-1 ring-white/10 [overflow-wrap:anywhere]">
+    <div className="team-text">
       {text}
-      {truncated && <span className="mt-2 block text-zinc-500 italic">… (cut here: it goes on)</span>}
+      {truncated && <span className="team-faint mt-2 block italic">… (cut here: it goes on)</span>}
     </div>
   );
 }
@@ -544,7 +549,7 @@ function AgentPanel({ sessionId, agent, onClose }: { sessionId: string; agent: A
   return (
     <aside
       aria-label={`Agent: ${agent.title}`}
-      className="absolute inset-0 z-10 flex min-w-0 flex-col border-l border-white/10 bg-[#0d0d18]/95 backdrop-blur-md sm:static sm:w-[27rem] sm:shrink-0"
+      className="team-panel"
     >
       <div className="flex shrink-0 items-start gap-3 border-b border-white/10 px-4 py-3">
         <span
@@ -560,18 +565,18 @@ function AgentPanel({ sessionId, agent, onClose }: { sessionId: string; agent: A
         <div className="min-w-0 flex-1">
           <h2 className="line-clamp-3 text-sm leading-snug font-semibold break-words text-white">{agent.title}</h2>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="rounded-full bg-white/10 px-2 py-0.5 text-zinc-200">{advisor ? "Advisor" : "Worker"}</span>
-            <span className="rounded-full px-2 py-0.5 font-medium text-zinc-950" style={{ background: f.glow }}>
+            <span className="team-pill bg-white/10 text-zinc-200">{advisor ? "Advisor" : "Worker"}</span>
+            <span className="team-pill font-medium" style={{ background: f.glow, color: "#09090b" }}>
               {agent.model ?? f.label}
             </span>
-            <span className={`rounded-full px-2 py-0.5 ring-1 ${STATE_TONE[agent.state]}`}>{STATE_LABEL[agent.state]}</span>
+            <span className={`team-pill ring-1 ${STATE_TONE[agent.state]}`}>{STATE_LABEL[agent.state]}</span>
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close the agent"
-          className="shrink-0 rounded-md p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+          className="team-icon-btn shrink-0"
         >
           <X className="size-4" />
         </button>
@@ -611,24 +616,24 @@ function AgentPanel({ sessionId, agent, onClose }: { sessionId: string; agent: A
 
         {live && agent.doing && (
           <section>
-            <h3 className="mb-1 text-[11px] font-semibold tracking-wide text-zinc-400 uppercase">Now</h3>
-            <p className="rounded-lg bg-sky-400/10 px-3 py-2 text-sky-100 ring-1 ring-sky-400/20 [overflow-wrap:anywhere]">{agent.doing}</p>
+            <h3 className="team-h3">Now</h3>
+            <p className="team-now">{agent.doing}</p>
           </section>
         )}
 
         {!d ? (
-          <div className="grid place-items-center py-8 text-zinc-500">
+          <div className="team-faint grid place-items-center py-8">
             {failed ? "Couldn't read this agent." : <Loader2 className="size-5 animate-spin" />}
           </div>
         ) : (
           <>
             {d.steps.length > 0 && (
               <section>
-                <h3 className="mb-1 text-[11px] font-semibold tracking-wide text-zinc-400 uppercase">Latest steps</h3>
+                <h3 className="team-h3">Latest steps</h3>
                 <ol className="space-y-1">
                   {[...d.steps].reverse().map((s, i) => (
                     <li key={`${s.at}-${i}`} className="flex min-w-0 gap-2">
-                      <span className="w-16 shrink-0 text-zinc-500 tabular-nums">
+                      <span className="team-faint w-16 shrink-0 tabular-nums">
                         {s.at ? new Date(s.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }) : ""}
                       </span>
                       <span className="min-w-0 truncate font-mono text-[11px] text-zinc-200" title={s.text}>
@@ -640,18 +645,18 @@ function AgentPanel({ sessionId, agent, onClose }: { sessionId: string; agent: A
               </section>
             )}
             <section>
-              <h3 className="mb-1 text-[11px] font-semibold tracking-wide text-zinc-400 uppercase">Brief</h3>
+              <h3 className="team-h3">Brief</h3>
               <TextBlock text={d.brief} truncated={d.briefTruncated} empty="Its brief isn't in its transcript." />
             </section>
             <section>
-              <h3 className="mb-1 text-[11px] font-semibold tracking-wide text-zinc-400 uppercase">{wordsTitle}</h3>
+              <h3 className="team-h3">{wordsTitle}</h3>
               <TextBlock
                 text={agent.state === "failed" ? (d.error ?? d.words) : d.words}
                 truncated={agent.state !== "failed" && d.wordsTruncated}
                 empty={live ? "Nothing said yet." : "No report."}
               />
             </section>
-            <p className="pb-2 text-[10px] break-all text-zinc-500">
+            <p className="team-faint pb-2 text-[10px] break-all">
               {agent.id} · {formatBytes(d.size)}
               {d.cwd ? ` · ${d.cwd}` : ""}
               {d.partial ? " · too big to read whole: counted from its last 8 MB" : ""}

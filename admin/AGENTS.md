@@ -355,10 +355,19 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   last 8 MB, counted as partial), redacted (the Comms redaction plus header and token rules anchored where those are
   written) and capped (brief 24 KB, report 48 KB, 48 agents). The session's name, terminal and whether it still runs
   come from the registry (`readRegistry`) and tmux (`paneFor`). The transcripts don't say an agent's role: an advisor
-  is a Fable agent or one its brief calls an advisor. Nor who briefed whom beyond the session, the session's own model or
-  the Agent tool's description, so none of that shows. States: running; quiet after 5 minutes mid-task with nothing
-  written; done once it ended its turn on words (a stop reason, else 45 s quiet); failed on an API error; stopped when
-  interrupted, or its session is gone while it was mid-task.
+  is a Fable agent or one whose brief's opening sentence addresses it as one ("You are advising …", "You are the
+  advisor …"; the word elsewhere doesn't count). Nor who briefed whom beyond the session, the session's own model or
+  the Agent tool's description, so none of that shows. Two agents whose titles read alike (the same first 40
+  characters) are labelled apart (`distinctLabels`: the words where they part, or #1, #2 by start). States: running;
+  quiet after 5 minutes mid-task with nothing written; done once it handed back its report (a background agent ends by
+  calling `SubagentHandback` with `{ message }`: that message is its report, its first line under the node) or ended
+  its turn on words (a stop reason, else 45 s quiet); a later message to it (resumed) makes it running again until its
+  next hand-back; failed on an API error; stopped when interrupted, or its session is gone while it was mid-task.
+  Its look is its own stylesheet, `agent-team-overlay.css` (`team-…` classes built with `@apply` over a `@reference`
+  to globals.css), not utilities in the global sheet: a deploy's build reuses `.next-prod/cache`, and on 2026-12-14
+  that cache gave back the previous build's client stylesheet (globals.css rebuilt for the server only), so the live
+  overlay had none of its own utilities and drew see-through. If a style change doesn't show after a deploy, look in
+  `.next-prod/static/css` for it.
 - **Slack bot** (`src/lib/slack/`, docs in `docs/slack.md`). Runs in the prod
   process only, started by `src/instrumentation.ts` (`SLACK_ON_DEV=1` runs it on
   dev). It uses Socket Mode over `ws` with `fetch` for the Web API, no Slack SDK

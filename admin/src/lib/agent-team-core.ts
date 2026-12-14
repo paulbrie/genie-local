@@ -13,13 +13,19 @@ import { SECRET_PATTERNS } from "@/lib/repo-file-guard";
  * What a line can be: `type` user (the brief first, then tool results, or a later message to the agent), assistant
  * (`message.model`, `message.usage`, `message.content` with text / thinking / tool_use blocks; one block a line, the
  * lines of one message sharing `message.id` and repeating its usage), and others (attachments, progress) that only
- * move the clock. `isApiErrorMessage` (model "<synthetic>") is an API error the agent ended on.
+ * move the clock. `isApiErrorMessage` (model "<synthetic>") is an API error the agent ended on. A background agent
+ * ends by calling SubagentHandback with `{ message: <its report> }`, its last entry: that call is its end and that
+ * message its report, until a later message to it (it was resumed) sets it going again.
  */
+
+/** the tool a background agent ends its run with, its report as the input's `message` */
+export const HANDBACK_TOOL = "SubagentHandback";
 
 export type ModelFamily = "fable" | "opus" | "sonnet" | "haiku" | "other";
 export type AgentRole = "advisor" | "worker";
 /** running: mid-task, writing lately; quiet: mid-task with nothing written for QUIET_MS (a long command, or gone);
- *  done: ended its turn with words (its report); failed: ended on an API error; stopped: interrupted, or its session
+ *  done: handed back its report (SubagentHandback), or ended its turn with words; failed: ended on an API error;
+ *  stopped: interrupted, or its session
  *  is gone while it was mid-task */
 export type AgentState = "running" | "quiet" | "done" | "failed" | "stopped";
 
@@ -49,7 +55,9 @@ export type AgentParse = {
   stopReason: string | null;
   /** the latest message's input, cached and not: how full its context is */
   context: number;
-  last: "none" | "prompt" | "text" | "thinking" | "tool" | "result" | "interrupt" | "error";
+  /** the id of its SubagentHandback call, while that is its last word: the result that answers it doesn't resume it */
+  handbackId: string | null;
+  last: "none" | "prompt" | "text" | "thinking" | "tool" | "result" | "handback" | "interrupt" | "error";
   error: string | null;
   steps: AgentStep[];
 };
@@ -120,6 +128,7 @@ export function newParse(): AgentParse {
     msgHasTool: false,
     stopReason: null,
     context: 0,
+    handbackId: null,
     last: "none",
     error: null,
     steps: [],
@@ -224,6 +233,9 @@ export function stepText(tool: string, input: Record<string, unknown>, cwd: stri
     case "Skill":
       out = `Skill ${s("skill")}`;
       break;
+    case HANDBACK_TOOL:
+      out = "Handed back its report";
+      break;
     default: {
       const mcp = tool.match(/^mcp__(.+?)__(.+)$/);
       out = mcp ? `${mcp[1]} › ${mcp[2]}` : tool;
@@ -232,21 +244,23 @@ export function stepText(tool: string, input: Record<string, unknown>, cwd: stri
   return cleanLine(out.trim() || tool);
 }
 
-/** The text of a user entry's content: a string, or its text blocks joined; and whether it carried tool results. */
-function userContent(content: unknown): { text: string; results: number; errors: number } {
-  if (typeof content === "string") return { text: content, results: 0, errors: 0 };
+/** The text of a user entry's content: a string, or its text blocks joined; the tool results it carried (the calls
+ *  they answer). */
+function userContent(content: unknown): { text: string; results: number; errors: number; answers: (string | null)[] } {
+  if (typeof content === "string") return { text: content, results: 0, errors: 0, answers: [] };
   let results = 0, errors = 0;
-  const texts: string[] = [];
+  const texts: string[] = [], answers: (string | null)[] = [];
   if (Array.isArray(content))
     for (const raw of content) {
       const b = rec(raw);
       if (!b) continue;
       if (b.type === "tool_result") {
         results++;
+        answers.push(str(b.tool_use_id));
         if (b.is_error === true) errors++;
       } else if (b.type === "text" && typeof b.text === "string") texts.push(b.text);
     }
-  return { text: texts.join("\n\n"), results, errors };
+  return { text: texts.join("\n\n"), results, errors, answers };
 }
 
 /** One transcript line into the parse. Lines that aren't JSON objects are skipped. */
@@ -299,11 +313,19 @@ export function ingestLine(p: AgentParse, line: string): void {
       } else if (b.type === "thinking" || b.type === "redacted_thinking") {
         p.last = "thinking";
       } else if (b.type === "tool_use") {
+        const name = str(b.name) ?? "tool", input = rec(b.input) ?? {};
         p.toolCalls++;
         p.msgHasTool = true;
-        p.last = "tool";
-        p.steps.push({ at: ts, text: stepText(str(b.name) ?? "tool", rec(b.input) ?? {}, p.cwd) });
+        p.steps.push({ at: ts, text: stepText(name, input, p.cwd) });
         if (p.steps.length > STEPS_KEPT) p.steps.splice(0, p.steps.length - STEPS_KEPT);
+        if (name === HANDBACK_TOOL) {
+          // its end: the message it hands back is its report (what it wrote before in this message, its aside)
+          const report = cap(str(input.message) ?? "", WORDS_MAX);
+          p.msgText = report.text;
+          p.msgTextTruncated = report.truncated;
+          p.handbackId = str(b.id) ?? "";
+          p.last = "handback";
+        } else p.last = "tool";
       }
     }
     if (obj.isApiErrorMessage === true || (synthetic && /^\s*API Error/i.test(p.msgText))) {
@@ -316,10 +338,12 @@ export function ingestLine(p: AgentParse, line: string): void {
   if (obj.type === "user") {
     // (the harness's own notes don't move it: they come before a turn, and a late one after its report isn't news)
     if (obj.isMeta === true) return;
-    const { text, results, errors } = userContent(msg.content);
+    const { text, results, errors, answers } = userContent(msg.content);
     if (results) {
-      p.last = "result";
       p.toolErrors += errors;
+      // (the hand-back's own result, if one is written, is not more work: it stays handed back)
+      const handbackAnswered = p.last === "handback" && answers.every((a) => a === p.handbackId || a === null);
+      if (!handbackAnswered) p.last = "result";
     }
     const words = stripReminders(text);
     if (/^\[Request interrupted by user/.test(words)) {
@@ -350,13 +374,26 @@ export function modelFamily(model: string | null): ModelFamily {
   return "other";
 }
 
+/** "You are advising …", "You are the advisor …", "You're the senior technical adviser …", "Act as an advisor …" */
+const ADVISOR_OPENING =
+  /^(?:you\s+are|you're|you\s+will\s+be|act\s+as)\s+(?:advising\b|(?:(?:the|an?|my|our|this\s+session's)\s+)?(?:[\w-]+\s+){0,2}advis(?:or|er)s?\b)/i;
+
+/** A brief's opening sentence: its first line with words (a heading passed over), up to the first full stop, question
+ *  or exclamation mark. */
+export function openingSentence(brief: string | null): string {
+  const lines = stripReminders(brief ?? "").split("\n").filter((l) => !/^\s*#/.test(l));
+  const line = lines.map((l) => l.replace(/^[\s>*\-•`]+/, "").trim()).find(Boolean) ?? "";
+  return line.split(/(?<=[.!?])\s/)[0] ?? "";
+}
+
 /**
  * Advisor or worker. The transcripts don't say: an advisor is a Fable agent (the chief of staff's convention: Fable
- * advises, Opus and Sonnet build), or one whose brief calls it one near its start.
+ * advises, Opus and Sonnet build), or one whose brief's opening sentence addresses it as an advisor ("You are advising
+ * …", "You are the advisor …"). The word anywhere else (a brief about advisors, "the advisor will review") is no sign.
  */
 export function roleOf(family: ModelFamily, brief: string | null): AgentRole {
   if (family === "fable") return "advisor";
-  return /\badvis(?:or|e|ing)\b/i.test((brief ?? "").slice(0, 400)) ? "advisor" : "worker";
+  return ADVISOR_OPENING.test(openingSentence(brief)) ? "advisor" : "worker";
 }
 
 /** Its state now. `sessionLive`: whether its session still runs (null when that isn't known). */
@@ -364,6 +401,7 @@ export function stateOf(p: AgentParse, now: number, mtimeMs: number, sessionLive
   const quiet = now - lastMs(p, mtimeMs);
   if (p.last === "error") return "failed";
   if (p.last === "interrupt") return "stopped";
+  if (p.last === "handback") return "done";
   if (p.last === "text" && !p.msgHasTool) {
     if (p.stopReason && p.stopReason !== "tool_use") return "done";
     return quiet >= DONE_QUIET_MS ? "done" : "running";

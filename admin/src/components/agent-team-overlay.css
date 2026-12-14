@@ -1,0 +1,231 @@
+/*
+ * The Agents overlay's own stylesheet (agent-team-overlay.tsx imports it). Its look is here, as named classes built
+ * from the theme with @apply, not as utilities in globals.css's sheet: a deploy's build reuses the last build's
+ * webpack cache, and on 2026-12-14 that cache handed back the client stylesheet of the build before, without the
+ * overlay's utilities or its rules (globals.css was rebuilt for the server only), so the live overlay drew
+ * see-through over the page. A stylesheet of its own is a module of its own, compiled when it is new or changed.
+ * @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ *
+ * Night sky behind the team, always dark (in the light theme too: it is a place of its own); the motion of an agent
+ * at work (its halo, its spinning ring, the flow and the spark along its line) only when the reader's system allows
+ * it, and the overlay's Pause stops it (data-motion="off"); without it every agent shows still, its state by its
+ * badge.
+ */
+@reference "../app/globals.css";
+
+/* ------------------------------ the surface ------------------------------ */
+
+.team-backdrop {
+  @apply fixed inset-0 bg-black/70 duration-150 supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0;
+}
+
+.team-popup {
+  @apply fixed inset-0 flex flex-col overflow-hidden text-zinc-100 shadow-2xl outline-none duration-150 sm:inset-4 sm:rounded-2xl sm:ring-1 sm:ring-white/15 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0;
+  color-scheme: dark;
+}
+
+.team-space {
+  background:
+    radial-gradient(38% 34% at 50% 46%, rgb(99 102 241 / 0.2), transparent 70%),
+    radial-gradient(34% 30% at 12% 14%, rgb(168 85 247 / 0.13), transparent 70%),
+    radial-gradient(34% 30% at 88% 88%, rgb(14 165 233 / 0.11), transparent 70%),
+    radial-gradient(rgb(255 255 255 / 0.06) 1px, transparent 1px) 0 0 / 22px 22px,
+    #0b0b14;
+}
+
+/* the header's and the footer's bars: opaque, the overlay's own */
+.team-bar {
+  @apply flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-white/10 bg-[#12121f] px-3 py-2 sm:px-4;
+}
+.team-foot {
+  @apply gap-x-4 gap-y-1 border-t py-1.5 text-[10px] text-zinc-400;
+}
+
+.team-select {
+  @apply h-7 min-w-0 flex-1 basis-40 truncate rounded-md border border-white/15 bg-white/5 px-2 text-xs text-zinc-100 outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-300/60 sm:max-w-96 sm:flex-none;
+}
+.team-chips {
+  @apply order-last flex basis-full flex-wrap items-center gap-1.5 text-[11px] sm:order-none sm:basis-auto;
+}
+.team-icon-btn {
+  @apply rounded-md p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white;
+}
+.team-note {
+  @apply shrink-0 border-b border-white/10 bg-amber-400/10 px-4 py-1.5 text-[11px] text-amber-100;
+}
+.team-wide-only {
+  @apply hidden md:inline;
+}
+
+/* a state's colours: chips, the panel's badge */
+.team-tone-running {
+  @apply bg-sky-400/15 text-sky-200 ring-sky-400/30;
+}
+.team-tone-quiet {
+  @apply bg-amber-400/15 text-amber-200 ring-amber-400/30;
+}
+.team-tone-done {
+  @apply bg-emerald-400/15 text-emerald-200 ring-emerald-400/30;
+}
+.team-tone-failed {
+  @apply bg-red-500/15 text-red-200 ring-red-400/40;
+}
+.team-tone-stopped {
+  @apply bg-zinc-400/15 text-zinc-300 ring-zinc-400/30;
+}
+
+/* ------------------------------ the constellation ------------------------------ */
+
+/* a name and its lines on a backdrop: a line to the centre may run under it, and the ring of the node picked */
+.team-label {
+  @apply relative flex max-w-full flex-col items-center rounded-md bg-[#0b0b14]/80 px-1.5 py-0.5;
+}
+.team-label-title {
+  @apply line-clamp-2 text-center text-[11px] leading-tight font-medium break-words text-zinc-100;
+}
+.team-label-meta {
+  @apply mt-0.5 max-w-full truncate text-[10px] text-zinc-400;
+}
+.team-label-doing {
+  @apply max-w-full truncate text-[10px] text-zinc-500;
+}
+.team-label-doing[data-live] {
+  @apply text-zinc-300 italic;
+}
+
+.team-chief-orbit {
+  @apply absolute -inset-2 rounded-full border border-dashed border-white/25;
+}
+.team-chief-core {
+  @apply absolute inset-0 grid place-items-center rounded-full shadow-[0_0_44px_-6px] shadow-fuchsia-500/70 ring-1 ring-white/30;
+}
+.team-glyph {
+  @apply size-[44%] text-white drop-shadow;
+}
+
+.team-node {
+  @apply absolute flex flex-col items-center rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-white/70;
+}
+.team-node[data-above] {
+  @apply flex-col-reverse;
+}
+.team-node[data-above] .team-label {
+  @apply mt-0 mb-1.5;
+}
+.team-node:not([data-above]) .team-label {
+  @apply mt-1.5;
+}
+.team-shape {
+  @apply absolute inset-0 grid place-items-center shadow-lg transition-transform duration-150 group-hover:scale-110;
+}
+.team-shape[data-settled] {
+  @apply opacity-85;
+}
+.team-shape[data-stopped] {
+  @apply grayscale;
+}
+.team-ring {
+  @apply absolute -inset-[6px] rounded-full border-2 border-transparent;
+}
+.team-picked {
+  @apply absolute -inset-[10px] rounded-full ring-2 ring-white/85;
+}
+.team-failed-ring {
+  @apply absolute -inset-[3px] rounded-full ring-2 ring-red-400/80;
+}
+.team-badge {
+  @apply absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full text-white ring-2 ring-[#0b0b14];
+}
+
+/* ------------------------------ one agent ------------------------------ */
+
+.team-panel {
+  @apply absolute inset-0 z-10 flex min-w-0 flex-col border-l border-white/10 bg-[#0d0d18] sm:static sm:w-[27rem] sm:shrink-0;
+}
+.team-h3 {
+  @apply mb-1 text-[11px] font-semibold tracking-wide text-zinc-400 uppercase;
+}
+.team-stat {
+  @apply min-w-0 rounded-lg bg-white/5 px-2.5 py-1.5 ring-1 ring-white/10;
+}
+.team-stat-label {
+  @apply text-[10px] text-zinc-400;
+}
+.team-stat-value {
+  @apply truncate text-sm font-medium text-zinc-100 tabular-nums;
+}
+.team-now {
+  @apply rounded-lg bg-sky-400/10 px-3 py-2 text-sky-100 ring-1 ring-sky-400/20 [overflow-wrap:anywhere];
+}
+.team-text {
+  @apply max-h-[42vh] overflow-y-auto rounded-lg bg-black/30 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-zinc-200 ring-1 ring-white/10 [overflow-wrap:anywhere];
+}
+.team-pill {
+  @apply rounded-full px-2 py-0.5;
+}
+.team-dim {
+  @apply text-zinc-400;
+}
+.team-faint {
+  @apply text-zinc-500;
+}
+
+/* ------------------------------ motion ------------------------------ */
+
+.team-spark {
+  display: none;
+}
+@keyframes team-halo {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+@keyframes team-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes team-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+@keyframes team-spark {
+  from {
+    offset-distance: 0%;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  to {
+    offset-distance: 100%;
+    opacity: 0.2;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .team-stage:not([data-motion="off"]) .team-halo {
+    animation: team-halo 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
+  .team-stage:not([data-motion="off"]) .team-halo-slow {
+    animation: team-halo 3.2s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
+  .team-stage:not([data-motion="off"]) .team-spin {
+    animation: team-spin 1.6s linear infinite;
+  }
+  .team-stage:not([data-motion="off"]) .team-spin-slow {
+    animation: team-spin 12s linear infinite;
+  }
+  .team-stage:not([data-motion="off"]) .team-flow {
+    animation: team-flow 1s linear infinite;
+  }
+  .team-stage:not([data-motion="off"]) .team-spark {
+    display: block;
+    animation: team-spark 1.7s ease-in infinite;
+  }
+}

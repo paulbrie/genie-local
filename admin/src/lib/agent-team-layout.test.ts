@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { formatDuration, formatTokens, LABEL_H, layoutTeam } from "./agent-team-layout";
+import { distinctLabels, formatDuration, formatTokens, LABEL_H, layoutTeam } from "./agent-team-layout";
 
 const team = (advisors: number, workers: number) => [
   ...Array.from({ length: advisors }, (_, i) => ({ id: `adv${i}`, role: "advisor" as const })),
@@ -34,6 +34,29 @@ describe("agent team layout", () => {
       const gap = Math.abs(((angle(id) - angle("adv0") + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
       assert.ok(gap > Math.PI / 6, `${id} ${gap}`);
     }
+  });
+
+  it("tells apart labels whose titles read alike", () => {
+    const goal = "Goal: we are evaluating how accurately vision models read the gauges";
+    const labels = distinctLabels([
+      { title: `${goal} in set A (the boiler room).`, startedAt: "2026-12-14T20:00:00Z" },
+      { title: "Fix the README.", startedAt: "2026-12-14T20:01:00Z" },
+      { title: `${goal} in set B (the pumping station).`, startedAt: "2026-12-14T20:02:00Z" },
+      { title: "Review the plan.", startedAt: "2026-12-14T20:09:00Z" },
+      { title: "Review the plan.", startedAt: "2026-12-14T20:03:00Z" },
+    ]);
+    assert.deepEqual(labels, [
+      "Goal: we … set A (the boiler room).",
+      "Fix the README.",
+      "Goal: we … set B (the pumping station).",
+      "#2 Review the plan.",
+      "#1 Review the plan.",
+    ]);
+    // titles that only share their start keep their own
+    assert.deepEqual(distinctLabels([{ title: "Extract the tickets", startedAt: null }, { title: "Extract the routes", startedAt: null }]), [
+      "Extract the tickets",
+      "Extract the routes",
+    ]);
   });
 
   it("formats durations and token counts", () => {

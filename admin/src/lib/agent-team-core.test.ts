@@ -125,6 +125,56 @@ describe("agent team: a transcript read line by line", () => {
     assert.equal(p.brief, "Extract the tickets from the board.\nThen report back.");
   });
 
+  // a background agent's end: SubagentHandback with its report as `message`, its last entry
+  const handback = (s: number, msgId: string, toolId: string, report: string) =>
+    assistant(s, msgId, [{ type: "tool_use", id: toolId, name: "SubagentHandback", input: { message: report } }], { stop_reason: "tool_use" });
+  const HANDED_BACK = [
+    brief(0, "Extract the readings from the photos."),
+    assistant(2, "m1", [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "/opt/project/a.png" } }]),
+    result(3, "t1"),
+    assistant(5, "m2", [{ type: "text", text: "All read; handing back." }]),
+    handback(6, "m2", "h1", "## Readings extracted\n12 of 12 gauges read.\nDetails below."),
+  ];
+
+  it("a hand-back is its end, its message the report", () => {
+    const p = feed(HANDED_BACK);
+    // at once, not after a quiet spell, and not "quiet" minutes later
+    for (const now of [T0 + 7_000, T0 + 6_000 + QUIET_MS * 3]) {
+      const s = agentSummary("a", p, { now, mtimeMs: T0 + 6_000, sessionLive: true });
+      assert.equal(s.state, "done");
+      assert.equal(s.doing, "Readings extracted");
+      assert.equal(s.durationMs, 6_000);
+    }
+    const d = agentDetail("a", p, { now: T0 + 7_000, mtimeMs: T0 + 6_000, sessionLive: false, size: 1 });
+    assert.equal(d.state, "done");
+    assert.equal(d.words, "## Readings extracted\n12 of 12 gauges read.\nDetails below.");
+    assert.equal(d.steps.at(-1)?.text, "Handed back its report");
+    // the call's own result, if one is written, is no more work
+    ingestLine(p, result(7, "h1"));
+    assert.equal(stateOf(p, T0 + 8_000, T0 + 7_000, true), "done");
+  });
+
+  it("resumed after a hand-back: running until it hands back again", () => {
+    const p = feed(HANDED_BACK);
+    ingestLine(p, JSON.stringify({ ...env(30), type: "user", isMeta: true, message: { role: "user", content: "<system-reminder>x</system-reminder>" } }));
+    assert.equal(stateOf(p, T0 + 31_000, T0 + 30_000, true), "done");
+    ingestLine(p, brief(40, "<system-reminder>note</system-reminder>Follow-up: also read the dials in set B."));
+    let s = agentSummary("a", p, { now: T0 + 41_000, mtimeMs: T0 + 40_000, sessionLive: true });
+    assert.equal(s.state, "running");
+    assert.equal(s.doing, "Reading its brief");
+    assert.equal(p.brief, "Extract the readings from the photos.");
+    ingestLine(p, assistant(42, "m3", [{ type: "tool_use", id: "t2", name: "Read", input: { file_path: "/opt/project/b.png" } }]));
+    ingestLine(p, result(43, "t2"));
+    s = agentSummary("a", p, { now: T0 + 44_000, mtimeMs: T0 + 43_000, sessionLive: true });
+    assert.equal(s.state, "running");
+    assert.equal(s.doing, "Read b.png");
+    ingestLine(p, handback(50, "m4", "h2", "Set B: 4 dials read."));
+    s = agentSummary("a", p, { now: T0 + 51_000, mtimeMs: T0 + 50_000, sessionLive: true });
+    assert.equal(s.state, "done");
+    assert.equal(s.doing, "Set B: 4 dials read.");
+    assert.equal(s.toolCalls, 4);
+  });
+
   it("never shows a secret in a brief or a report", () => {
     const p = feed([
       brief(0, "Deploy with sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA\nexport DATABASE_URL=postgres://u:hunter22@h/d"),
@@ -162,9 +212,18 @@ describe("agent team: words", () => {
     assert.equal(modelFamily("claude-haiku-4-5"), "haiku");
     assert.equal(modelFamily(null), "other");
     assert.equal(roleOf("fable", "Build it."), "advisor");
+    // addressed as an advisor in its opening sentence
     assert.equal(roleOf("opus", "You are the advisor on this plan."), "advisor");
-    assert.equal(roleOf("sonnet", "Extract the data. An advisor will review it later, far down…".padEnd(500, ".")), "advisor");
-    assert.equal(roleOf("sonnet", `${"x".repeat(450)} advisor`), "worker");
+    assert.equal(roleOf("opus", "<system-reminder>x</system-reminder>\nYou are advising the chief of staff on the rollout."), "advisor");
+    assert.equal(roleOf("sonnet", "## Brief\nYou're the senior technical adviser here. Read the plan."), "advisor");
+    assert.equal(roleOf("opus", "You are an advisor."), "advisor");
+    // the word anywhere else is no sign
+    assert.equal(roleOf("sonnet", "Extract the data. An advisor will review it later."), "worker");
+    assert.equal(roleOf("opus", "Build an overlay in which the user sees all the agents and advisors a session talks to."), "worker");
+    assert.equal(roleOf("opus", "Build it: a Fable-model agent as advisor, Opus and Sonnet agents as workers."), "worker");
+    assert.equal(roleOf("opus", "You are the worker; the advisor will check your work."), "worker");
+    assert.equal(roleOf("opus", "Advise me later. You are the advisor."), "worker");
+    assert.equal(roleOf("opus", null), "worker");
   });
 
   it("puts tool calls in words, one line, redacted", () => {
@@ -172,6 +231,7 @@ describe("agent team: words", () => {
     assert.equal(stepText("Read", { file_path: "/etc/a/b/c/d.ts" }), "Read …/b/c/d.ts");
     assert.equal(stepText("Agent", { description: "Review the diff", prompt: "…" }), "Agent: Review the diff");
     assert.equal(stepText("mcp__local-genie__list_tasks", {}), "local-genie › list_tasks");
+    assert.equal(stepText("SubagentHandback", { message: "Report: …" }), "Handed back its report");
     assert.ok(!stepText("Bash", { command: "curl -H 'Authorization: Bearer abc' x" }).includes("abc"));
   });
 
