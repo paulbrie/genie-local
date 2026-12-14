@@ -119,7 +119,7 @@ import {
   tuneAgent,
   type DelegateTarget,
 } from "@/lib/task-delegate";
-import { EFFORTS, MODELS, type Effort, type Model } from "@/lib/delegate-options";
+import { batchNote, delegateManyBrief, EFFORTS, MODELS, type Effort, type Model } from "@/lib/delegate-options";
 import {
   removeAttachmentFile,
   removeTaskAttachmentDir,
@@ -432,6 +432,72 @@ export async function delegateToNewAgentAction(
   await assignTask(id, task.id, name, `a new agent (${family}, ${level} effort) in ${detail.project.path}`);
   revalidateProject();
   return { ok: true, name };
+}
+
+/**
+ * Delegate several open tickets to one agent, to do one after the other in the order given: a live Claude terminal
+ * (`terminal`; a /clear, /model, /effort first as delegateTaskAction does), or a new one (`terminal` null: named after
+ * the first ticket, started in the project's folder with the whole list as its first prompt). Every ticket becomes
+ * the agent's, its thread saying its place in the batch; the agent moves them to in_progress one at a time.
+ */
+export async function delegateManyToOneAction(
+  slug: string,
+  taskIds: number[],
+  terminal: string | null,
+  note: string | null,
+  freshContext = false,
+  effort: Effort | null = null,
+  model: Model | null = null,
+): Promise<{ ok: true; name: string; queued: boolean } | { ok: false; error: string }> {
+  await requireAdmin();
+  const id = await requireProjectId(slug);
+  const ids = [...new Set(z.array(z.number().int().positive()).min(1).max(30).parse(taskIds))];
+  const tasksInOrder = [];
+  for (const taskId of ids) {
+    const task = await getTask(id, taskId);
+    if (!task) return { ok: false, error: `No task ${taskId} in project ${slug}` };
+    tasksInOrder.push(task);
+  }
+  const trimmedNote = z.string().max(2000).parse(note ?? "").trim() || null;
+  const level = z.enum(EFFORTS).nullable().parse(effort);
+  const family = z.enum(MODELS).nullable().parse(model);
+  const name = terminal === null ? newAgentName(slug, ids[0]) : z.string().trim().min(1).max(100).parse(terminal);
+  if (terminal !== null) {
+    // One in-progress ticket per agent: one already on another isn't given these.
+    const busy = (await delegatedTickets()).find((x) => x.assignee === name && x.status === "in_progress" && !ids.includes(x.id));
+    if (busy) return { ok: false, error: `${name} is on #${busy.id} (${busy.project}), still in progress: pick a free agent` };
+  } else if ((await listTerminals()).some((t) => t.name === name)) {
+    return { ok: false, error: `A terminal "${name}" already exists: pick it as the agent instead` };
+  }
+  // The project's one-at-a-time lock, and a request still being planned (as for one ticket).
+  for (const task of tasksInOrder) {
+    if (task.status === "in_progress") continue;
+    const locked = await projectLockReason(id, task.id);
+    if (locked) return { ok: false, error: locked };
+    const planned = await discoveryBlockReason(task.id);
+    if (planned) return { ok: false, error: `#${task.id}: ${planned}` };
+  }
+  const brief = delegateManyBrief(slug, tasksInOrder, trimmedNote);
+  let queued = false;
+  try {
+    if (terminal === null) {
+      const detail = await getProjectDetail(slug);
+      if (!detail) return { ok: false, error: `No project ${slug}` };
+      await startAgent(name, detail.project.path, brief, { model: family ?? NEW_AGENT.model, effort: level ?? NEW_AGENT.effort });
+    } else {
+      if (z.boolean().parse(freshContext)) await clearContext(name);
+      await tuneAgent(name, { model: family, effort: level });
+      queued = (await sendBrief(name, brief)) === "claude-working";
+    }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  const how = terminal === null ? { model: family ?? NEW_AGENT.model, effort: level ?? NEW_AGENT.effort } : { model: family, effort: level };
+  for (const [i, task] of tasksInOrder.entries()) {
+    await assignTask(id, task.id, name, batchNote(i, ids, trimmedNote), terminal !== null && freshContext, how);
+  }
+  revalidateProject();
+  return { ok: true, name, queued };
 }
 
 export async function deleteTaskAction(slug: string, taskId: number) {

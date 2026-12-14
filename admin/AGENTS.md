@@ -320,6 +320,14 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   "Planning · Claude is thinking" while a turn runs or is due because the person or the owner wrote since the last
   one, "Planning · waiting for their answers", "Plan ready for you", "Planning stalled" after a failed turn). Audit:
   `plan`, `approve`, `sendback`, `skip`.
+- **Delegate several tickets at once** (the board's Open column: each card has a checkbox, shown on hover or while
+  any is picked; the column's header then says "Delegate N…", opening `delegate-many-dialog.tsx`). Two ways: one
+  agent takes them all, one after the other in the order set there (↑/↓; a new agent named after the first ticket,
+  or a live one as the ticket menu offers them, a /clear, a model and an effort as for one ticket) through
+  `delegateManyToOneAction`, briefed with the whole list (`delegateManyBrief`, pure and tested, one line) and each
+  ticket's thread saying its place (`batchNote`: "2 of 3, in order #10, #12, #15"); or each ticket gets a new agent of
+  its own (`delegateToNewAgentAction`, one by one; the dialog lists the outcomes). The lock and planning checks are
+  those of one ticket, per ticket; the agent given several moves them to in_progress one at a time.
 - **Report a bug or idea** (an icon always in the top bar, `FeedbackButton`, beside Search; the Spiridus menu; ⌘K; `src/components/feedback-dialog.tsx`, opened through
   `feedbackDialog` in `src/store/ui.ts`, mounted once in `app/layout.tsx`): a kind, a title and the details from
   whoever is signed in go to `POST /api/feedback`, which files them in Genie's tracker for this server

@@ -34,6 +34,34 @@ export function delegationLine(
   return `Delegated to ${assignee}${how.length ? ` (${how.join(", ")})` : ""}${o.note ? `: ${o.note}` : ""}`;
 }
 
+/** "#10, #12 and #15". */
+const idList = (ids: number[]) => {
+  const refs = ids.map((id) => `#${id}`);
+  return refs.length > 1 ? `${refs.slice(0, -1).join(", ")} and ${refs[refs.length - 1]}` : refs.join("");
+};
+
+/**
+ * The one-line brief typed into the agent that gets several tickets at once, to do one after the other in the
+ * order given (the board's "Delegate N…" on a selection, one agent for all). One line, as delegateBrief: tmux
+ * submits at every newline. Each ticket is read through the local-genie MCP, as for one.
+ */
+export function delegateManyBrief(slug: string, tasks: { id: number; title: string }[], note: string | null): string {
+  const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+  const order = tasks.map((t, i) => `${i + 1}) #${t.id} "${oneLine(t.title)}"`).join(", ");
+  const parts = [
+    `Tickets ${idList(tasks.map((t) => t.id))} of project "${slug}" are assigned to you, to do one after the other, in this order: ${order}.`,
+    `For each in turn: read it with the local-genie MCP (list_tasks (project "${slug}"), list_task_comments and list_task_attachments (its id)), move it to in_progress when you start it (set_task_status), comment on the ticket with questions and progress (add_task_comment), and when it's finished set it to done with the commit sha; then go on to the next.`,
+  ];
+  if (note) parts.push(`Note: ${oneLine(note)}`);
+  return parts.join(" ");
+}
+
+/** What a ticket's thread says of its place in a batch given to one agent: "2 of 3, in order #10, #12, #15" (then the note). */
+export function batchNote(index: number, ids: number[], note: string | null): string {
+  const place = `${index + 1} of ${ids.length}, in order ${ids.map((id) => `#${id}`).join(", ")}`;
+  return note ? `${place}. ${note}` : place;
+}
+
 /** Where Claude Code keeps the defaults /model and /effort save for new sessions, in its user settings. */
 const DEFAULT_KEYS = ["model", "effortLevel", "modelSettings", "fastMode"] as const;
 

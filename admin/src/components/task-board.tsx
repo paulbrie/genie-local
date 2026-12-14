@@ -16,12 +16,14 @@ import {
   moveTaskAction,
 } from "@/app/actions";
 import { ClaudeGlyph, claudeGlyphState } from "@/components/claude-glyph";
+import { DELEGATE_EFFORT_KEY, DELEGATE_MODEL_KEY, DelegateManyDialog, keepChoice, savedChoice } from "@/components/delegate-many-dialog";
 import { DictationControls } from "@/components/dictation";
 import { filesFromPaste, spillLongText, uploadTaskFiles } from "@/components/task-attachments";
 import { STATUS_LABEL, TaskDrawer } from "@/components/task-drawer";
 import { LastTicket } from "@/components/last-ticket";
 import { useTaskLive } from "@/components/use-task-live";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -107,6 +109,19 @@ export function TaskBoard({
     return t.status;
   };
   const attachmentsByTask = useMemo(() => groupBy(attachments), [attachments]);
+
+  // --- a selection of open tickets (their checkboxes): "Delegate N…" in the column's header opens the dialog that
+  // gives them all to one agent, in an order, or each to an agent of its own. A ticket leaving Open leaves it
+  // (`picked` is the selection among the open ones; the raw set may hold ids that left).
+  const [chosen, setChosen] = useState<ReadonlySet<number>>(() => new Set());
+  const [delegating, setDelegating] = useState(false);
+  const select = (id: number, on: boolean) =>
+    setChosen((s) => {
+      const next = new Set(s);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
 
   // --- new task form (files picked, dropped or pasted wait here until created)
   const formRef = useRef<HTMLFormElement>(null);
@@ -216,6 +231,7 @@ export function TaskBoard({
     for (const t of visible) (cols[t.status as TaskStatus] ?? cols.open).push(t);
     return cols;
   }, [visible]);
+  const selected = useMemo(() => new Set([...chosen].filter((id) => columns.open.some((t) => t.id === id))), [chosen, columns]);
 
   function onDragStart(e: React.DragEvent, id: number) {
     dragId.current = id;
@@ -387,6 +403,17 @@ export function TaskBoard({
         </div>
       </form>
 
+      <DelegateManyDialog
+        slug={slug}
+        tasks={columns.open.filter((t) => selected.has(t.id))}
+        open={delegating}
+        onClose={() => setDelegating(false)}
+        onDone={() => {
+          setDelegating(false);
+          setChosen(new Set());
+        }}
+      />
+
       <div className="grid gap-3 md:grid-cols-3">
         {TASK_STATUSES.map((status) => (
           <section
@@ -401,9 +428,29 @@ export function TaskBoard({
             // (min-w-0: a long word in a card never widens the column past the screen)
             className="flex min-h-40 min-w-0 flex-col gap-2 rounded-lg bg-muted/50 p-2"
           >
-            <h3 className="flex items-center justify-between px-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <h3 className="flex h-5 items-center justify-between gap-2 px-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
               {STATUS_LABEL[status]}
-              <span className="tabular-nums">{columns[status].length}</span>
+              {status === "open" && selected.size > 0 ? (
+                <span className="flex items-center gap-1 normal-case tracking-normal">
+                  <button
+                    type="button"
+                    onClick={() => setDelegating(true)}
+                    className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+                  >
+                    Delegate {selected.size}…
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChosen(new Set())}
+                    aria-label="Clear the selection"
+                    className="rounded p-0.5 hover:bg-muted hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </span>
+              ) : (
+                <span className="tabular-nums">{columns[status].length}</span>
+              )}
             </h3>
             {columns[status].map((t) => (
               t.status === "open" ? (
@@ -417,6 +464,9 @@ export function TaskBoard({
                   dragging={draggingId === t.id}
                   planning={planning[t.id] ?? null}
                   agent={null}
+                  selected={selected.has(t.id)}
+                  selecting={selected.size > 0}
+                  onSelect={(on) => select(t.id, on)}
                   assigneeLive={!!t.assignee && terms.some((x) => x.name === t.assignee)}
                   leaseUntil={leaseOf(t)}
                   onOpen={() => setOpenId(t.id)}
@@ -489,6 +539,9 @@ function TaskCard({
   dragging,
   planning,
   agent,
+  selected = false,
+  selecting = false,
+  onSelect,
   assigneeLive,
   leaseUntil,
   onOpen,
@@ -501,6 +554,10 @@ function TaskCard({
   comments: TaskComment[] | undefined;
   attachmentCount: number;
   dragging: boolean;
+  /** an open card: picked for a delegation of several (its checkbox, shown on hover, or while any is picked) */
+  selected?: boolean;
+  selecting?: boolean;
+  onSelect?: (on: boolean) => void;
   /** a request from the portal: where its planning conversation stands (Claude thinking, waiting for their answers, the plan ready…), or null */
   planning: PlanningState | null;
   /** For an in-progress card: its assignee terminal's state. */
@@ -530,11 +587,22 @@ function TaskCard({
       onDragOver={onDragOver}
       onClick={onOpen}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen())}
-      className={`cursor-pointer space-y-1 rounded-md border bg-card p-2 text-sm shadow-xs transition hover:border-foreground/25 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none ${
+      className={`group/card cursor-pointer space-y-1 rounded-md border bg-card p-2 text-sm shadow-xs transition hover:border-foreground/25 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none ${
         dragging ? "opacity-40" : ""
-      }`}
+      } ${selected ? "border-primary/60 bg-primary/5" : ""}`}
     >
       <div className="flex gap-1.5">
+        {onSelect && (
+          // (its own clicks and keys: not the card's open, drag or menu)
+          <span
+            className={`flex shrink-0 items-center self-start pt-0.5 ${selected || selecting ? "" : "opacity-0 group-hover/card:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"}`}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+            draggable={false}
+          >
+            <Checkbox checked={selected} onCheckedChange={(v) => onSelect(!!v)} aria-label={`Select #${task.id}`} />
+          </span>
+        )}
         <span className="shrink-0 font-mono text-xs leading-5 text-muted-foreground tabular-nums">
           #{task.id}
         </span>
@@ -706,25 +774,7 @@ function OptionNote() {
   );
 }
 
-/** The model and effort picked in a task's menu (the last ones, for every task): null leaves the agent's own. */
-const MODEL_KEY = "admin.delegateModel";
-const EFFORT_KEY = "admin.delegateEffort";
-function saved<T>(key: string, is: (v: unknown) => v is T): T | null {
-  try {
-    const v = localStorage.getItem(key);
-    return is(v) ? v : null;
-  } catch {
-    return null;
-  }
-}
-function keep(key: string, v: string | null) {
-  try {
-    if (v) localStorage.setItem(key, v);
-    else localStorage.removeItem(key);
-  } catch {
-    /* ignore */
-  }
-}
+// (the model and effort picked, kept for the next delegation: savedChoice / keepChoice in delegate-many-dialog.tsx)
 
 function DelegateMenu({ slug, task, children }: { slug: string; task: Task; children: React.ReactNode }) {
   const [targets, setTargets] = useState<DelegateTarget[] | null>(null);
@@ -734,17 +784,17 @@ function DelegateMenu({ slug, task, children }: { slug: string; task: Task; chil
   const [effort, setEffort] = useState<Effort | null>(null);
   const load = () => {
     setTargets(null);
-    setModel(saved(MODEL_KEY, isModel));
-    setEffort(saved(EFFORT_KEY, isEffort));
+    setModel(savedChoice(DELEGATE_MODEL_KEY, isModel));
+    setEffort(savedChoice(DELEGATE_EFFORT_KEY, isEffort));
     delegateTargetsAction(slug).then(setTargets, () => setTargets([]));
   };
   const pickModel = (m: Model | null) => {
     setModel(m);
-    keep(MODEL_KEY, m);
+    keepChoice(DELEGATE_MODEL_KEY, m);
   };
   const pickEffort = (e: Effort | null) => {
     setEffort(e);
-    keep(EFFORT_KEY, e);
+    keepChoice(DELEGATE_EFFORT_KEY, e);
   };
   const atEffort = `${model ? `, ${MODEL_LABEL[model]}` : ""}${effort ? `, ${effort} effort` : ""}`;
 

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { delegationLine, EFFORTS, isEffort, isModel, MODELS, restoreDefaults } from "./delegate-options";
+import { batchNote, delegateManyBrief, delegationLine, EFFORTS, isEffort, isModel, MODELS, restoreDefaults } from "./delegate-options";
 
 describe("delegate options", () => {
   it("knows Claude's models and effort levels, and nothing else", () => {
@@ -20,6 +20,24 @@ describe("delegate options", () => {
     assert.equal(delegationLine("Bob", { fresh: true, effort: "low", note: "start with the API" }), "Delegated to Bob (fresh context, low effort): start with the API");
     assert.equal(delegationLine("Bob", { fresh: true }), "Delegated to Bob (fresh context)");
     assert.equal(delegationLine("Bob", { fresh: true, model: "sonnet", effort: "high" }), "Delegated to Bob (fresh context, sonnet, high effort)");
+  });
+});
+
+describe("a batch to one agent", () => {
+  it("briefs the agent with every ticket in order, on one line", () => {
+    const brief = delegateManyBrief("shop", [{ id: 10, title: "Cart  totals\nwrong" }, { id: 12, title: "Checkout" }, { id: 15, title: "Emails" }], " start with the API ");
+    assert.ok(!brief.includes("\n"));
+    assert.ok(brief.startsWith('Tickets #10, #12 and #15 of project "shop" are assigned to you, to do one after the other, in this order: 1) #10 "Cart totals wrong", 2) #12 "Checkout", 3) #15 "Emails".'));
+    assert.ok(brief.includes("then go on to the next."));
+    assert.ok(brief.endsWith("Note: start with the API"));
+    assert.ok(!delegateManyBrief("shop", [{ id: 10, title: "A" }, { id: 12, title: "B" }], null).includes("Note:"));
+    assert.ok(delegateManyBrief("shop", [{ id: 10, title: "A" }, { id: 12, title: "B" }], null).startsWith("Tickets #10 and #12 of"));
+  });
+
+  it("says in each ticket's thread where it stands in the batch", () => {
+    assert.equal(batchNote(0, [10, 12, 15], null), "1 of 3, in order #10, #12, #15");
+    assert.equal(batchNote(2, [10, 12, 15], "start with the API"), "3 of 3, in order #10, #12, #15. start with the API");
+    assert.equal(delegationLine("shop-10", { model: "opus", effort: "high", note: batchNote(1, [10, 12], null) }), "Delegated to shop-10 (opus, high effort): 2 of 2, in order #10, #12");
   });
 });
 
