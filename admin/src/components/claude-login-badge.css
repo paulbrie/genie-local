@@ -1,0 +1,65 @@
+/*
+ * The Claude login's place in the top bar (claude-login-badge.tsx, lib/claude-login-core.ts) and its popover. Its look is
+ * here, as named classes built with @apply, not as utilities in globals.css's sheet (see chief-of-staff.css for why).
+ * @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ */
+@reference "../app/globals.css";
+
+.cl-badge {
+  @apply flex shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-xs whitespace-nowrap text-muted-foreground transition-colors outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.cl-badge[data-state="soon"] {
+  @apply border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400;
+}
+
+.cl-badge[data-state="urgent"],
+.cl-badge[data-state="expired"],
+.cl-badge[data-state="signed-out"] {
+  @apply border-destructive/60 bg-destructive/10 font-semibold text-destructive;
+}
+
+.cl-badge[data-state="unknown"] {
+  @apply border-dashed border-muted-foreground/50;
+}
+
+/* The words ahead of the time: dropped on a phone, where the icon and the time say it (the label stays for a reader). */
+.cl-badge-name {
+  @apply hidden sm:inline;
+}
+
+.cl-time {
+  @apply font-mono tabular-nums;
+}
+
+.cl-pop {
+  @apply w-80 max-w-[calc(100vw-1rem)] rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-xl;
+}
+
+.cl-pop h2 {
+  @apply mb-2 flex items-center gap-1.5 text-sm font-semibold;
+}
+
+.cl-pop p {
+  @apply mt-1.5 text-muted-foreground;
+}
+
+.cl-pop strong {
+  @apply font-medium text-foreground;
+}
+
+.cl-when {
+  @apply rounded-md bg-muted/60 px-2 py-1.5 text-foreground;
+}
+
+.cl-cmd {
+  @apply mt-1.5 flex items-center gap-1.5 rounded-md border bg-muted/40 py-1 pr-1 pl-2 font-mono text-[11px] text-foreground;
+}
+
+.cl-btn {
+  @apply inline-flex shrink-0 items-center gap-1 rounded-md border bg-background px-2 py-1 text-xs text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60;
+}
+
+.cl-foot {
+  @apply mt-2.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground;
+}

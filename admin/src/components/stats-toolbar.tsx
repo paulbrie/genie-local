@@ -13,6 +13,7 @@ import { AdminUpdateButton } from "@/components/admin-update-button";
 import { CommandPaletteButton } from "@/components/command-palette";
 import { PageTitle } from "@/components/desktop/desktop-menu";
 import { FeedbackButton } from "@/components/feedback-dialog";
+import { ClaudeLoginBadge } from "@/components/claude-login-badge";
 import { SessionsIndicator } from "@/components/sessions-indicator";
 import { ProjectsMemoryBadge } from "@/components/project-memory-badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -75,9 +76,10 @@ export function StatsToolbar() {
         <Menu className="size-5" />
       </button>
       <PageTitle />
-      <div className="flex min-w-0 flex-1 items-center">
+      <div className="flex min-w-0 flex-1 items-center overflow-hidden">
         <Gauges stats={stats} error={error} />
       </div>
+      <ClaudeLoginBadge />
       <ProjectsMemoryBadge />
       <span className="hidden text-xs text-muted-foreground sm:inline">
         {error

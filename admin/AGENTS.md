@@ -93,6 +93,20 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   Origin/Referer; reproduce with a real browser. Prod (`next start` on `/admin`)
   has no such dev-origin restriction.
 
+- **The Claude login's end, in the top bar.** "Claude login · 7 d" (`claude-login-badge.tsx`, in `stats-toolbar.tsx`;
+  icon and time only on a phone) shows when the box's login ends, since then the box's Claude agents and the admin's
+  own small Claude jobs stop. Source: `claude auth status` (`--json`, and `--text` for the range) and nothing else,
+  never `~/.claude`; `claude-login.ts` runs it unshielded with `~/.local/bin` on PATH and HOME set (systemd's PATH
+  lacks it), 15 s timeout, one answer shared by all viewers and kept 30 min (10 min under a week out, 5 min when
+  near, past, signed out; 2 min after a failure); "Check again" (POST `/api/claude/login`, admin session only)
+  asks anew, at most every 10 s. `claude-login-core.ts` (pure, tested) keeps only method and dates (the email,
+  organisation and plan the command prints never leave `readStatus`) and gives the state: fine, soon (7 days or less,
+  amber), urgent (2 days or less, red), expired, signed out, unknown (failed, no date, API key). The CLI says the
+  sign-in "ends between" two dates and that renewing doesn't move them: `loginExpiresAt` is the later one, the
+  earlier is only in the text form; nothing says why they differ, so the count is to the date given, and urgent also
+  starts two days before the earlier day. The popover has no login flow: the date in the viewer's time zone, what
+  stops, `claude auth login` to run as genie on the box (copy button). `CLAUDE_AUTH_BIN` replaces the command (tests).
+
 - **Updating from GitHub.** The toolbar button (`src/lib/admin-update.ts`, polled every 3 min via
   `/api/admin-update`) shows "Deploy N commits" when origin has commits to `admin/` the live admin
   doesn't (`next.config.ts` bakes the commit a production build is made from into `ADMIN_BUILT_COMMIT`;

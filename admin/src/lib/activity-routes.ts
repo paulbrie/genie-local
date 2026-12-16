@@ -86,6 +86,7 @@ export const API_ROUTES = [
   "/api/chrome/pages",
   "/api/chrome/screenshot",
   "/api/claude/comms",
+  "/api/claude/login",
   "/api/claude/logs",
   "/api/claude/logs/tail",
   "/api/claude/memories",
