@@ -28,6 +28,24 @@ CLAUDE.md and what the owner says now all come first. An approval the owner gave
   there (SendMessage), or wait.
 - Don't redo an agent's work while it runs, and don't guess at its result.
 
+### Before starting a worker: recycle, and look at the memory
+
+1. **Is there one to recycle?** A finished worker can be sent a follow-up (SendMessage with its id) and still knows what
+   it read. Reuse it for a correction to its own work, or for more work in the files it already knows. Start a fresh one
+   when the subject is different, or when the old one has used a lot of its context: past about 200,000 tokens (its
+   hand-back notice says how many) each step costs more and details get lost. A review always goes to a fresh agent: nobody
+   judges their own work. Workers belong to the session that started them; to pass one's knowledge to another session,
+   write it down.
+2. **Is there room?** Check the box's available memory (`free -m`, the "available" column) before starting or recycling
+   one, every time. An agent is a few hundred MB, but its test server, browser and build are what fill the box: allow
+   about 3 GB for a worker that tests in a browser, and what the project's documents say for a production build (the
+   admin's peaks around 17 GB). Keep at least 4 GB free after that, counting what the agents already running have yet to
+   start. Not enough: wait for one to finish, or run them one after the other, and tell the owner. Never two
+   heavy builds at once. Don't stop anything you didn't start to make room.
+3. Say in a few words which you chose: "the worker that built X takes this", or "a fresh one, because…".
+
+Keep a short list of your workers as you go: the id, its area, the files it changed, how full it is, free or busy.
+
 **Codex**: `codex exec --skip-git-repo-check -C <dir> -s read-only -o <answer-file> - < prompt.txt`, as a background
 command. Attach images with `-i`. Its shell sandbox may not work on a box: then have it answer from what the prompt and
 the images give it. It sends what you give it to an outside company: customer documents only with the owner's word.
