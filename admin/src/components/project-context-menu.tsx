@@ -61,7 +61,6 @@ const OPS: Record<ScriptOp, { run: typeof startAppAction; doing: string; done: s
  */
 export function ProjectContextMenu({
   slug,
-  hasGit,
   ports,
   onNavigate,
   onChanged,
@@ -69,7 +68,6 @@ export function ProjectContextMenu({
   children,
 }: {
   slug: string;
-  hasGit: boolean;
   /** Ports of its running apps. */
   ports: number[];
   onNavigate: () => void;
@@ -247,12 +245,11 @@ export function ProjectContextMenu({
           <NotebookPen />
           Notes
         </ContextMenuItem>
-        {hasGit && (
-          <ContextMenuItem onClick={() => go(`${base}/git`)}>
-            <GitBranch />
-            Git
-          </ContextMenuItem>
-        )}
+        {/* (always: a project with no repository gets the way to one there) */}
+        <ContextMenuItem onClick={() => go(`${base}/git`)}>
+          <GitBranch />
+          Git
+        </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem onClick={() => go("/projects")}>
           <FileCode2 />

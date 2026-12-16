@@ -5,6 +5,7 @@ import { type Dirent, promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { hasOwnRepo } from "@/lib/own-repo";
 import type {
   AppSignals,
   GitSignals,
@@ -214,7 +215,8 @@ function emptyFs(): FsSignals {
 /** Collect all signals for a single app directory. Never throws. */
 async function collectApp(slug: string, dir: string): Promise<AppSignals> {
   const errors: string[] = [];
-  const isGit = await pathExists(path.join(dir, ".git"));
+  // a repository of its own: without one git can use, the git calls below would read /opt/project's
+  const isGit = await hasOwnRepo(dir);
 
   // --- git signals ---
   const gitSignals = emptyGit();

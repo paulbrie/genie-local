@@ -1,0 +1,125 @@
+/*
+ * The Git tab's empty state (git-setup.tsx imports it): a project with no repository, and the way to one. Its look is
+ * here, as named classes built with @apply, not as utilities in globals.css's sheet: a deploy's build reuses the last
+ * build's webpack cache, which has handed back the client stylesheet of the build before (see agent-team-overlay.css),
+ * so utilities seen for the first time in a new component can be missing on the live admin. A stylesheet of its own
+ * is compiled when it is new or changed.
+ * @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ */
+@reference "../app/globals.css";
+
+.gitsetup {
+  @apply min-w-0 space-y-3;
+}
+
+.gitsetup-head {
+  @apply flex min-w-0 items-start gap-3 rounded-lg border p-3;
+}
+
+.gitsetup-title {
+  @apply text-sm font-medium;
+}
+
+.gitsetup-path {
+  @apply font-mono break-all;
+}
+
+/* the two ways, side by side when there's room, one under the other on a phone */
+.gitsetup-grid {
+  @apply grid min-w-0 gap-3 md:grid-cols-2;
+}
+
+.gitsetup-panel {
+  @apply min-w-0 space-y-3 rounded-lg border p-3 text-sm;
+}
+
+.gitsetup-panel h3 {
+  @apply flex items-center gap-2 font-medium;
+}
+
+.gitsetup-field {
+  @apply grid min-w-0 gap-1.5;
+}
+
+.gitsetup-hint {
+  @apply text-xs text-muted-foreground;
+}
+
+.gitsetup-actions {
+  @apply flex flex-wrap items-center gap-2;
+}
+
+/* what's in the folder: one chip a name, wrapping, a long name broken anywhere rather than past the edge */
+.gitsetup-entries {
+  @apply flex min-w-0 flex-wrap gap-1 font-mono text-xs;
+}
+.gitsetup-entries > li {
+  @apply max-w-full rounded bg-muted px-1.5 py-0.5 break-all;
+}
+
+.gitsetup-note {
+  @apply space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200;
+}
+
+.gitsetup-error {
+  @apply space-y-1.5 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive;
+}
+
+.gitsetup-ok {
+  @apply text-xs text-emerald-700 dark:text-emerald-400;
+}
+
+.gitsetup-job {
+  @apply min-w-0 space-y-2 rounded-md border bg-muted/40 px-3 py-2;
+}
+
+/* the clone's progress: the native <progress>, its track and fill drawn here */
+.gitsetup-progress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  container-type: inline-size;
+  display: block;
+  inline-size: 100%;
+  block-size: 0.5rem;
+  border-radius: 9999px;
+  background: var(--muted);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.1);
+  --gitsetup-indeterminate-duration: 1.5s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gitsetup-progress {
+    --gitsetup-indeterminate-duration: 10s;
+  }
+}
+.gitsetup-progress:indeterminate {
+  --gitsetup-animation: gitsetup-indeterminate var(--gitsetup-indeterminate-duration) infinite linear;
+}
+.gitsetup-progress::-webkit-progress-bar {
+  background: transparent;
+}
+.gitsetup-progress::-webkit-progress-value {
+  background: var(--primary);
+  border-radius: 9999px;
+  transition: inline-size 0.3s;
+  animation: var(--gitsetup-animation, revert-rule);
+}
+.gitsetup-progress::-moz-progress-bar {
+  background: var(--primary);
+  border-radius: 9999px;
+  transition: inline-size 0.3s;
+  animation: var(--gitsetup-animation, revert-rule);
+}
+@keyframes gitsetup-indeterminate {
+  from,
+  to {
+    inline-size: 30%;
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
+}

@@ -35,12 +35,6 @@ export default async function ProjectPage({
   if (tab && (PROJECT_TABS as readonly string[]).includes(tab)) redirect(`${base}/${tab}`);
 
   const detail = await getProject(slug);
-  const hasGit = !!detail?.apps.some(({ app }) => app.isGit);
   const hasNext = (await Promise.all((detail?.apps ?? []).map(({ app }) => nextDependency(app.path)))).some((v) => v !== null);
-  return (
-    <ProjectTabRedirect
-      slug={slug}
-      tabs={PROJECT_TABS.filter((t) => (t !== "git" || hasGit) && (t !== "next" || hasNext))}
-    />
-  );
+  return <ProjectTabRedirect slug={slug} tabs={PROJECT_TABS.filter((t) => t !== "next" || hasNext)} />;
 }

@@ -119,6 +119,21 @@ export async function saveRemote(
   return { saved: (await savedRemote(slug, app))!, check };
 }
 
+/**
+ * Keep the token a repo was just cloned with (the Git tab's Import), as the Remote dialog keeps one: encrypted, its
+ * last 4 characters as the hint, for that URL (origin already, set by the clone). Push and Refresh then use it.
+ */
+export async function keepToken(slug: string, app: string, remoteUrl: string, token: string): Promise<void> {
+  const pid = await projectId(slug);
+  const t = cleanToken(token);
+  const url = normalizeRemoteUrl(remoteUrl);
+  const set = { remoteUrl: url, tokenEnc: encrypt(t), tokenHint: tokenHint(t), updatedAt: new Date() };
+  await db
+    .insert(gitCredentials)
+    .values({ projectId: pid, app, ...set })
+    .onConflictDoUpdate({ target: [gitCredentials.projectId, gitCredentials.app], set });
+}
+
 /** Forget a repo's saved remote and token. Its `origin` stays as it is. */
 export async function forgetRemote(slug: string, app: string): Promise<void> {
   await db

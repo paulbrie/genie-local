@@ -130,7 +130,6 @@ export function ProjectsWidget({ folded }: { folded: boolean }) {
               <ProjectContextMenu
                 key={p.slug}
                 slug={p.slug}
-                hasGit={p.hasGit}
                 ports={p.ports}
                 onNavigate={() => {}}
                 onChanged={() => setReload((n) => n + 1)}

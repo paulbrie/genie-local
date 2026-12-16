@@ -14,7 +14,7 @@ import { readScripts } from "@/lib/signals";
 /**
  * A project: its header and the tab bar. Each tab is its own page
  * (/projects/<slug>/scripts, /production, /vercel, /tasks, /access, /notes, /memory, /files, /next, /git, /git/<hash>).
- * Next.js shows when an app depends on `next`, Git when one is a repo.
+ * Next.js shows when an app depends on `next`. Git always shows: with no repository it offers to import or start one.
  */
 export default async function ProjectLayout({
   children,
@@ -47,7 +47,7 @@ export default async function ProjectLayout({
     { id: "memory", label: "Memory" },
     { id: "files", label: "Files" },
     ...(appNext.some((v) => v !== null) ? [{ id: "next", label: "Next.js" }] : []),
-    ...(apps.some(({ app }) => app.isGit) ? [{ id: "git", label: "Git" }] : []),
+    { id: "git", label: "Git" },
   ];
 
   return (

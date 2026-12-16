@@ -5,6 +5,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { hasOwnRepo } from "@/lib/own-repo";
 import { PROJECTS_ROOT, resolveProjectPath } from "@/lib/signals";
 
 const execFileAsync = promisify(execFile);
@@ -119,14 +120,9 @@ export type GitRepo = { app: string; path: string };
 // Repo resolution (path-traversal guarded, mirrors signals.ts)
 // ---------------------------------------------------------------------------
 
-async function isRepo(dir: string): Promise<boolean> {
-  try {
-    await fs.access(path.join(dir, ".git"));
-    return true;
-  } catch {
-    return false;
-  }
-}
+// A repository of its own (own-repo.ts), not only a `.git` there: with none git can use, git would act on the
+// /opt/project repository around the project, and the Git tab would show and act on its history.
+const isRepo = hasOwnRepo;
 
 /**
  * Every git repo under a project: the project dir itself if it is one, else its

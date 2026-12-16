@@ -388,6 +388,30 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `GIT_CONFIG_COUNT/KEY/VALUE` in the environment (`gitRemoteEnv`), never in `.git/config`, the URL
   or argv; the user name beside it is the host's (`tokenUser`: `x-access-token` on GitHub, `oauth2` on GitLab and
   elsewhere, `x-token-auth` on Bitbucket). Saving checks it with `git ls-remote`. `APP_ENC_KEY` may be hex or base64 (crypto.ts).
+- **A project with no repository** still has its Git tab (always in the tab bar, the sidebar's right-click and ⌘K):
+  it offers Import from a git URL or Start a new repository (`git-setup.tsx`, its look in `git-setup.css`;
+  `src/lib/git-import.ts`, pure parts in `git-import-core.ts`, tested; `GET|POST|DELETE /api/git/import`,
+  `POST /api/git/init`). **Own repository only**: a project folder sits inside the /opt/project repo, so git run in
+  one with no `.git` of its own, or one git can't use (an empty `.git` folder, a `gitdir:` file pointing nowhere),
+  acts on /opt/project's history. `hasOwnRepo` (`src/lib/own-repo.ts`: HEAD, objects/, refs/, or a gitdir file whose
+  folder has a HEAD) is what `listRepos` / `resolveRepo` (every /api/git route, the commit page), the scan's `isGit`
+  and the portal chat's recent commits ask, not whether `.git` exists. Import: https or ssh (`user@host:path`,
+  `ssh://`) or `owner/repo` for GitHub, nothing else (no file://, http://, `ext::`, a leading `-`; `parseRemote`), an
+  optional branch (`checkBranch`, check-ref-format's rules) and token. git runs with `remoteGitEnv`: no prompts at all,
+  `protocol.allow=never` but https and ssh, `GIT_CEILING_DIRECTORIES` at the projects' root, arguments after `--`, no
+  submodules; a token goes as `authEnv`'s header (the box's credential helpers off for that run), the URL made https,
+  and once the clone is in place it is kept as the Remote dialog keeps one (`keepToken`), for Push and Refresh. Without
+  a token, the box's own git login and ssh key are used, as for Push. Only into an empty folder (anything there, hidden
+  files too, is listed and nothing is done); the clone runs in the background in the admin (one per project, kept in
+  memory, its progress from `--progress`, followed each second by the tab; Cancel kills its process group; 10 min
+  without a word or 3 h in all stop it) into `.git-import-<slug>-XXXXXX` in the projects' root (hidden from scans),
+  and only once whole are its entries moved into the folder, which is never replaced (a terminal sitting in it stays
+  there) and never written over: should something appear in it meanwhile, nothing is moved. A failure or a cancel
+  removes the temporary folder; the project's is as it was. Then a rescan, so its apps and scripts show. Start: `git
+  init` on main, refused over a `.git` git can't use or when apps are in subfolders (one repository at the top would
+  make them one app), files already there left uncommitted; an origin when given (a token kept as above), checked with
+  `git ls-remote`. Both set the repo's user.name/email from /opt/project's when git has none. An admin restart mid-clone
+  loses the job: its temporary folder goes at the project's next import.
 - **Review before push** (a project's Git tab). Per project: branches (globs), whose pushes
   (agents = shells with `CLAUDECODE` set, people, both), block-at severity, effort, skipped files,
   timeout. Saved to `/opt/project/.review/config.json` (by repo; `REVIEW_DIR` overrides) and a

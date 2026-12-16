@@ -585,7 +585,6 @@ function ProjectsGroup({
               <ProjectContextMenu
                 key={p.slug}
                 slug={p.slug}
-                hasGit={p.hasGit}
                 ports={p.ports ?? []}
                 onNavigate={onNavigate}
                 onChanged={() => setReload((n) => n + 1)}

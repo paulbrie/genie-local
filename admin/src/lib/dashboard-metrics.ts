@@ -19,8 +19,6 @@ export type ProjectNavItem = {
   /** Tickets not done (open + in progress). */
   openTasks: number;
   inProgress: number;
-  /** One of its apps is a git repo (it has a Git tab). */
-  hasGit: boolean;
 };
 
 /** Active projects with a running flag and ticket counts: the sidebar's Projects list. */
@@ -32,7 +30,7 @@ export async function getProjectNav(): Promise<ProjectNavItem[]> {
       .where(eq(projects.archived, false))
       .orderBy(projects.slug),
     db
-      .select({ projectId: apps.projectId, slug: apps.slug, isGit: apps.isGit, port: apps.port })
+      .select({ projectId: apps.projectId, slug: apps.slug, port: apps.port })
       .from(apps),
     db
       .select({
@@ -61,7 +59,6 @@ export async function getProjectNav(): Promise<ProjectNavItem[]> {
       ports: up.flatMap((a) => (a.port == null ? [] : [a.port])).sort((x, y) => x - y),
       openTasks: n("open") + n("in_progress"),
       inProgress: n("in_progress"),
-      hasGit: appRows.some((a) => a.projectId === p.id && a.isGit),
     };
   });
 }

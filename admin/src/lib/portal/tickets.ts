@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 
 import { db } from "@/db";
 import { taskAttachments, taskComments, tasks } from "@/db/schema";
+import { hasOwnRepo } from "@/lib/own-repo";
 
 import { authorLabel, filedBy, filedByLike, isDelegationNote, plainStatus, portalAuthor, withoutPortalNote } from "./core";
 import { PortalError, type PortalSession } from "./db";
@@ -162,11 +163,15 @@ export async function chatMaterial(s: PortalSession) {
     }
   }
   let commits: string[] = [];
-  try {
-    const { stdout } = await run("git", ["-C", s.project.path, "log", "-30", "--pretty=%s"], { timeout: 5000, maxBuffer: 1 << 20 });
-    commits = stdout.split("\n").filter(Boolean);
-  } catch {
-    /* no repo */
+  // Only from the project's own repository: in a folder with none, git finds /opt/project's around it, whose commits
+  // are no business of the portal's people.
+  if (await hasOwnRepo(s.project.path)) {
+    try {
+      const { stdout } = await run("git", ["-C", s.project.path, "log", "-30", "--pretty=%s"], { timeout: 5000, maxBuffer: 1 << 20 });
+      commits = stdout.split("\n").filter(Boolean);
+    } catch {
+      /* no commits yet */
+    }
   }
   return {
     readme,
