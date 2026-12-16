@@ -1,4 +1,4 @@
-// GET: a project's npm scripts per app, each with whether it's running, for
+// GET: a project's scripts per app (npm's, or the command set for an app with no package.json), each with whether it's running, for
 // the sidebar's right-click menu (Scripts ▸).
 import { NextRequest, NextResponse } from "next/server";
 
@@ -6,7 +6,7 @@ import { getRunningInfo } from "@/lib/app-run-status";
 import { mountPath } from "@/lib/nginx";
 import { runSlug } from "@/lib/run-slug";
 import { getProjectDetail } from "@/lib/scan";
-import { readScripts } from "@/lib/signals";
+import { appScripts } from "@/lib/app-command";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +18,7 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
   if (!detail) return NextResponse.json({ error: "no such project" }, { status: 404 });
   const [running, scripts] = await Promise.all([
     getRunningInfo().then((r) => new Set(r.map((x) => x.slug)), () => new Set<string>()),
-    Promise.all(detail.apps.map(({ app }) => readScripts(app.path))),
+    Promise.all(detail.apps.map(({ app }) => appScripts(app.path, app.runCommand))),
   ]);
   const apps = detail.apps.map(({ app }, i) => ({
     app: app.slug,

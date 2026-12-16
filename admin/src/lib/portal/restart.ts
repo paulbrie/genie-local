@@ -3,7 +3,7 @@ import "server-only";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 
 import { db } from "@/db";
 import { apps } from "@/db/schema";
@@ -31,7 +31,8 @@ export async function restartTestVersion(s: PortalSession, app: string | null): 
   const rows = await db
     .select({ id: apps.id, slug: apps.slug, name: apps.name })
     .from(apps)
-    .where(and(eq(apps.projectId, s.project.id), isNotNull(apps.port)))
+    // (never an app run by a command set in the admin: package.json's dev run only, below)
+    .where(and(eq(apps.projectId, s.project.id), isNotNull(apps.port), isNull(apps.runCommand)))
     .orderBy(apps.slug);
   if (!rows.length) throw new PortalError(409, "There's no test version to restart.");
   const row = app === null ? (rows.length === 1 ? rows[0] : null) : (rows.find((r) => r.slug === app) ?? null);

@@ -400,6 +400,7 @@ export async function getAppRunTarget(projectId: number, appId: number) {
       image: apps.runImage,
       memMaxMb: apps.runMemMaxMb,
       cpus: apps.runCpus,
+      runCommand: apps.runCommand,
     })
     .from(apps)
     .innerJoin(projects, eq(apps.projectId, projects.id))
@@ -422,6 +423,14 @@ export async function updateAppRunSettings(projectId: number, appId: number, run
       runCpus: run.cpus,
       updatedAt: new Date(),
     })
+    .where(and(eq(apps.id, appId), eq(apps.projectId, projectId)));
+}
+
+/** Set (or clear, with null) the command an app with no package.json runs (app-command-core.ts). Scoped to the owning project. */
+export async function updateAppRunCommand(projectId: number, appId: number, command: string | null) {
+  await db
+    .update(apps)
+    .set({ runCommand: command, updatedAt: new Date() })
     .where(and(eq(apps.id, appId), eq(apps.projectId, projectId)));
 }
 

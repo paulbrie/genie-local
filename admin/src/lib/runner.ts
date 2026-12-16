@@ -436,6 +436,11 @@ export type StartOpts = {
   script: string;
   /** How to run it (the app's settings); the default runs it on the box. */
   run?: RunSettings;
+  /**
+   * An app with no package.json: the command set for it (apps.run_command), run as `sh -c <command>` in its folder in
+   * place of `npm run <script>`, as npm runs a script; everything else (slug, log, scope, PORT, Stop) is the same.
+   */
+  command?: string | null;
 };
 
 /**
@@ -460,7 +465,7 @@ export async function startApp(opts: StartOpts): Promise<RunStatus> {
   await fs.mkdir(RUN_LOG_ROOT, { recursive: true });
   await sweep(slug, run.isolation === "docker");
 
-  const npm = ["npm", "run", script];
+  const npm = opts.command ? ["sh", "-c", opts.command] : ["npm", "run", script];
   const env = childEnv(port);
   let cmd: string, args: string[], how: string;
   if (run.isolation === "docker") {
@@ -497,7 +502,7 @@ export async function startApp(opts: StartOpts): Promise<RunStatus> {
   const logPath = logPathFor(slug);
   await fs.appendFile(
     logPath,
-    `\n[admin ${new Date().toISOString()}] starting "${slug}" — npm run ${script}` +
+    `\n[admin ${new Date().toISOString()}] starting "${slug}" — ${opts.command ?? `npm run ${script}`}` +
       ` (PORT=${port ?? "unset"}${caps ? `, max ${caps}` : ""}) in ${appDir}, ${how}\n`,
   );
 

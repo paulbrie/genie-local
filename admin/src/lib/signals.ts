@@ -5,6 +5,7 @@ import { type Dirent, promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { hasRunEntry } from "@/lib/app-command-core";
 import { hasOwnRepo } from "@/lib/own-repo";
 import type {
   AppSignals,
@@ -92,6 +93,11 @@ async function discoverApps(
     if (await isApp(child)) apps.push({ slug: e.name, path: child });
   }
   apps.sort((a, b) => a.slug.localeCompare(b.slug));
+  // Neither, and no app inside: a folder with a server or a page at its top (serve.mjs, index.html…) is one app, to
+  // run by a command set for it (app-command-core.ts). Only then, so no project with apps in subfolders changes.
+  if (apps.length === 0 && hasRunEntry(entries.filter((e) => e.isFile()).map((e) => e.name))) {
+    return [{ slug: "", path: projectDir }];
+  }
   return apps;
 }
 

@@ -69,6 +69,10 @@ export const apps = pgTable(
     runImage: text("run_image"),
     runMemMaxMb: integer("run_mem_max_mb"),
     runCpus: real("run_cpus"),
+    // An app with no package.json: the command line its run starts (`sh -c`, in its folder, PORT from `port`), set by
+    // someone signed in to the admin, never taken from the repository (src/lib/app-command-core.ts). Null = none. An
+    // app with one is routed with its prefix stripped and only for those signed in (nginx-routes.ts, renderProjectsConfText).
+    runCommand: text("run_command"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

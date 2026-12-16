@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 
 import { AccessPanel } from "@/components/portal/access-panel";
 import { db } from "@/db";
@@ -24,7 +24,8 @@ export default async function ProjectAccessPage({ params }: { params: Promise<{ 
     listPortalAudit(id),
     getPortalSharing(id),
     getProduction(id),
-    db.select({ slug: apps.slug }).from(apps).where(and(eq(apps.projectId, id), isNotNull(apps.port))).orderBy(apps.slug),
+    // (as the portal lists them: an app run by a command is for those signed in to the admin only)
+    db.select({ slug: apps.slug }).from(apps).where(and(eq(apps.projectId, id), isNotNull(apps.port), isNull(apps.runCommand))).orderBy(apps.slug),
     db.select({ id: projectVercel.projectId }).from(projectVercel).where(eq(projectVercel.projectId, id)),
     db.select({ id: projectRailway.projectId }).from(projectRailway).where(eq(projectRailway.projectId, id)),
   ]);

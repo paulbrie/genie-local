@@ -186,6 +186,72 @@ describe("the nginx routes (T242)", () => {
     assert.ok(!clean.includes("DUPLICATE") && !clean.includes("a;b") && !clean.includes("{ }"));
   });
 
+  it("routes an app run by a command with its prefix stripped, behind the admin's login, refusing other sites' origins", () => {
+    const auth = { check: "http://127.0.0.1:3002/admin/api/authcheck", login: "/admin/login", hosts: ["paul.cloud.example", "bad host;"] };
+    const text = renderProjectsConfText(
+      [
+        { project: "garden", app: "", port: 4000, mount: "/projects/garden" },
+        { project: "rts", app: "", port: 4173, mount: "/projects/rts", gated: true },
+      ],
+      auth,
+    );
+    // the npm app as before; the shared check once, before the apps
+    assert.match(text, /location \/projects\/garden \{ proxy_pass http:\/\/127\.0\.0\.1:4000; \}/);
+    assert.equal(text.split("location = /__spiridus/app-auth {").length, 2);
+    assert.ok(text.indexOf("/__spiridus/app-auth {") < text.indexOf("/projects/garden"));
+    assert.match(text, /proxy_pass http:\/\/127\.0\.0\.1:3002\/admin\/api\/authcheck;/);
+    assert.match(text, /location @spiridus_app_login \{ return 302 \/admin\/login; \}/);
+    // the gated one
+    assert.match(text, /location = \/projects\/rts \{ return 302 \/projects\/rts\/\$is_args\$args; \}/);
+    const block = text.slice(text.indexOf("location /projects/rts/ {"));
+    const lines = block.slice(0, block.indexOf("\n}") + 2).split("\n").map((l) => l.trim());
+    assert.deepEqual(lines.slice(0, 6), [
+      "location /projects/rts/ {",
+      'set $spiridus_origin "$http_origin $http_host";',
+      'if ($spiridus_origin !~* "^( [^ ]+|https?://([^ ]+) \\2|https?://(paul\\.cloud\\.example) [^ ]+)$") { return 403; }',
+      "auth_request /__spiridus/app-auth;",
+      "error_page 401 = @spiridus_app_login;",
+      "proxy_set_header Host 127.0.0.1:4173;",
+    ]);
+    for (const l of [
+      "proxy_set_header Origin http://127.0.0.1:4173;",
+      "proxy_set_header Connection $connection_upgrade;",
+      "proxy_redirect / /projects/rts/;",
+      "proxy_cookie_path / /projects/rts/;",
+      "proxy_pass http://127.0.0.1:4173/;",
+    ]) assert.ok(lines.includes(l), l);
+    assert.ok(!text.includes("bad host"));
+    // the origin check: no Origin, the request's own host, the public host; never another site
+    const re = new RegExp("^( [^ ]+|https?://([^ ]+) \\2|https?://(paul\\.cloud\\.example) [^ ]+)$", "i");
+    assert.ok(re.test(" paul.cloud.example"));
+    assert.ok(re.test("https://paul.cloud.example paul.cloud.example"));
+    assert.ok(re.test("http://127.0.0.1:8091 127.0.0.1:8091"));
+    assert.ok(re.test("https://paul.cloud.example 10.0.0.5:3000"));
+    assert.ok(!re.test("https://evil.example paul.cloud.example"));
+    assert.ok(!re.test("https://paul.cloud.example.evil.example paul.cloud.example"));
+    assert.ok(!re.test("null paul.cloud.example"));
+    assert.ok(!re.test("http://127.0.0.1:8091 127.0.0.1:8092"));
+  });
+
+  it("leaves an app run by a command unrouted when there's no admin to check the sign-in with, and no shared check without one", () => {
+    const rows = [{ project: "rts", app: "", port: 4173, mount: "/projects/rts", gated: true }];
+    for (const auth of [undefined, { check: "http://evil.example/x", login: "/admin/login", hosts: [] }, { check: "http://127.0.0.1:3002/admin/api/authcheck", login: "/admin; x", hosts: [] }]) {
+      const text = renderProjectsConfText(rows, auth);
+      assert.ok(!text.includes("location /projects/rts"), JSON.stringify(auth));
+      assert.match(text, /# rts\/\(root\) — run by a command, not routed/);
+    }
+    assert.ok(!renderProjectsConfText([{ project: "garden", app: "", port: 4000, mount: "/projects/garden" }], { check: "http://127.0.0.1:3002/admin/api/authcheck", login: "/admin/login", hosts: [] }).includes("app-auth"));
+  });
+
+  it("knows a stopped gated app's route by its mount with a slash", () => {
+    const top = parseNginx(`server { listen 3000; location /projects/rts/ { auth_request /__spiridus/app-auth; proxy_pass http://127.0.0.1:4173/; } }`, "/opt/project/admin/nginx/projects.conf");
+    const { servers, routes } = extractRoutes(top, () => true);
+    const apps: AppRow[] = [{ appId: 9, project: "rts", app: "", port: 4173, mount: "/projects/rts", running: false }];
+    const dead = findProblems({ routes, servers, listeners: [], apps }).find((p) => p.kind === "dead-route");
+    assert.equal(dead?.level, "info");
+    assert.deepEqual(dead?.appIds, [9]);
+  });
+
   it("diffs line by line", () => {
     const d = diffLines("a\nb\nc", "a\nB\nc\nd");
     assert.deepEqual(d.map((x) => x.op + x.text), [" a", "-b", "+B", " c", "+d"]);

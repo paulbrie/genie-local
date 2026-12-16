@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 
 import { db } from "@/db";
 import { apps } from "@/db/schema";
@@ -25,7 +25,8 @@ export async function portalLinks(projectId: number, slug: string, sharing?: Por
   const s = sharing ?? (await getPortalSharing(projectId));
   const [production, rows] = await Promise.all([
     s.showLive ? getProduction(projectId) : null,
-    s.showDev || s.devRestart ? db.select({ slug: apps.slug, name: apps.name }).from(apps).where(and(eq(apps.projectId, projectId), isNotNull(apps.port))).orderBy(apps.slug) : [],
+    // (not an app run by a command: it is only for those signed in to the admin, and the portal never runs one)
+    s.showDev || s.devRestart ? db.select({ slug: apps.slug, name: apps.name }).from(apps).where(and(eq(apps.projectId, projectId), isNotNull(apps.port), isNull(apps.runCommand))).orderBy(apps.slug) : [],
   ]);
   const single = rows.length === 1;
   const name = (a: { slug: string; name: string | null }) => a.name || a.slug || slug;

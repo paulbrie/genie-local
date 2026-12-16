@@ -54,7 +54,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
 - nginx config: `/etc/nginx/sites-available/ft-admin` (`sudo nginx -t &&
   sudo systemctl reload nginx` after edits) — routes `/admin`→:3002 and
   `/admin-dev`→:3003 (longest-prefix, so they never collide). It also proxies each
-  project at `/projects/<name>/` → a per-port app (generated in `nginx/projects.conf`).
+  project at `/projects/<name>/` → a per-port app (generated in `nginx/projects.conf`): public, the prefix kept,
+  except an app run by a command (below), which is behind the admin's login with the prefix stripped.
 - **Auth is enforced in-app by `src/proxy.ts`** — Next 16's "Proxy" (the renamed
   Middleware; `middleware.ts` is deprecated). It gates every route behind a signed
   session cookie (`admin_session`, HMAC-SHA256 via `src/lib/session.ts`, key =
@@ -121,7 +122,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   top-level dir; an `apps` row per sub-project/app (immediate subdir with `.git`
   or `package.json`, e.g. `shop/server-app`, `shop/server-admin`; `slug=''` if the
   project dir is itself an app). `status_snapshots` are **per app** (`app_id`);
-  `notes` and `tasks` are **per project** (`project_id`).
+  `notes` and `tasks` are **per project** (`project_id`). A project folder with neither and no such subfolder, but a
+  server or a page at its top (`hasRunEntry`: serve.mjs, server.mjs, serve.js, server.js, index.html), is one app.
 
 ## Code layout & rules
 
@@ -173,6 +175,28 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   a pure `runSlug()`/`isAppServerRunning()` shared by server and client. An app
   reads as "running" on the dashboard when its `dev` or `start` unit is alive.
   Keep runner + run-slug in sync.
+- **Apps with no package.json** (rts: `node serve.mjs`; a static site) run by a **command** set in the admin
+  (`apps.run_command`, migration 0038; `src/lib/app-command.ts`, pure parts in `app-command-core.ts`, tested). Kept
+  in the DB, not in a file in the project: what runs is what someone signed in to the admin typed or accepted, and a
+  pull can't change it. The app card (Scripts tab, `app-command-form.tsx`, its look in `app-command.css`) proposes one
+  from the folder (`proposeRunCommand`: a Node server of the usual name at the top, with the port its `PORT || 4173`
+  says; else `python3 -m http.server "$PORT" --bind 127.0.0.1` for an index.html at the top or in public/, dist/,
+  build/, web/, site/, www/) and a free port (`suggestPort`, other apps' and live ports skipped); nothing runs until
+  it's saved (`setAppCommandAction`, admin session only; it sets the port too when the app has none, then regenerates
+  the include) and Run is clicked. It is then the app's `start` script (`appScripts`: package.json's scripts, else
+  `{ start: command }`), so Run / Stop / Restart / logs / memory / the running dot / Open are those of any script: the
+  runner runs `sh -c <command>` in place of `npm run start` (`StartOpts.command`), PORT from the app's port, in its
+  scope or container as set. The portal never runs one: its restart takes package.json's `dev` only and, with its
+  links and the Access tab, leaves out apps with a command. **Its route** (`renderProjectsConfText`, `gatedAppBlock`):
+  such an app knows nothing of the prefix or the public host (rts' serve.mjs refuses any Host or Origin but its own
+  loopback address: the only guard on routes that start Codex with the box's login or drive the open game tab), so
+  nginx strips the prefix (`/projects/<slug>` redirects to `…/`), refuses a request whose Origin is another site's
+  (403: allowed are none, `$http_host`'s, APP_PUBLIC_HOSTS'; one `if` with `return`, the safe use), lets through only
+  a session `auth_request` accepts (`/__spiridus/app-auth` → the live admin's `/api/authcheck`, as /vscode/;
+  `NGINX_APP_AUTH_ADMIN` for another; signed out → `/admin/login`), and only then sends Host and Origin as
+  `127.0.0.1:<port>`. Its own redirects and cookie paths are put back under the prefix; WebSockets and streamed
+  answers pass as for any app. No route at all when the check's address is unusable. The app must use relative URLs
+  (rts does). Every `/projects/…` app shares the admin's origin (its localStorage too), as before.
 - `src/store/ui.ts` — `subjecto` `Subject`s for **UI state only** (search, view
   mode). Server data stays in RSC/DB; use `useSubject` from `subjecto/react`.
 - **One interface: the desktop.** (There was a Classic / Desktop switch, kept in the `admin_shell` cookie; both are

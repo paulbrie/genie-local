@@ -370,7 +370,8 @@ export function findProblems(input: { routes: Route[]; servers: ServerInfo[]; li
   // a route to a port nothing listens on
   for (const r of routes) {
     if (r.upstream.kind !== "proxy" || !isLocal(r.upstream.host) || byPort.has(r.upstream.port)) continue;
-    const app = apps.find((a) => a.port === (r.upstream as { port: number }).port && a.mount === r.path);
+    // (an app run by a command is routed at its mount with a slash: generatedAppBlock)
+    const app = apps.find((a) => a.port === (r.upstream as { port: number }).port && (a.mount === r.path || `${a.mount}/` === r.path));
     out.push({
       kind: "dead-route", level: app && !app.running ? "info" : "warn", port: r.upstream.port, routeIds: [r.id], appIds: app ? [app.appId] : undefined,
       message: `${r.path} → :${r.upstream.port}: nothing listens there${app ? (app.running ? "" : ` (${appLabel(app)} is stopped)`) : ""}.`,
@@ -419,8 +420,86 @@ export function portChangeConflicts(appId: number, port: number | null, apps: Ap
 
 // ---- the generated include ---------------------------------------------------
 
-/** One app's line in the generated include: its mount path and port. */
-export type ConfRow = { project: string; app: string; port: number | null; mount: string };
+/**
+ * One app's line in the generated include: its mount path and port. `gated`: the app runs by a command set in the
+ * admin (no package.json, apps.run_command), so it knows nothing of the prefix nor of a public host: see
+ * gatedAppBlock.
+ */
+export type ConfRow = { project: string; app: string; port: number | null; mount: string; gated?: boolean };
+
+/**
+ * Where nginx asks whether a request is signed in to the admin (`check`, the live admin's /api/authcheck on the
+ * loopback, as /vscode/ does), where it sends one that isn't (`login`), and the admin's public hosts
+ * (APP_PUBLIC_HOSTS), whose origin is a gated app's own as well as the request's Host.
+ */
+export type AppAuth = { check: string; login: string; hosts: string[] };
+
+const SAFE_CHECK = /^http:\/\/127\.0\.0\.1:\d{1,5}\/[A-Za-z0-9._/-]*$/;
+const SAFE_HOST = /^[A-Za-z0-9.-]+(?::\d{1,5})?$/;
+/** The internal location nginx asks, and the named one a signed-out request goes to. */
+export const APP_AUTH_LOCATION = "/__spiridus/app-auth";
+const APP_LOGIN_LOCATION = "@spiridus_app_login";
+
+function validAuth(auth: AppAuth | undefined): AppAuth | null {
+  if (!auth || !SAFE_CHECK.test(auth.check) || !SAFE_MOUNT.test(auth.login) || auth.login.includes("..")) return null;
+  return { ...auth, hosts: auth.hosts.filter((h) => SAFE_HOST.test(h)) };
+}
+
+/**
+ * An app run by a command, behind the admin's login. It was written to be opened at http://127.0.0.1:<port>/ by the
+ * person at the machine (rts' serve.mjs refuses any other Host or Origin, the only guard on APIs that start a coding
+ * agent with the box's login), so here:
+ * - the prefix is stripped (`proxy_pass …/`), its own redirects and cookies put back under it;
+ * - a request whose Origin is another website's is refused (403), never presented as the app's own: allowed are no
+ *   Origin, the request's own host (`$http_host`) and the admin's public hosts. One `if` with `return` only, the one
+ *   use of `if` in a location that is safe with a proxy_pass that has a URI;
+ * - then only someone signed in to the admin gets through (`auth_request` against the admin's session, as /vscode/;
+ *   anyone else is sent to its login): outside users of the portal have no session;
+ * - and only then Host and Origin are the app's loopback address, so its "local only" checks pass. Its CLI-only
+ *   routes (those that want no Origin) are thereby closed from here.
+ * proxy_set_header here replaces the server's, so the forwarding and WebSocket headers are set again.
+ */
+function gatedAppBlock(r: ConfRow & { port: number }, auth: AppAuth): string[] {
+  const local = `127.0.0.1:${r.port}`;
+  const hosts = auth.hosts.map((h) => h.replace(/\./g, "\\."));
+  const origins = `^( [^ ]+|https?://([^ ]+) \\2${hosts.length ? `|https?://(${hosts.join("|")}) [^ ]+` : ""})$`;
+  return [
+    `location = ${r.mount} { return 302 ${r.mount}/$is_args$args; }`,
+    `location ${r.mount}/ {`,
+    `    set $spiridus_origin "$http_origin $http_host";`,
+    `    if ($spiridus_origin !~* "${origins}") { return 403; }`,
+    `    auth_request ${APP_AUTH_LOCATION};`,
+    `    error_page 401 = ${APP_LOGIN_LOCATION};`,
+    `    proxy_set_header Host ${local};`,
+    `    proxy_set_header Origin http://${local};`,
+    "    proxy_set_header X-Real-IP $remote_addr;",
+    "    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+    `    proxy_set_header X-Forwarded-Prefix ${r.mount};`,
+    "    proxy_set_header Upgrade $http_upgrade;",
+    "    proxy_set_header Connection $connection_upgrade;",
+    `    proxy_pass http://${local}/;`,
+    // (after proxy_pass: `default` is made from it)
+    "    proxy_redirect default;",
+    `    proxy_redirect / ${r.mount}/;`,
+    `    proxy_cookie_path / ${r.mount}/;`,
+    "}",
+  ];
+}
+
+/** The two locations every gated app shares: the sign-in check (a subrequest, no body) and the way to the login. */
+function appAuthBlock(auth: AppAuth): string[] {
+  return [
+    "# Apps run by a command (no package.json): nginx asks the admin whether the request is signed in.",
+    `location = ${APP_AUTH_LOCATION} {`,
+    "    internal;",
+    `    proxy_pass ${auth.check};`,
+    "    proxy_pass_request_body off;",
+    '    proxy_set_header Content-Length "";',
+    "}",
+    `location ${APP_LOGIN_LOCATION} { return 302 ${auth.login}; }`,
+    "",
+  ];
+}
 
 // Slugs come from directory names; only allow a safe charset in generated
 // config to prevent any Nginx directive injection.
@@ -436,16 +515,20 @@ function isValidPort(p: number | null): p is number {
  * share is written once per app, as before, but flagged in a comment above each
  * (T242): the admin refuses new duplicates; old ones show on the Nginx page.
  */
-export function renderProjectsConfText(rows: ConfRow[]): string {
+export function renderProjectsConfText(rows: ConfRow[], appAuth?: AppAuth): string {
+  const auth = validAuth(appAuth);
   const count = new Map<number, string[]>();
   for (const r of rows) if (isValidPort(r.port)) count.set(r.port, [...(count.get(r.port) ?? []), `${r.project}/${r.app || "(root)"}`]);
-  const blocks: string[] = [
+  const head = [
     "# GENERATED from the admin DB (apps.port). Do not edit by hand;",
     "# it is overwritten whenever a port is changed in the admin UI.",
     "# The prefix is PRESERVED (no strip): each app must set its Next basePath",
-    "# to the mount path shown in the comment.",
+    "# to the mount path shown in the comment. Except an app run by a command:",
+    "# its prefix is stripped, and only those signed in to the admin reach it.",
     "",
   ];
+  const blocks: string[] = [];
+  let gated = false;
   for (const r of rows) {
     if (!isValidPort(r.port)) continue;
     if (!SAFE_SLUG.test(r.project)) continue;
@@ -453,6 +536,16 @@ export function renderProjectsConfText(rows: ConfRow[]): string {
     if (!SAFE_MOUNT.test(r.mount) || r.mount.includes("..")) continue;
     const shared = count.get(r.port) ?? [];
     if (shared.length > 1) blocks.push(`# DUPLICATE PORT ${r.port}: shared with ${shared.filter((x) => x !== `${r.project}/${r.app || "(root)"}`).join(", ")} — give each app its own`);
+    if (r.gated) {
+      // (no way to ask about the sign-in: no route at all, rather than an open one)
+      if (!auth) {
+        blocks.push(`# ${r.project}/${r.app || "(root)"} — run by a command, not routed: no admin to check the sign-in with`, "");
+        continue;
+      }
+      gated = true;
+      blocks.push(`# ${r.project}/${r.app || "(root)"} — run by a command: prefix stripped, for those signed in to the admin`, ...gatedAppBlock({ ...r, port: r.port }, auth), "");
+      continue;
+    }
     blocks.push(
       `# ${r.project}/${r.app || "(root)"} — app basePath must be '${r.mount}'`,
       // No trailing slash on proxy_pass -> the full request URI is preserved.
@@ -460,7 +553,7 @@ export function renderProjectsConfText(rows: ConfRow[]): string {
       "",
     );
   }
-  return blocks.join("\n");
+  return [...head, ...(gated && auth ? appAuthBlock(auth) : []), ...blocks].join("\n");
 }
 
 export type DiffLine = { op: " " | "+" | "-"; text: string };

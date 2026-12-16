@@ -64,6 +64,7 @@ import {
   moveTask,
   setTaskStatus,
   updateAppPort,
+  updateAppRunCommand,
   updateAppRunSettings,
   updateNote,
   updateTask,
@@ -107,6 +108,8 @@ import { requireAdmin } from "@/lib/require-admin";
 import { getProjectDetail, rescanProject, scanAndPersist } from "@/lib/scan";
 import { listTerminals } from "@/lib/terminals";
 import { readScripts } from "@/lib/signals";
+import { checkRunCommand } from "@/lib/app-command-core";
+import { hasPackageJson, scriptToRun } from "@/lib/app-command";
 import {
   NEW_AGENT,
   newAgentName,
@@ -682,19 +685,15 @@ async function requireAppTarget(slug: string, appId: number) {
   return target;
 }
 
-/** Validate a script name AND that it actually exists in the app's package.json. */
+/**
+ * Validate a script name AND that the app has it: in its package.json, or, with none, the command set for it
+ * (app-command.ts). Returns the command to run in place of `npm run` (null for an npm script).
+ */
 async function requireScript(
-  target: { path: string; projectSlug: string; appSlug: string },
+  target: { path: string; projectSlug: string; appSlug: string; runCommand: string | null },
   script: string,
-): Promise<string> {
-  const parsed = scriptNameSchema.parse(script);
-  const scripts = await readScripts(target.path);
-  if (!(parsed in scripts)) {
-    throw new Error(
-      `No "${parsed}" script in ${target.projectSlug}/${target.appSlug}`,
-    );
-  }
-  return parsed;
+): Promise<{ script: string; command: string | null }> {
+  return scriptToRun(target, scriptNameSchema.parse(script));
 }
 
 /** Start one app+script (detached, logs to /tmp/projects/<app>-<script>.log). */
@@ -705,13 +704,14 @@ export async function startAppAction(
 ): Promise<RunStatus> {
   await requireAdmin();
   const t = await requireAppTarget(slug, appId);
-  const parsedScript = await requireScript(t, script);
+  const parsed = await requireScript(t, script);
   const status = await startApp({
     dir: t.path,
     projectSlug: t.projectSlug,
     appSlug: t.appSlug,
     port: t.port,
-    script: parsedScript,
+    script: parsed.script,
+    command: parsed.command,
     run: t.run,
   });
   revalidateProject();
@@ -739,17 +739,51 @@ export async function restartAppAction(
 ): Promise<RunStatus> {
   await requireAdmin();
   const t = await requireAppTarget(slug, appId);
-  const parsedScript = await requireScript(t, script);
+  const parsed = await requireScript(t, script);
   const status = await restartApp({
     dir: t.path,
     projectSlug: t.projectSlug,
     appSlug: t.appSlug,
     port: t.port,
-    script: parsedScript,
+    script: parsed.script,
+    command: parsed.command,
     run: t.run,
   });
   revalidateProject();
   return status;
+}
+
+/**
+ * Set (or clear, with null) the command an app with no package.json runs, by someone signed in (a proposal from its
+ * folder is only shown until then: app-command-core.ts). With `port`, an app that has none gets it too, checked as
+ * the Port field checks one. Then the include is regenerated and nginx reloaded: an app with a command is routed with
+ * its prefix stripped and only for those signed in to the admin, one without as before. A run under way keeps going
+ * with the command it was started with.
+ */
+export async function setAppCommandAction(
+  slug: string,
+  appId: number,
+  command: string | null,
+  port?: number | null,
+): Promise<NginxApplyResult> {
+  await requireAdmin();
+  const projectId = await requireProjectId(slug);
+  const t = await requireAppTarget(slug, appId);
+  const parsedCommand = command === null ? null : checkRunCommand(command);
+  if (parsedCommand !== null && (await hasPackageJson(t.path))) {
+    return { ok: false, message: `${t.projectSlug}/${t.appSlug || "(root)"} has a package.json: its scripts are what runs.` };
+  }
+  const parsedPort = port == null ? null : z.number().int().min(1).max(65535).parse(port);
+  if (parsedPort !== null && t.port === null) {
+    const taken = await portTakenBy(appIdSchema.parse(appId), parsedPort);
+    if (taken) return { ok: false, message: taken };
+    await updateAppPort(projectId, appIdSchema.parse(appId), parsedPort);
+  }
+  await updateAppRunCommand(projectId, appIdSchema.parse(appId), parsedCommand);
+  const result = await applyNginx();
+  revalidateProject();
+  revalidatePath("/nginx");
+  return result;
 }
 
 const runSettingsSchema = z.object({

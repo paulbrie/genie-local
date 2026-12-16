@@ -11,7 +11,7 @@ import { getNotes, getProduction, getTasks } from "@/lib/data";
 import { nextDependency } from "@/lib/next-dir";
 import { getProject } from "@/lib/project-page";
 import { isProjectStarred, sessionSubject } from "@/lib/project-stars";
-import { readScripts } from "@/lib/signals";
+import { appScripts } from "@/lib/app-command";
 
 /**
  * A project: its header and the tab bar. Each tab is its own page
@@ -31,15 +31,15 @@ export default async function ProjectLayout({
   const { project, apps } = detail;
   const subject = await sessionSubject();
 
-  const [notes, tasks, production, appScripts, appNext, starred] = await Promise.all([
+  const [notes, tasks, production, scriptsOf, appNext, starred] = await Promise.all([
     getNotes(project.id),
     getTasks(project.id),
     getProduction(project.id),
-    Promise.all(apps.map(({ app }) => readScripts(app.path))),
+    Promise.all(apps.map(({ app }) => appScripts(app.path, app.runCommand))),
     Promise.all(apps.map(({ app }) => nextDependency(app.path))),
     subject ? isProjectStarred(subject, project.id).catch(() => false) : false,
   ]);
-  const scriptCount = appScripts.reduce((n, s) => n + Object.keys(s).length, 0);
+  const scriptCount = scriptsOf.reduce((n, s) => n + Object.keys(s).length, 0);
   const tabs = [
     { id: "scripts", label: `Scripts (${scriptCount})` },
     { id: "production", label: "Production" },

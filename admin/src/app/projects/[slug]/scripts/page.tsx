@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 
 import { AppCard } from "@/components/project-app-card";
 import { getProject } from "@/lib/project-page";
-import { readScripts } from "@/lib/signals";
+import { appScripts } from "@/lib/app-command";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,7 @@ export default async function ProjectScriptsPage({
   if (apps.length === 0) {
     return <p className="text-sm text-muted-foreground">No apps discovered in this project yet.</p>;
   }
-  const appScripts = await Promise.all(apps.map(({ app }) => readScripts(app.path)));
+  const scriptsOf = await Promise.all(apps.map(({ app }) => appScripts(app.path, app.runCommand)));
   return (
     <div className="space-y-4">
       {apps.map(({ app, snapshots }, i) => (
@@ -29,7 +29,7 @@ export default async function ProjectScriptsPage({
           singleApp={apps.length === 1}
           app={app}
           snapshots={snapshots}
-          scripts={appScripts[i]}
+          scripts={scriptsOf[i]}
         />
       ))}
     </div>

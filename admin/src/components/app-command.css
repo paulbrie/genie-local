@@ -1,0 +1,40 @@
+/*
+ * The Run command of an app with no package.json (app-command-form.tsx imports it). Its look is here, as named
+ * classes built with @apply, not as utilities in globals.css's sheet: a deploy's build has handed back the client
+ * stylesheet of the build before (see agent-team-overlay.css), so utilities seen for the first time in a new component
+ * can be missing on the live admin. A stylesheet of its own is compiled when it is new or changed.
+ * @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ */
+@reference "../app/globals.css";
+
+.appcmd {
+  @apply min-w-0 space-y-2 border-t pt-3 text-sm;
+}
+
+.appcmd-label {
+  @apply text-xs tracking-wide text-muted-foreground uppercase;
+}
+
+.appcmd-row {
+  @apply flex min-w-0 flex-wrap items-center gap-1.5;
+}
+
+.appcmd-code {
+  @apply min-w-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs break-all;
+}
+
+.appcmd-input {
+  @apply h-7 min-w-0 flex-1 font-mono text-xs;
+}
+
+.appcmd-note {
+  @apply text-xs text-muted-foreground;
+}
+
+.appcmd-warn {
+  @apply text-xs text-amber-700 dark:text-amber-300;
+}
+
+.appcmd-open {
+  @apply text-xs text-muted-foreground hover:underline;
+}

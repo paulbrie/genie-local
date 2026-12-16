@@ -11,7 +11,7 @@ import { db } from "@/db";
 import { apps, projects } from "@/db/schema";
 import {
   DEFAULT_PORT_POLICY, applyWithRollback, diffLines, expandIncludes, extractRoutes, findProblems, parseNginx,
-  portChangeConflicts, renderProjectsConfText, type AppRow, type ConfRow, type Conflict, type DiffLine, type ListenerInfo,
+  portChangeConflicts, renderProjectsConfText, type AppAuth, type AppRow, type ConfRow, type Conflict, type DiffLine, type ListenerInfo,
   type PortPolicy, type Problem, type Route, type ServerInfo,
 } from "@/lib/nginx-routes";
 import { readListeners } from "@/lib/listeners";
@@ -42,11 +42,26 @@ export function mountPath(
     : `/projects/${proj}/${app}`;
 }
 
-/** Every app with its port and mount path (and an id), in the include's order. */
+/**
+ * The admin nginx asks whether a request to an app run by a command is signed in: the live one, on the loopback with
+ * its base path (as /vscode/ in the site's config), whichever instance writes the include; `NGINX_APP_AUTH_ADMIN`
+ * for another (a test instance). Its public hosts are the writer's APP_PUBLIC_HOSTS.
+ */
+function appAuth(): AppAuth {
+  const base = new URL(process.env.NGINX_APP_AUTH_ADMIN ?? "http://127.0.0.1:3002/admin");
+  const prefix = base.pathname.replace(/\/+$/, "");
+  return {
+    check: `${base.origin}${prefix}/api/authcheck`,
+    login: `${prefix}/login`,
+    hosts: (process.env.APP_PUBLIC_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean),
+  };
+}
+
+/** Every app with its port and mount path (and an id), in the include's order; `gated` when it runs by a set command. */
 async function appConfRows(): Promise<(ConfRow & { appId: number })[]> {
   // All apps (to know per-project counts), plus ports for routing.
   const rows = await db
-    .select({ appId: apps.id, proj: projects.slug, app: apps.slug, port: apps.port })
+    .select({ appId: apps.id, proj: projects.slug, app: apps.slug, port: apps.port, runCommand: apps.runCommand })
     .from(apps)
     .innerJoin(projects, eq(apps.projectId, projects.id))
     .orderBy(projects.slug, apps.slug);
@@ -61,11 +76,17 @@ async function appConfRows(): Promise<(ConfRow & { appId: number })[]> {
     app: r.app,
     port: r.port,
     mount: mountPath(r.proj, r.app, appsPerProject.get(r.proj) === 1),
+    gated: !!r.runCommand,
   }));
 }
 
+/** The ports apps have (to offer a free one). */
+export async function appPorts(): Promise<number[]> {
+  return (await appConfRows()).flatMap((r) => (r.port === null ? [] : [r.port]));
+}
+
 export async function renderProjectsConf(): Promise<string> {
-  return renderProjectsConfText(await appConfRows());
+  return renderProjectsConfText(await appConfRows(), appAuth());
 }
 
 export type NginxApplyResult = {
@@ -175,8 +196,8 @@ export type PortChangePreview = { conflicts: Conflict[]; diff: DiffLine[]; chang
 export async function previewPortChange(appId: number, port: number | null): Promise<PortChangePreview> {
   const [rows, ls, appList] = await Promise.all([appConfRows(), readListeners(), appRows()]);
   const conflicts = portChangeConflicts(appId, port, appList, ls);
-  const before = renderProjectsConfText(rows);
-  const after = renderProjectsConfText(rows.map((r) => (r.appId === appId ? { ...r, port } : r)));
+  const before = renderProjectsConfText(rows, appAuth());
+  const after = renderProjectsConfText(rows.map((r) => (r.appId === appId ? { ...r, port } : r)), appAuth());
   return { conflicts, diff: diffLines(before, after), changed: before !== after };
 }
 

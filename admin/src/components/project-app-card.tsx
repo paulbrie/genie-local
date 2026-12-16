@@ -1,3 +1,4 @@
+import { AppCommandForm } from "@/components/app-command-form";
 import { AppPortForm } from "@/components/app-port-form";
 import { AppRunForm } from "@/components/app-run-form";
 import { appLabel } from "@/components/project-card";
@@ -20,7 +21,10 @@ import {
 } from "@/components/ui/table";
 import type { AppRow, SnapshotRow } from "@/lib/scan";
 import { formatBytes, formatDateTime, formatRelativeTime } from "@/lib/format";
-import { mountPath } from "@/lib/nginx";
+import { detectRunCommand, hasPackageJson } from "@/lib/app-command";
+import { suggestPort } from "@/lib/app-command-core";
+import { appPorts, mountPath } from "@/lib/nginx";
+import { portAllowed } from "@/lib/nginx-routes";
 import { listeningPortPids, resolveImage, runCapabilities, statusForWithPort } from "@/lib/runner";
 import type { AppSignals } from "@/lib/types";
 
@@ -46,11 +50,22 @@ export async function AppCard({
   const scriptEntries = Object.entries(scripts);
   // One `ss` snapshot shared across every script's port fallback (see
   // statusForWithPort) so the dots match the dashboard even on the first paint.
-  const [portPids, can, autoImage] = await Promise.all([
+  const [portPids, can, autoImage, noPackage] = await Promise.all([
     listeningPortPids(),
     runCapabilities(),
     resolveImage(app.path, null),
+    hasPackageJson(app.path).then((has) => !has),
   ]);
+  // No package.json: the command set for it (shown as its `start` script), or what its folder suggests, with a port
+  // for an app that has none (app-command-core.ts). Only a proposal until someone saves it.
+  const proposal = noPackage && !app.runCommand ? await detectRunCommand(app.path) : null;
+  const suggestedPort =
+    proposal && app.port === null
+      ? suggestPort(proposal.port, [...(await appPorts()), ...portPids.keys()], (p) => portAllowed(p))
+      : null;
+  const mount = mountPath(projectSlug, app.slug, singleApp);
+  // (an app run by a command is routed at its mount with a slash, behind the admin's login: nginx-routes.ts)
+  const gated = !!app.runCommand;
   const scriptStatuses = await Promise.all(
     scriptEntries.map(([name]) =>
       statusForWithPort(projectSlug, app.slug, name, app.port, portPids),
@@ -187,6 +202,19 @@ export async function AppCard({
           </details>
         )}
 
+        {(noPackage || app.runCommand) && (
+          <AppCommandForm
+            projectSlug={projectSlug}
+            appId={app.id}
+            command={app.runCommand}
+            proposal={proposal}
+            suggestedPort={suggestedPort}
+            port={app.port}
+            mount={mount}
+            unused={!noPackage}
+          />
+        )}
+
         {scriptEntries.length > 0 && (
           <div className="border-t pt-3">
             <AppRunForm
@@ -209,12 +237,13 @@ export async function AppCard({
               (Nginx /projects/<project>/<app>/), not the admin UI. */}
           {app.port ? (
             <a
-              href={mountPath(projectSlug, app.slug, singleApp)}
+              href={gated ? `${mount}/` : mount}
               target="_blank"
               rel="noopener noreferrer"
               className="text-xs text-muted-foreground hover:underline"
+              title={gated ? "Only for people signed in to the admin" : undefined}
             >
-              live ↗ (:{app.port})
+              live ↗ (:{app.port}{gated ? ", signed in" : ""})
             </a>
           ) : (
             <Badge
