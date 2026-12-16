@@ -11,6 +11,8 @@ export type Command = {
   detail?: string;
   /** more words it answers to, not shown */
   keywords?: string;
+  /** before the others of its kind that match as well (the Chief of Staff among the terminals) */
+  first?: boolean;
 };
 
 // (same score: pages first, then projects, a project's tabs, terminals, actions)
@@ -29,7 +31,8 @@ function wordScore(w: string, label: string, labelWords: string[], extraWords: s
 
 /**
  * The commands that match `query`, best first: every word typed has to match (the label or the keywords, from a
- * word's start best), so "acc ver" finds "acccess › Vercel". An empty query keeps them all, in the order given.
+ * word's start best), so "acc ver" finds "acccess › Vercel". Among those that match as well, of a kind, one marked
+ * `first` comes first. An empty query keeps them all, in the order given.
  */
 export function rankCommands<T extends Command>(items: readonly T[], query: string, limit = 50): T[] {
   const typed = words(query);
@@ -53,6 +56,7 @@ export function rankCommands<T extends Command>(items: readonly T[], query: stri
     (a, b) =>
       b.score - a.score ||
       KIND_ORDER[a.item.kind] - KIND_ORDER[b.item.kind] ||
+      Number(!!b.item.first) - Number(!!a.item.first) ||
       a.item.label.length - b.item.label.length ||
       a.at - b.at,
   );

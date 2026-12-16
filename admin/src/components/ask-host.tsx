@@ -8,15 +8,15 @@ import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { askQueue, settleAsk, type AskRequest } from "@/lib/ask";
 import { cn } from "@/lib/utils";
-import { Z_GLOBAL_OVERLAY } from "@/lib/z-layers";
+import { Z_DIALOGS } from "@/lib/z-layers";
 
 /** Long messages read as the body under a short heading rather than as the heading. */
 const SHORT = 90;
 
 /**
  * Draws confirmDialog() / promptDialog() (src/lib/ask.ts) one at a time, in the
- * app's dialog style, above the terminal windows and the docks. Mounted once in
- * the root layout.
+ * app's dialog style, in the dialogs' layer (Z_DIALOGS: above the terminal
+ * windows, the docks and the Agents overlay). Mounted once in the root layout.
  */
 export function AskHost() {
   const [queue] = useSubject(askQueue);
@@ -48,11 +48,11 @@ function AskPopup({ r }: { r: AskRequest }) {
   return (
     <AlertDialogPrimitive.Portal>
       <AlertDialogPrimitive.Backdrop
-        style={{ zIndex: Z_GLOBAL_OVERLAY + 1 }}
+        style={{ zIndex: Z_DIALOGS }}
         className="fixed inset-0 bg-black/20 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0"
       />
       <AlertDialogPrimitive.Popup
-        style={{ zIndex: Z_GLOBAL_OVERLAY + 2 }}
+        style={{ zIndex: Z_DIALOGS }}
         data-testid="ask-dialog"
         // (the page under it keeps its shortcuts to itself while it is open: Escape still closes it)
         onKeyDown={(e) => {

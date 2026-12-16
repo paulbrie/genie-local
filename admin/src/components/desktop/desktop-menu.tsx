@@ -9,6 +9,7 @@ import { useSubject } from "subjecto/react";
 import { Lockup, Wisp } from "@/components/brand/wisp";
 import { openFeedback } from "@/components/feedback-dialog";
 import { NAV_FLAT, NAV_HREFS } from "@/components/nav-items";
+import { MenuLayer } from "@/components/ui/menu-layer";
 import { BASE_PATH } from "@/lib/config";
 import { appOf } from "@/lib/desktop";
 import { useWispState } from "@/lib/use-nav-badges";
@@ -22,7 +23,8 @@ export function openSettings(push: (href: string) => void) {
 /**
  * The Spiridush menu, from the sidebar's logo (the lockup, the wisp alone on the rail; the wisp shows the agents' state,
  * winks on hover): Settings, Home, the theme, a bug report or idea for the Spiridush team, log out, as a dropdown under it (the widgets are shown or hidden from the
- * wallpaper's right-click and Settings). `onPick`: after an item is picked (the phone's drawer closes).
+ * wallpaper's right-click and Settings). `onPick`: after an item is picked (the phone's drawer closes). It opens in the
+ * menus' layer (MenuLayer), over the terminal windows, which the sidebar's own layer is under.
  */
 export function SpiridushMenu({ rail, onPick }: { rail: boolean; onPick?: () => void }) {
   const router = useRouter();
@@ -30,12 +32,15 @@ export function SpiridushMenu({ rail, onPick }: { rail: boolean; onPick?: () => 
   const { resolvedTheme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  // Dismiss on a click outside, or Escape.
+  // Dismiss on a click outside (the menu is in <body>, not in the root), or Escape.
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!rootRef.current?.contains(t) && !menuRef.current?.contains(t)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     window.addEventListener("pointerdown", onDown);
@@ -58,6 +63,7 @@ export function SpiridushMenu({ rail, onPick }: { rail: boolean; onPick?: () => 
   return (
     <div ref={rootRef} className={`relative flex min-w-0 items-center ${rail ? "" : "flex-1"}`}>
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         onMouseEnter={wink}
@@ -70,9 +76,12 @@ export function SpiridushMenu({ rail, onPick }: { rail: boolean; onPick?: () => 
         {rail ? <Wisp size={22} motion={motion} title="" /> : <Lockup size={20} motion={motion} />}
       </button>
       {open && (
-        <div
+        <MenuLayer
+          ref={menuRef}
+          anchor={buttonRef}
+          offset={6}
           role="menu"
-          className="scrollbar-hover absolute top-full left-0 z-50 mt-1.5 max-h-[calc(100vh-3.5rem)] w-56 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10"
+          className="scrollbar-hover max-h-[calc(100vh-3.5rem)] w-56 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10"
         >
           <button
             type="button"
@@ -114,7 +123,7 @@ export function SpiridushMenu({ rail, onPick }: { rail: boolean; onPick?: () => 
           >
             <LogOut /> Log out
           </button>
-        </div>
+        </MenuLayer>
       )}
     </div>
   );

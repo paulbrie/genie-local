@@ -6,6 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
+import { CHIEF_OPTION, chiefChanges, chiefFirst, chiefOf, type ChiefMarked } from "@/lib/chief-of-staff";
 import { cleanEnv, staleTmuxEnvKeys } from "@/lib/clean-env.mjs";
 import { unshielded } from "@/lib/oom-shield.mjs";
 import { PASTE_DIR as PASTES } from "@/lib/terminal-pastes";
@@ -56,6 +57,7 @@ export type Terminal = {
   tokens: ClaudeTokens | null; // cumulative session tokens (Claude sessions only)
   memBytes: number; // memory (PSS) of the pane's process tree (shell + command + what it started)
   dead: boolean; // the pane's program exited and tmux kept it (remain-on-exit)
+  chief: boolean; // the Chief of Staff (chief-of-staff.ts): listed first
   /** claude-background: what runs, e.g. "1 shell", "2 agents" (backgroundWork) */
   background?: string | null;
 };
@@ -391,6 +393,7 @@ export async function listTerminals(): Promise<Terminal[]> {
         "#{pane_current_path}",
         "#{pane_pid}",
         "#{pane_dead}",
+        `#{${CHIEF_OPTION}}`,
       ].join("\t"),
     ]);
   } catch (err) {
@@ -410,6 +413,8 @@ export async function listTerminals(): Promise<Terminal[]> {
   } catch {
     /* the session's active pane, then */
   }
+  // (each session's Chief of Staff mark, by its target)
+  const marks = new Map<string, string>();
   const base = out
     .split("\n")
     .filter(Boolean)
@@ -417,6 +422,7 @@ export async function listTerminals(): Promise<Terminal[]> {
     .filter((f) => f[0]?.startsWith(PREFIX))
     .map((f) => {
       const [command, cwd, pid, dead] = own.get(f[0]) ?? f.slice(4);
+      marks.set(f[0], f[8] ?? "");
       return {
         name: stripPrefix(f[0]),
         target: f[0],
@@ -431,6 +437,7 @@ export async function listTerminals(): Promise<Terminal[]> {
       };
     })
     .sort((a, b) => a.createdAt - b.createdAt);
+  const chief = chiefOf(base.map((t) => ({ name: t.name, mark: marks.get(t.target) })));
 
   // Memory of each session's active-pane process tree (shell + whatever it's
   // running + children). One /proc scan covers all sessions.
@@ -444,7 +451,8 @@ export async function listTerminals(): Promise<Terminal[]> {
   // classified from the command alone and carry no token tally.
   const terminals = await Promise.all(
     base.map(async (bt): Promise<Terminal> => {
-      const { panePid, ...t } = bt;
+      const { panePid, ...b } = bt;
+      const t = { ...b, chief: b.name === chief };
       const memBytes = memByPid.get(panePid) ?? 0;
       if (normalizeCmd(t.command) !== "claude") {
         return { ...t, status: classify(t.command), tokens: null, memBytes };
@@ -462,14 +470,47 @@ export async function listTerminals(): Promise<Terminal[]> {
         parseClaudeTokens(content),
         status === "claude-working",
       );
-      const background = status === "claude-background" ? backgroundWork(content) : null;
+      // (what it has running in the background, the agents it started, whether it's at work or at its prompt)
+      const background = backgroundWork(content);
       return { ...t, status, tokens, memBytes, background };
     }),
   );
   // Drop tallies for sessions that no longer exist so the map can't grow without
   // bound (killed sessions, renames handled separately).
   pruneTokens(new Set(base.map((t) => t.target)));
-  return terminals;
+  // (oldest first, the Chief of Staff before them all)
+  return chiefFirst(terminals, (t) => t.chief);
+}
+
+/** Every admin session's Chief of Staff mark, oldest first. */
+async function chiefMarks(): Promise<(ChiefMarked & { target: string })[]> {
+  let out: string;
+  try {
+    out = await tmux(["list-sessions", "-F", ["#{session_name}", "#{session_created}", `#{${CHIEF_OPTION}}`].join("\t")]);
+  } catch (err) {
+    if (isNoServer(err)) return [];
+    throw err;
+  }
+  return out
+    .split("\n")
+    .map((line) => line.split("\t"))
+    .filter((f) => f[0]?.startsWith(PREFIX))
+    .sort((a, b) => Number(a[1]) - Number(b[1]))
+    .map((f) => ({ name: stripPrefix(f[0]), target: f[0], mark: f[2] ?? "" }));
+}
+
+/**
+ * Make the terminal the Chief of Staff (`on`; any other one stops being it) or take it off (chief-of-staff.ts): a
+ * mark on its tmux session, which stays with it through a rename. Returns the Chief of Staff's name after, or null.
+ */
+export async function setChief(name: string, on: boolean): Promise<string | null> {
+  const target = toTarget(name);
+  if (!(await sessionExists(target))) throw new Error(`no terminal named "${name}"`);
+  for (const [n, value] of chiefChanges(await chiefMarks(), name, on)) {
+    const t = toTarget(n);
+    await tmux(value === null ? ["set-option", "-u", "-t", t, CHIEF_OPTION] : ["set-option", "-t", t, CHIEF_OPTION, value]);
+  }
+  return chiefOf(await chiefMarks());
 }
 
 async function sessionExists(target: string): Promise<boolean> {
@@ -591,6 +632,11 @@ export async function renameTerminal(
   }
   if (await sessionExists(newTarget)) {
     throw new Error(`a terminal named "${newName}" already exists`);
+  }
+  // The Chief of Staff by its name alone stays it under its new one: marked first (tmux keeps the mark through the rename).
+  const sessions = await chiefMarks();
+  if (chiefOf(sessions) === name && sessions.find((s) => s.target === target)?.mark !== "1") {
+    await tmux(["set-option", "-t", target, CHIEF_OPTION, "1"]);
   }
   await tmux(["rename-session", "-t", target, newTarget]);
   // Carry the token tally over to the new target so a rename doesn't zero it

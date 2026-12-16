@@ -60,9 +60,12 @@ const HEX = "polygon(25% 4%, 75% 4%, 100% 50%, 75% 96%, 25% 96%, 0% 50%)";
 const MOTION_KEY = "agent-team-motion";
 const isLive = (s: AgentState) => s === "running" || s === "quiet";
 
-/** Opens the overlay: on a terminal's session, a session by id, or the latest session that started agents. */
-export function openAgentTeam(opts: { terminal?: string; session?: string } = {}) {
-  agentTeam.next({ open: true, terminal: opts.terminal, session: opts.session, seq: agentTeam.getValue().seq + 1 });
+/**
+ * Opens the overlay: on a terminal's session, a session by id, or the latest session that started agents; with
+ * `agent`, on that agent's panel (the sidebar's Chief of Staff group, chief-of-staff-row.tsx).
+ */
+export function openAgentTeam(opts: { terminal?: string; session?: string; agent?: string } = {}) {
+  agentTeam.next({ open: true, terminal: opts.terminal, session: opts.session, agent: opts.agent, seq: agentTeam.getValue().seq + 1 });
 }
 
 export function AgentTeamOverlay() {
@@ -79,7 +82,7 @@ export function AgentTeamOverlay() {
           className="team-popup team-space"
           style={{ position: "fixed", zIndex: Z_AGENT_TEAM, backgroundColor: "#0b0b14", color: "#f4f4f5" }}
         >
-          {state.open && <TeamView key={state.seq} terminal={state.terminal} session={state.session} />}
+          {state.open && <TeamView key={state.seq} terminal={state.terminal} session={state.session} agent={state.agent} />}
         </DialogPrimitive.Popup>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
@@ -91,11 +94,11 @@ function sessionLabel(s: TeamSessionRow): string {
   return `${who} · ${s.agents} agent${s.agents === 1 ? "" : "s"} · ${formatRelativeTime(new Date(s.lastMs))}`;
 }
 
-function TeamView({ terminal, session }: { terminal?: string; session?: string }) {
+function TeamView({ terminal, session, agent }: { terminal?: string; session?: string; agent?: string }) {
   // The session shown: the one asked for, else pinned to whichever the first answer picked (so it never jumps to
   // another that became the latest meanwhile), until another is chosen.
   const [sid, setSid] = useState<string | null>(session ?? null);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(agent ?? null);
   const [motion, setMotion] = useState(() => {
     try {
       return localStorage.getItem(MOTION_KEY) !== "off";

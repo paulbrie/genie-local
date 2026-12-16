@@ -417,6 +417,29 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   never soften a failure; credentials are masked going in and coming out (`maskSecrets`). Under a running node, its
   own words (the current command's description, else what it said last; `ownNow`), or its story's Now while its panel
   is open. `AGENT_STORY=off` leaves the base layer; `AGENT_STORY_MODEL` picks another Claude model.
+- **Layers** (`src/lib/z-layers.ts`, the one place for them): page < file windows (1000+) < terminal windows (10 000+,
+  growing as they're raised) < ⌘K < the top bar's controls < the global overlay < the Agents overlay < dialogs, sheets
+  and confirms (`Z_DIALOGS`) < menus, submenus, selects and popovers (`Z_MENUS`) < tooltips < toasts. So a menu is
+  above every window and dialog, the one it was opened from too. Base UI portals them to `<body>`; the shared
+  primitives in `components/ui/` set the layer (`atLayer` merges it into a style that may be Base UI's function). A
+  hand-made menu must not sit inside the sidebar's or the top bar's stacking context: `MenuLayer`
+  (`components/ui/menu-layer.tsx`) portals it to `<body>` at `Z_MENUS`, placed under its button. The Agents 3D
+  view's Projects dropdown stays inside it (it goes fullscreen). No new numbers elsewhere: add a constant.
+- **The Chief of Staff** (`src/lib/chief-of-staff.ts`, pure and tested): at most one terminal, the Claude session that
+  delegates (the `/chief-of-staff` skill). Its mark is a tmux user option on its session, `@spiridus-chief` ("1" it
+  is, "0" taken off), which tmux keeps through a rename; no mark anywhere, the terminal named "Chief of Staff" is it
+  unless taken off. No table: the server's tmux is the record, so every browser agrees. A terminal's right-click
+  (`TerminalContextMenu`, wherever it's used) has Set as / Remove as Chief of Staff, `PUT|DELETE
+  /api/terminals/[name]/chief` (`setChief` in terminals.ts unsets any other "1"). `listTerminals` puts it first;
+  lists that sort again (Home's Terminals widget, a ticket's Delegate to, ⌘K's ranking, the phone's switcher, the
+  extension's picker) keep it first (`chiefFirst`), with a crown (`ChiefMark`). The sidebar gives it a row of its
+  own at the top of Terminals whatever it's doing (`chief-of-staff-row.tsx`, its look in `chief-of-staff.css`): its
+  name, what it's doing and what runs in its background, and under it, joined by a line, its agents at work (its
+  subagents, as the Agents overlay reads them: running first, advisors first, at most 6, then "N more at work · N
+  finished"; a click opens the overlay on that agent). No terminal is recorded as its worker (a ticket's `assignee`
+  says who got it, not who gave it), so none is grouped there. The group folds (`admin.sidebar.chiefTeam`, the count
+  at work on the toggle); it asks `GET /api/claude/team?terminal=<name>&strict=1` (never `story=1`) only while the
+  list is on screen, the tab visible and the group open, every 15 s while agents run, else 45 s.
 - **Slack bot** (`src/lib/slack/`, docs in `docs/slack.md`). Runs in the prod
   process only, started by `src/instrumentation.ts` (`SLACK_ON_DEV=1` runs it on
   dev). It uses Socket Mode over `ws` with `fetch` for the Web API, no Slack SDK

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LayoutGrid, Plus, X } from "lucide-react";
@@ -9,6 +10,7 @@ import { useSubject } from "subjecto/react";
 
 import { BASE_PATH } from "@/lib/config";
 import { cn } from "@/lib/utils";
+import { Z_MENUS } from "@/lib/z-layers";
 import { noteBoardOpened, syncRecentBoards } from "@/store/recent-boards";
 
 /** The boards kept open as tabs, in order, on this browser. */
@@ -178,10 +180,11 @@ export function BoardTabs({ current, title }: { current: number; title: string }
           <Plus className="size-4" />
         </button>
       </div>
-      {adding && (
+      {/* (in <body>, in the menus' layer: over the terminal windows) */}
+      {adding && createPortal(
         <div
-          className="fixed z-50 max-h-80 w-64 overflow-y-auto rounded-md border bg-popover p-1 text-sm shadow-lg"
-          style={{ top: adding.y, left: adding.x }}
+          className="fixed max-h-80 w-64 overflow-y-auto rounded-md border bg-popover p-1 text-sm shadow-lg"
+          style={{ top: adding.y, left: adding.x, zIndex: Z_MENUS }}
           // outside the + wrapper, so a click in here mustn't count as one outside
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -200,7 +203,8 @@ export function BoardTabs({ current, title }: { current: number; title: string }
               {b.title}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </nav>
   );

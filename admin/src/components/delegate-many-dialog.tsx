@@ -11,6 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { Task } from "@/db/schema";
+import { CHIEF_TITLE } from "@/lib/chief-of-staff";
 import { EFFORT_LABEL, EFFORTS, isEffort, isModel, MODEL_LABEL, MODELS, type Effort, type Model } from "@/lib/delegate-options";
 import type { DelegateTarget } from "@/lib/task-delegate";
 
@@ -246,6 +247,7 @@ export function DelegateManyDialog({
                   return (
                     <option key={t.name} value={t.name} disabled={!!reason}>
                       {t.name}
+                      {t.chief ? ` · ${CHIEF_TITLE}` : ""}
                       {t.inProject ? " · this project" : ""}
                       {reason ? ` · ${reason}` : ""}
                     </option>

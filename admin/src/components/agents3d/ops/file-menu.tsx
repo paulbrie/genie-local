@@ -3,6 +3,8 @@
 import { Menu } from "@base-ui/react/menu";
 import type { LucideIcon } from "lucide-react";
 
+import { Z_MENUS } from "@/lib/z-layers";
+
 /**
  * The menu a right-click on a file's column opens in the Ops view (T215): at the pointer, kept on screen near the
  * edges, the file's path as its header, then its items (a list: more will come). Base UI's Menu, as the admin's
@@ -20,7 +22,7 @@ export function FileMenu({ at, onClose }: { at: FileMenuAt | null; onClose: () =
   return (
     <Menu.Root open={!!at} onOpenChange={(open) => !open && onClose()} modal={false}>
       <Menu.Portal>
-        <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={2} collisionPadding={8} className="isolate z-50 outline-none">
+        <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={2} collisionPadding={8} className="isolate outline-none" style={{ zIndex: Z_MENUS }}>
           <Menu.Popup className="max-w-[min(28rem,90vw)] min-w-44 rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none">
             {at && (
               <>

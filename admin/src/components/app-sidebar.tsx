@@ -8,6 +8,7 @@ import { useSubject } from "subjecto/react";
 
 import { DeskNavLink, DeskVsCodeLink } from "@/components/desktop/desktop";
 import { SpiridushMenu } from "@/components/desktop/desktop-menu";
+import { ChiefRow } from "@/components/chief-of-staff-row";
 import { fmtTokens, memoryTitle, shortBytes, termLabel, TermDot } from "@/components/nav-status";
 import { isActive, NAV, NAV_HREFS, type NavItem } from "@/components/nav-items";
 import { NewProjectDialog } from "@/components/new-project-dialog";
@@ -17,6 +18,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { TerminalContextMenu } from "@/components/terminal-context-menu";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { StatusDot } from "@/components/ui/status-dot";
+import { sidebarTerminals } from "@/lib/chief-of-staff";
 import { BASE_PATH } from "@/lib/config";
 import type { ProjectNavItem } from "@/lib/dashboard-metrics";
 import { navShown, SIDEBAR_ICON, sidebarWidth, sideGlyph, VSCODE_NAV } from "@/lib/desktop";
@@ -105,7 +107,10 @@ export function AppSidebar() {
   // full-width off-canvas drawer, so it never uses the rail.
   const rail = collapsed && !isMobile;
   const closeMobile = () => mobileNav.next(false);
-  const { dockerStats, liveRuns, workingTerms, badgeOf } = useNavBadges(pathname);
+  const { dockerStats, liveRuns, terms, badgeOf } = useNavBadges(pathname);
+  // Under Terminals: the Chief of Staff on its own row, whatever it's doing, then the others at work (chief-of-staff.ts)
+  const termRows = useMemo(() => sidebarTerminals(terms), [terms]);
+  const termCount = (termRows.chief ? 1 : 0) + termRows.others.length;
   const side = useMemo<Side>(
     () => ({
       size,
@@ -183,8 +188,8 @@ export function AppSidebar() {
         />
       )}
       <aside
-        // (as wide as its icons need; a layer over the content area's, so the Spiridush menu, wider than the rail, shows
-        // whole over it)
+        // (as wide as its icons need; a layer over the content area's. The Spiridush menu opens in the menus' layer, over
+        // the terminal windows too: desktop-menu.tsx)
         style={{ "--side-w": `${sidebarWidth(size, rail)}px` } as React.CSSProperties}
         className={`fixed inset-y-0 left-0 z-50 flex h-screen w-60 shrink-0 flex-col border-r bg-background/95 transition-transform duration-200 md:static md:z-40 md:w-(--side-w) md:transition-[width] ${
           mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
@@ -254,7 +259,7 @@ export function AppSidebar() {
               : badge;
           // Boards and Terminals fold their sub-items like Projects (the same remembered closedGroups)
           const subCount =
-            item.href === "/boards" ? boards.length : item.href === "/terminals" ? workingTerms.length : 0;
+            item.href === "/boards" ? boards.length : item.href === "/terminals" ? termCount : 0;
           const foldable = !rail && subCount > 0;
           const folded = foldable && closedGroups.includes(item.href);
           return (
@@ -346,15 +351,28 @@ export function AppSidebar() {
                 </div>
               )}
 
-              {/* Currently-working terminals, as sub-items under Terminals.
+              {/* Currently-working terminals, as sub-items under Terminals, the
+                  Chief of Staff first on a row of its own whatever it's doing.
                   Clicking opens (or un-minimizes) the tmux window in the dock;
-                  right-click: Open / Delete. */}
+                  right-click: Open / Set as or Remove as Chief of Staff / Delete. */}
               {item.href === "/terminals" &&
                 !rail &&
                 !folded &&
-                workingTerms.length > 0 && (
+                termCount > 0 && (
                   <div className="mt-px flex flex-col gap-px">
-                    {workingTerms.map((t) => (
+                    {termRows.chief && (
+                      <ChiefRow
+                        t={termRows.chief}
+                        padLeft={side.sub.paddingLeft}
+                        listed={!isMobile || mobileOpen}
+                        onOpen={() => {
+                          openTerminal(termRows.chief!.name);
+                          closeMobile();
+                        }}
+                        onNavigate={closeMobile}
+                      />
+                    )}
+                    {termRows.others.map((t) => (
                       <TerminalContextMenu
                         key={t.name}
                         name={t.name}

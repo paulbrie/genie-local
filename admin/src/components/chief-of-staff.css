@@ -1,0 +1,153 @@
+/*
+ * The Chief of Staff (chief-of-staff-row.tsx imports it, lib/chief-of-staff.ts): its row at the top of the sidebar's
+ * Terminals, and the crown that marks it in the other lists. Its look is here, as named classes built with @apply, not
+ * as utilities in globals.css's sheet: a deploy's build reuses the last build's webpack cache, which has handed back the
+ * client stylesheet of the build before (see agent-team-overlay.css), so utilities seen for the first time can be
+ * missing on the live admin. A stylesheet of its own is compiled when it is new or changed.
+ * @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ */
+@reference "../app/globals.css";
+
+/* Its place: the first of the list, a fine line under it before the others. */
+.cos-slot {
+  @apply mb-1 border-b border-border/70 pb-1;
+}
+
+/* The row: a little taller and larger than the others (its name, then what it's doing under it), on a faint ground
+   of its own; the same hover and focus as theirs. Its left padding is the others' (inline), so the columns line up. */
+.cos-row {
+  @apply flex w-full min-w-0 flex-col gap-0.5 rounded-md bg-muted/60 py-1 pr-2 text-left transition-colors outline-none dark:bg-muted/40;
+}
+
+.cos-row:hover {
+  @apply bg-accent;
+}
+
+.cos-row:focus-visible {
+  @apply ring-2 ring-ring;
+}
+
+.cos-line {
+  @apply flex min-w-0 items-center gap-2;
+}
+
+/* (as wide as the others' dot, so its name starts where theirs do) */
+.cos-icon-box {
+  @apply flex w-2.5 shrink-0 justify-center;
+}
+
+.cos-icon,
+.cos-mark {
+  @apply text-indigo-600 dark:text-indigo-400;
+}
+
+.cos-icon {
+  @apply size-3.5 shrink-0;
+}
+
+.cos-name {
+  @apply min-w-0 truncate text-[13px] leading-5 font-medium text-foreground;
+}
+
+.cos-num {
+  @apply flex shrink-0 items-center gap-0.5 font-mono text-[10px] text-muted-foreground tabular-nums;
+}
+
+.cos-num svg {
+  @apply size-2.5;
+}
+
+/* (the first of the numbers takes the room left, as on the other rows) */
+.cos-name + .cos-num {
+  @apply ml-auto;
+}
+
+.cos-state {
+  @apply text-[11px] leading-4 text-muted-foreground;
+}
+
+/* What needs the owner shows as the other lists show it. */
+.cos-state[data-status="claude-input"] {
+  @apply font-medium text-red-600 dark:text-red-400;
+}
+
+.cos-state[data-status="claude-working"] {
+  @apply text-amber-700 dark:text-amber-400;
+}
+
+/* In the other lists (Home's Terminals widget, the Terminals page, ⌘K, a ticket's Delegate to, the phone's
+   switcher): a small crown beside its name. */
+.cos-mark {
+  @apply inline-flex shrink-0 items-center;
+}
+
+.cos-mark svg {
+  @apply size-3;
+}
+
+/* Its row and, beside it, the fold of its agents: a small button at the right of its second line (the row keeps that
+   room free), not inside the row, so a click there folds and doesn't open the terminal. */
+.cos-head {
+  @apply relative;
+}
+
+.cos-row[data-toggle] .cos-state {
+  @apply pr-7;
+}
+
+.cos-fold {
+  @apply absolute right-1 bottom-0.5 flex h-5 items-center gap-0.5 rounded px-1 font-mono text-[10px] text-indigo-600 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring dark:text-indigo-400;
+}
+
+.cos-fold-chevron {
+  @apply size-3 transition-transform;
+}
+
+.cos-fold[aria-expanded="false"] .cos-fold-chevron {
+  @apply -rotate-90;
+}
+
+/* Its agents at work, under it: joined to its crown by a thin line in a quiet tint of its colour, a row each, smaller
+   and quieter than a terminal's (they are no terminals: a click opens the Agents overlay on one). */
+.cos-team {
+  @apply mt-0.5 flex flex-col border-l border-indigo-300/70 pl-1.5 dark:border-indigo-500/40;
+}
+
+.cos-agent {
+  @apply flex h-6 w-full min-w-0 items-center gap-1.5 rounded px-1.5 text-left text-[11px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+/* a worker: a dot; an advisor: a small diamond (the overlay's hexagon, at this size); full while it runs, a ring when
+   it's gone quiet */
+.cos-agent-glyph {
+  @apply size-1.5 shrink-0 rounded-full bg-indigo-500/80 dark:bg-indigo-400/80;
+}
+
+.cos-agent[data-role="advisor"] .cos-agent-glyph {
+  @apply rotate-45 rounded-[1px];
+}
+
+.cos-agent[data-state="running"] .cos-agent-glyph {
+  @apply motion-safe:animate-pulse;
+}
+
+.cos-agent[data-state="quiet"] .cos-agent-glyph {
+  @apply border border-indigo-500/80 bg-transparent dark:border-indigo-400/80;
+}
+
+.cos-agent-title {
+  @apply min-w-0 flex-1 truncate;
+}
+
+.cos-agent-meta {
+  @apply shrink-0 font-mono text-[10px] text-indigo-600/80 dark:text-indigo-400/80;
+}
+
+.cos-agent[data-state="quiet"] .cos-agent-meta {
+  @apply text-amber-700 dark:text-amber-400;
+}
+
+/* "2 more at work · 5 finished": all of them, in the overlay */
+.cos-agent-rest {
+  @apply text-[10px] italic;
+}

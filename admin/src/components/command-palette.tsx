@@ -3,6 +3,7 @@
 import {
   ArrowRight,
   Code2,
+  Crown,
   FolderKanban,
   MessageSquareWarning,
   MoonStar,
@@ -21,6 +22,7 @@ import { openAgentTeam } from "@/components/agent-team-overlay";
 import { openFeedback } from "@/components/feedback-dialog";
 import { NAV_FLAT } from "@/components/nav-items";
 import { SETTINGS_PANES } from "@/components/settings/panes";
+import { CHIEF_TITLE, chiefFirst } from "@/lib/chief-of-staff";
 import { rankCommands, isPaletteShortcut, type Command } from "@/lib/command-search";
 import { BASE_PATH } from "@/lib/config";
 import type { ProjectNavItem } from "@/lib/dashboard-metrics";
@@ -167,14 +169,17 @@ function Palette() {
         });
       }
     }
-    for (const t of terminals) {
+    // (the Chief of Staff first, under any name it has now: chief-of-staff.ts)
+    for (const t of chiefFirst(terminals, (x) => !!x.chief)) {
+      const state = t.status.replace(/^claude-/, "Claude ");
       out.push({
         id: `terminal:${t.name}`,
         kind: "terminal",
         label: t.name,
-        detail: t.status.replace(/^claude-/, "Claude "),
-        keywords: "terminal",
-        icon: SquareTerminal,
+        detail: t.chief ? `${CHIEF_TITLE} · ${state}` : state,
+        keywords: t.chief ? "terminal chief of staff" : "terminal",
+        icon: t.chief ? Crown : SquareTerminal,
+        first: t.chief,
         run: () => {
           close();
           openTerminal(t.name);

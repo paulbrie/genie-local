@@ -2,6 +2,7 @@
 
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { cn } from "@/lib/utils"
+import { Z_TOOLTIPS } from "@/lib/z-layers"
 
 function TooltipProvider({
   delay = 0,
@@ -44,7 +45,9 @@ function TooltipContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
-        className="isolate z-50"
+        // (over the menu or dialog it explains, and every window: z-layers.ts)
+        className="isolate"
+        style={{ zIndex: Z_TOOLTIPS }}
       >
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"

@@ -35,6 +35,28 @@ describe("command palette search", () => {
     assert.deepEqual(ids("working"), ["term:Alice"]);
     assert.deepEqual(ids("dark"), ["a:theme"]);
   });
+  it("puts the one marked first (the Chief of Staff) before the others of its kind that match as well", () => {
+    const terms: Command[] = [
+      { id: "term:Alice", kind: "terminal", label: "Alice", detail: "working" },
+      { id: "term:Bob", kind: "terminal", label: "Bob", detail: "working" },
+      { id: "term:Planner", kind: "terminal", label: "Planner", detail: "Chief of Staff · working", keywords: "terminal chief of staff", first: true },
+      { id: "p:/terminals", kind: "page", label: "Terminals", keywords: "working" },
+    ];
+    assert.deepEqual(
+      rankCommands(terms, "working").map((i) => i.id),
+      // (its label the longest: a shorter one would otherwise come first)
+      ["p:/terminals", "term:Planner", "term:Bob", "term:Alice"],
+    );
+    // a better match still wins
+    assert.deepEqual(
+      rankCommands(terms, "bob").map((i) => i.id),
+      ["term:Bob"],
+    );
+    assert.deepEqual(
+      rankCommands(terms, "chief").map((i) => i.id),
+      ["term:Planner"],
+    );
+  });
 });
 
 describe("the shortcut", () => {

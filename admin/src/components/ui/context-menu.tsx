@@ -5,6 +5,7 @@ import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu
 import { ChevronRightIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { Z_MENUS } from "@/lib/z-layers"
 
 function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
@@ -22,12 +23,12 @@ function ContextMenuContent({
   children,
   ...props
 }: ContextMenuPrimitive.Popup.Props & {
-  /** e.g. a higher z-index, for a menu over floating windows */
+  /** more style for its positioner (its layer is Z_MENUS: over every window, overlay and dialog) */
   positionerStyle?: React.CSSProperties
 }) {
   return (
     <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Positioner className="isolate z-50 outline-none" style={positionerStyle}>
+      <ContextMenuPrimitive.Positioner className="isolate outline-none" style={{ zIndex: Z_MENUS, ...positionerStyle }}>
         <ContextMenuPrimitive.Popup
           data-slot="context-menu-content"
           className={cn(
@@ -145,7 +146,8 @@ function ContextMenuSubContent({
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Positioner
-        className="isolate z-50 outline-none"
+        className="isolate outline-none"
+        style={{ zIndex: Z_MENUS }}
         side="right"
         align="start"
         sideOffset={-4}

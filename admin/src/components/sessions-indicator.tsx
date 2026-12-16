@@ -4,9 +4,9 @@ import { MonitorSmartphone } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
+import { MenuLayer } from "@/components/ui/menu-layer";
 import { BASE_PATH } from "@/lib/config";
 import { formatRelativeTime } from "@/lib/format";
-import { Z_GLOBAL_CONTROLS } from "@/lib/z-layers";
 
 type ConnectedSession = {
   key: string;
@@ -27,12 +27,15 @@ const BEAT_MS = 20_000;
 /**
  * Top bar: how many admin sessions are connected right now (a browser with a
  * tab open), and from which browser / IP. Polling it is also this browser's
- * heartbeat.
+ * heartbeat. The list opens in the menus' layer (MenuLayer), over the terminal
+ * windows, which the top bar's own layer is under.
  */
 export function SessionsIndicator() {
   const [sessions, setSessions] = useState<ConnectedSession[] | null>(null);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -58,7 +61,8 @@ export function SessionsIndicator() {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!rootRef.current?.contains(t) && !listRef.current?.contains(t)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     document.addEventListener("pointerdown", onDown);
@@ -75,6 +79,7 @@ export function SessionsIndicator() {
   return (
     <div ref={rootRef} className="relative shrink-0">
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
@@ -88,9 +93,11 @@ export function SessionsIndicator() {
         <span className="hidden sm:inline">{sessions.length === 1 ? "session" : "sessions"}</span>
       </button>
       {open && (
-        <div
-          style={{ zIndex: Z_GLOBAL_CONTROLS }}
-          className="absolute top-full right-0 mt-1 w-80 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
+        <MenuLayer
+          ref={listRef}
+          anchor={buttonRef}
+          align="end"
+          className="w-80 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
         >
           <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
             Connected now · a tab open in the last minute
@@ -128,7 +135,7 @@ export function SessionsIndicator() {
           >
             Login log and all sessions →
           </Link>
-        </div>
+        </MenuLayer>
       )}
     </div>
   );

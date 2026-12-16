@@ -5,11 +5,13 @@ import { toast } from "sonner";
 import { Maximize2, Plus, TerminalSquare, Trash2 } from "lucide-react";
 import { useSubject } from "subjecto/react";
 
+import { ChiefMark } from "@/components/chief-mark";
 import {
   killSession,
   statusLabel,
   TermStatusDot,
 } from "@/components/terminal-dock";
+import { TerminalContextMenu } from "@/components/terminal-context-menu";
 import { TerminalVoiceControls } from "@/components/terminal-voice-controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,13 +34,16 @@ type Terminal = {
   status: import("@/store/terminals").TermStatus;
   cwd: string;
   memBytes: number;
+  /** the Chief of Staff: the server lists it first (lib/chief-of-staff.ts) */
+  chief?: boolean;
 };
 
 /**
  * Management list for tmux-backed terminals: create, open, and kill. Opening a
  * terminal pushes it into the global dock (`@/store/terminals`), which is
  * rendered by `<TerminalDock>` in the root layout — so the floating windows
- * live on across navigation, independent of this page.
+ * live on across navigation, independent of this page. The Chief of Staff comes
+ * first, with its crown; a row's right-click is the sidebar's terminal menu.
  */
 export function TerminalsPanel() {
   const [terminals, setTerminals] = useState<Terminal[]>([]);
@@ -132,40 +137,50 @@ export function TerminalsPanel() {
           </p>
         ) : (
           terminals.map((t) => (
-            <div
+            <TerminalContextMenu
               key={t.name}
-              className="flex items-center gap-2 rounded-md border px-2.5 py-2 text-sm"
+              name={t.name}
+              claude={t.status.startsWith("claude")}
+              chief={!!t.chief}
+              onNavigate={() => {}}
             >
-              <TerminalSquare className="size-4 shrink-0 text-muted-foreground" />
-              <TermStatusDot status={t.status} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{t.name}</span>
-                <span className="block truncate font-mono text-xs text-muted-foreground">
-                  {statusLabel(t.status)} · {t.size} · {formatBytes(t.memBytes)}
+              <div
+                className="flex items-center gap-2 rounded-md border px-2.5 py-2 text-sm"
+              >
+                <TerminalSquare className="size-4 shrink-0 text-muted-foreground" />
+                <TermStatusDot status={t.status} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate font-medium">{t.name}</span>
+                    {t.chief && <ChiefMark />}
+                  </span>
+                  <span className="block truncate font-mono text-xs text-muted-foreground">
+                    {statusLabel(t.status)} · {t.size} · {formatBytes(t.memBytes)}
+                  </span>
                 </span>
-              </span>
-              {open.includes(t.name) && (
-                <Badge variant="secondary" className="shrink-0">
-                  {minimized.includes(t.name) ? "minimized" : "open"}
-                </Badge>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-7 shrink-0 px-2"
-                onClick={() => openTerminal(t.name)}
-              >
-                <Maximize2 /> Open
-              </Button>
-              <button
-                type="button"
-                aria-label={`Kill ${t.name}`}
-                onClick={() => void kill(t.name)}
-                className="shrink-0 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-              >
-                <Trash2 className="size-3.5" />
-              </button>
-            </div>
+                {open.includes(t.name) && (
+                  <Badge variant="secondary" className="shrink-0">
+                    {minimized.includes(t.name) ? "minimized" : "open"}
+                  </Badge>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 shrink-0 px-2"
+                  onClick={() => openTerminal(t.name)}
+                >
+                  <Maximize2 /> Open
+                </Button>
+                <button
+                  type="button"
+                  aria-label={`Kill ${t.name}`}
+                  onClick={() => void kill(t.name)}
+                  className="shrink-0 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </div>
+            </TerminalContextMenu>
           ))
         )}
       </div>

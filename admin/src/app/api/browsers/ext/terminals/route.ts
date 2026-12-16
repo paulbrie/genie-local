@@ -24,6 +24,7 @@ export async function GET(req: NextRequest) {
           dead: t.dead,
           project: rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel.split(path.sep)[0] : null,
           createdAt: t.createdAt,
+          chief: t.chief,
         };
       }),
       projects: projects.sort(),

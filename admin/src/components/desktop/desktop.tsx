@@ -73,6 +73,7 @@ import {
   WIDGETS,
 } from "@/lib/desktop";
 import { useIsMobile } from "@/lib/use-is-mobile";
+import { Z_MENUS } from "@/lib/z-layers";
 import { openTerminal } from "@/store/terminals";
 import { commandPalette } from "@/store/ui";
 import {
@@ -837,7 +838,7 @@ function WidgetGrid({
 /**
  * The desktop's own right-click menu (on the wallpaper, not on a widget), as macOS's: each widget, ticked when it's on
  * the desktop (a click puts it where the menu was opened, or takes it off), then Settings. Closes on a click
- * elsewhere, Escape, or the window losing focus.
+ * elsewhere, Escape, or the window losing focus. In the menus' layer (Z_MENUS), over the terminal windows.
  */
 function DeskMenu({
   x,
@@ -877,6 +878,7 @@ function DeskMenu({
   const place: React.CSSProperties = {
     ...(x > window.innerWidth - 240 ? { right: window.innerWidth - x } : { left: x }),
     ...(y > window.innerHeight - 280 ? { bottom: window.innerHeight - y } : { top: y }),
+    zIndex: Z_MENUS,
   };
   const row =
     "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent [&_svg]:size-4 [&_svg]:shrink-0";
@@ -887,7 +889,7 @@ function DeskMenu({
       aria-label="Home"
       style={place}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-50 w-56 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10"
+      className="fixed w-56 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10"
     >
       <p className="px-2 pt-1 pb-0.5 text-xs font-medium text-muted-foreground">Widgets</p>
       {WIDGETS.map((id) => {

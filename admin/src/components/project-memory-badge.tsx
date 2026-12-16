@@ -8,7 +8,7 @@ import { useSubject } from "subjecto/react";
 
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { Z_GLOBAL_CONTROLS } from "@/lib/z-layers";
+import { Z_MENUS } from "@/lib/z-layers";
 import { projectMemory } from "@/store/project-memory";
 import { liveTerminals } from "@/store/terminals";
 
@@ -58,7 +58,7 @@ export function ProjectsMemoryBadge() {
           role="tooltip"
           onMouseEnter={keep}
           onMouseLeave={close}
-          style={{ right: Math.max(8, at.x), top: at.y, zIndex: Z_GLOBAL_CONTROLS, maxHeight: `calc(100vh - ${at.y + 8}px)` }}
+          style={{ right: Math.max(8, at.x), top: at.y, zIndex: Z_MENUS, maxHeight: `calc(100vh - ${at.y + 8}px)` }}
           className="fixed w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border bg-popover p-2 text-xs text-popover-foreground shadow-xl"
         >
           <div className="mb-1 flex justify-between text-muted-foreground">

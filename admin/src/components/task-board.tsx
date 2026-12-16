@@ -15,6 +15,7 @@ import {
   deleteTaskAction,
   moveTaskAction,
 } from "@/app/actions";
+import { ChiefMark } from "@/components/chief-mark";
 import { ClaudeGlyph, claudeGlyphState } from "@/components/claude-glyph";
 import { DELEGATE_EFFORT_KEY, DELEGATE_MODEL_KEY, DelegateManyDialog, keepChoice, savedChoice } from "@/components/delegate-many-dialog";
 import { DictationControls } from "@/components/dictation";
@@ -854,6 +855,7 @@ function DelegateMenu({ slug, task, children }: { slug: string; task: Task; chil
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="flex items-center gap-1.5">
                 <span className="truncate">{t.name}</span>
+                {t.chief && <ChiefMark />}
                 {t.inProject && (
                   <span className="shrink-0 rounded bg-emerald-500/15 px-1 text-[10px] text-emerald-700 dark:text-emerald-400">
                     this project

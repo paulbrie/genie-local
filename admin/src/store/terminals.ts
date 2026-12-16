@@ -53,6 +53,8 @@ export type LiveTerminal = {
   background?: string | null;
   /** Memory (PSS) of the pane's process tree: its shell and everything it started. */
   memBytes?: number;
+  /** The Chief of Staff (lib/chief-of-staff.ts): first in the lists, a row of its own in the sidebar. */
+  chief?: boolean;
 };
 export const liveTerminals = new Subject<LiveTerminal[]>([], {
   name: "liveTerminals",

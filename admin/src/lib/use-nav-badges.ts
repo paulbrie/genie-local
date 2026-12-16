@@ -11,8 +11,8 @@ import { liveTerminals } from "@/store/terminals";
 /**
  * The live counts the sidebar shows on its items (its pills, in either
  * interface): running Chrome instances, running containers and their memory,
- * active agent runs, terminals at work. Polls off the login page, afresh on
- * each navigation.
+ * active agent runs, terminals at work (and every terminal, `terms`, for the
+ * sidebar's list). Polls off the login page, afresh on each navigation.
  */
 export function useNavBadges(pathname: string) {
   const [chromeCount, setChromeCount] = useState<number | null>(null);
@@ -97,7 +97,7 @@ export function useNavBadges(pathname: string) {
             ? dockerStats.running
             : null;
 
-  return { dockerStats, liveRuns, workingTerms, badgeOf };
+  return { dockerStats, liveRuns, workingTerms, terms, badgeOf };
 }
 
 /**

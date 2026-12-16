@@ -8,6 +8,7 @@ import { delegateTargetsAction, delegateTaskAction } from "@/app/actions";
 import { LastTicket } from "@/components/last-ticket";
 import { useSubject } from "subjecto/react";
 
+import { ChiefMark } from "@/components/chief-mark";
 import { ClaudeGlyph, claudeGlyphState } from "@/components/claude-glyph";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -147,6 +148,7 @@ export function TaskDelegate({ slug, task }: { slug: string; task: Task }) {
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5">
                         <span className="truncate font-medium">{t.name}</span>
+                        {t.chief && <ChiefMark />}
                         {t.inProject && (
                           <span className="shrink-0 rounded bg-emerald-500/15 px-1 text-[10px] text-emerald-700 dark:text-emerald-400">
                             this project

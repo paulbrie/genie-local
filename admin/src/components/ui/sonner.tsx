@@ -4,6 +4,8 @@ import { useTheme } from "next-themes"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
 
+import { Z_TOASTS } from "@/lib/z-layers"
+
 const Toaster = ({ ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme()
 
@@ -30,6 +32,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       style={
         {
+          // (above everything else, menus and dialogs too: z-layers.ts)
+          zIndex: Z_TOASTS,
           "--normal-bg": "var(--popover)",
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",

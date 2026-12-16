@@ -25,13 +25,16 @@ export type DelegateTarget = {
   busyWith: TicketRef | null;
   /** The ticket it was assigned most recently (any status, any project). */
   last: TicketRef | null;
+  /** The Chief of Staff (chief-of-staff.ts): offered first. */
+  chief: boolean;
 };
 
 const PROJECTS_ROOT = path.resolve(process.env.PROJECTS_ROOT ?? "/opt/project/projects");
 
 /**
- * Live Claude terminals: free ones first (this project's first), then those
- * already on an in-progress ticket; each with that ticket and its last one.
+ * Live Claude terminals: the Chief of Staff first, then free ones (this
+ * project's first), then those already on an in-progress ticket; each with that
+ * ticket and its last one.
  */
 export async function delegateTargets(slug: string): Promise<DelegateTarget[]> {
   const projectDir = path.join(PROJECTS_ROOT, slug);
@@ -63,10 +66,12 @@ export async function delegateTargets(slug: string): Promise<DelegateTarget[]> {
         canSend: t.status !== "claude-input",
         busyWith: busy ? ref(busy) : null,
         last: mine[0] ? ref(mine[0]) : null,
+        chief: t.chief,
       };
     })
     .sort(
       (a, b) =>
+        Number(b.chief) - Number(a.chief) ||
         Number(!!a.busyWith) - Number(!!b.busyWith) ||
         Number(b.inProject) - Number(a.inProject) ||
         a.name.localeCompare(b.name),

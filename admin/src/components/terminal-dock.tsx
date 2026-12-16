@@ -24,11 +24,13 @@ import { useSubject } from "subjecto/react";
 import "@xterm/xterm/css/xterm.css";
 
 import { openAgentTeam } from "@/components/agent-team-overlay";
+import { ChiefMark } from "@/components/chief-mark";
 import { ClaudeGlyph, claudeGlyphState } from "@/components/claude-glyph";
 import { SpeechLangSelect } from "@/components/dictation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusDot } from "@/components/ui/status-dot";
+import { chiefFirst } from "@/lib/chief-of-staff";
 import { BASE_PATH } from "@/lib/config";
 import {
   clampGeom,
@@ -278,9 +280,11 @@ export function TerminalDock() {
   const pathname = usePathname();
   const [{ open, minimized }] = useSubject(dock);
   const isMobile = useIsMobile();
-  // Windows stack in their own band, above anything a page draws.
+  // Windows stack in their own band, above anything a page draws. A window already on top keeps its place (a click
+  // in it raises it on every press), so the band grows only as windows change places: far under the menus' and
+  // dialogs' layers (z-layers.ts), which a raised window never covers.
   const zTop = useRef(Z_TERMINAL_WINDOWS);
-  const bringToFront = useCallback(() => ++zTop.current, []);
+  const bringToFront = useCallback((cur?: number) => (cur !== undefined && cur === zTop.current ? cur : ++zTop.current), []);
   // Which floating window is frontmost/focused — it gets the glow so it's clear
   // which one keystrokes go to. Set on open and on any interaction.
   const [activeName, setActiveName] = useState<string | null>(null);
@@ -306,6 +310,7 @@ export function TerminalDock() {
             background?: string | null;
             tokens?: TokenMeter | null;
             memBytes?: number;
+            chief?: boolean;
           }[] = json.terminals ?? [];
           reconcileTerminals(list.map((t) => t.name));
           for (const t of list) {
@@ -318,6 +323,7 @@ export function TerminalDock() {
               tokens: t.tokens ?? null,
               background: t.background ?? null,
               memBytes: t.memBytes ?? 0,
+              chief: !!t.chief,
             })),
           );
         }
@@ -404,7 +410,8 @@ function TerminalWindow({
   minimized: boolean;
   active: boolean;
   onActivate: () => void;
-  bringToFront: () => number;
+  /** its z-index once raised (`cur`, its own now: kept if it's already on top) */
+  bringToFront: (cur?: number) => number;
   onMinimize: () => void;
   onClose: () => void;
   onKill: () => void;
@@ -511,9 +518,9 @@ function TerminalWindow({
   // Raise this window and mark it the active (glowing) one — on click anywhere
   // or on a header drag.
   const raise = useCallback(() => {
-    setZ(bringToFront());
+    setZ(bringToFront(z));
     onActivate();
-  }, [bringToFront, onActivate]);
+  }, [bringToFront, onActivate, z]);
 
   // Dismiss the colour palette on a click anywhere outside it (or Escape). The
   // toggle button is excluded so its own onClick keeps handling open/close.
@@ -833,6 +840,10 @@ function MobileTerminalSheet({
   const [status, setStatus] = useState<TermStatus>("idle");
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(name);
+  // The switcher's tabs: the Chief of Staff first (lib/chief-of-staff.ts), the rest in the order they were opened.
+  const [live] = useSubject(liveTerminals);
+  const chiefName = live.find((t) => t.chief)?.name;
+  const tabs = chiefFirst(openNames, (n) => n === chiefName);
   // Default one size up on mobile for legibility; honour an explicit saved pref.
   const [fontSize, setFontSize] = useState<FontSizeCls>("text-sm");
   const vh = useViewportHeight();
@@ -936,17 +947,18 @@ function MobileTerminalSheet({
 
       {openNames.length > 1 && (
         <div className="flex shrink-0 gap-1 overflow-x-auto border-b px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {openNames.map((n) => (
+          {tabs.map((n) => (
             <button
               key={n}
               type="button"
               onClick={() => openTerminal(n)}
-              className={`shrink-0 rounded-full px-3 py-1 text-xs ${
+              className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs ${
                 n === name
                   ? "bg-accent font-medium text-accent-foreground"
                   : "bg-muted/60 text-muted-foreground"
               }`}
             >
+              {n === chiefName && <ChiefMark />}
               {n}
             </button>
           ))}

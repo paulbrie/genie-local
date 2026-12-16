@@ -4,6 +4,7 @@ import * as React from "react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 
 import { cn } from "@/lib/utils"
+import { Z_MENUS } from "@/lib/z-layers"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
 const Select = SelectPrimitive.Root
@@ -78,7 +79,9 @@ function SelectContent({
         align={align}
         alignOffset={alignOffset}
         alignItemWithTrigger={alignItemWithTrigger}
-        className="isolate z-50"
+        // (over every window, overlay and dialog: z-layers.ts)
+        className="isolate"
+        style={{ zIndex: Z_MENUS }}
       >
         <SelectPrimitive.Popup
           data-slot="select-content"

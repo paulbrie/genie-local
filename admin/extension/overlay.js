@@ -213,7 +213,8 @@
   async function loadTerminals() {
     try {
       const r = await api("GET", "terminals");
-      terminals = r.terminals.filter((t) => !t.dead).sort((a, b) => b.createdAt - a.createdAt);
+      // (the Chief of Staff first, then the newest)
+      terminals = r.terminals.filter((t) => !t.dead).sort((a, b) => Number(!!b.chief) - Number(!!a.chief) || b.createdAt - a.createdAt);
       projects = r.projects;
       setErr("");
     } catch (e) {
@@ -223,7 +224,7 @@
     el.pick.replaceChildren();
     el.pick.append(new Option("＋ New talk", NEW));
     for (const t of terminals) {
-      const label = `${t.name}${t.project && t.project !== t.name ? ` · ${t.project}` : ""} · ${(STATUS[t.status] ?? [t.status])[0]}`;
+      const label = `${t.name}${t.chief ? " · Chief of Staff" : ""}${t.project && t.project !== t.name ? ` · ${t.project}` : ""} · ${(STATUS[t.status] ?? [t.status])[0]}`;
       el.pick.append(new Option(label, t.name));
     }
     el.project.replaceChildren(new Option("(none)", ""), ...projects.map((p) => new Option(p, p)));

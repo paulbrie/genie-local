@@ -5,12 +5,14 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useSubject } from "subjecto/react";
 
+import { ChiefMark } from "@/components/chief-mark";
 import { ProjectContextMenu } from "@/components/project-context-menu";
 import { StarMark } from "@/components/project-star";
 import { TerminalContextMenu } from "@/components/terminal-context-menu";
 import { Empty, ROW, WidgetHeader, WidgetList } from "@/components/desktop/widget-parts";
 import { fmtTokens, memoryTitle, shortBytes, termLabel, TermDot } from "@/components/nav-status";
 import { StatusDot } from "@/components/ui/status-dot";
+import { chiefFirst } from "@/lib/chief-of-staff";
 import { BASE_PATH } from "@/lib/config";
 import type { ProjectNavItem } from "@/lib/dashboard-metrics";
 import { starredFirst } from "@/lib/project-stars-core";
@@ -42,10 +44,13 @@ const SHORT: Record<TermStatus, string> = {
   idle: "shell",
 };
 
-/** Every terminal with its state, the ones waiting for you first; one opens as a floating terminal. */
+/** Every terminal with its state, the Chief of Staff first, then the ones waiting for you; one opens as a floating terminal. */
 export function TerminalsWidget({ folded }: { folded: boolean }) {
   const [terminals] = useSubject(liveTerminals);
-  const terms = [...terminals].sort((a, b) => URGENCY[a.status] - URGENCY[b.status] || a.name.localeCompare(b.name));
+  const terms = chiefFirst(
+    [...terminals].sort((a, b) => URGENCY[a.status] - URGENCY[b.status] || a.name.localeCompare(b.name)),
+    (t) => !!t.chief,
+  );
   const waiting = terminals.filter((t) => t.status === "claude-input").length;
   const working = terminals.filter((t) => t.status === "claude-working" || t.status === "busy").length;
   return (
@@ -63,7 +68,7 @@ export function TerminalsWidget({ folded }: { folded: boolean }) {
           {terms.length === 0 && <Empty>No terminals.</Empty>}
           {terms.map((t) => (
             // (right-click: the sidebar's menu, the same options as there)
-            <TerminalContextMenu key={t.name} name={t.name} claude={t.status.startsWith("claude")} onNavigate={() => {}}>
+            <TerminalContextMenu key={t.name} name={t.name} claude={t.status.startsWith("claude")} chief={t.chief} onNavigate={() => {}}>
               <TerminalRow t={t} onOpen={() => openTerminal(t.name)} />
             </TerminalContextMenu>
           ))}
@@ -194,6 +199,7 @@ function TerminalRow({ t, onOpen }: { t: LiveTerminal; onOpen: () => void }) {
       className={ROW}
     >
       <TermDot status={t.status} />
+      {t.chief && <ChiefMark />}
       <span className="min-w-0 flex-1 truncate">{t.name}</span>
       {/* (in a narrow widget, only the words that need you or are news: the dot says the rest) */}
       <span

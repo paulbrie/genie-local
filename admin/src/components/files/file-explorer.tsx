@@ -17,7 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { useIsMobile } from "@/lib/use-is-mobile";
 import { cn } from "@/lib/utils";
-import { Z_FILE_DIALOGS, Z_FILE_WINDOWS } from "@/lib/z-layers";
+import { Z_FILE_WINDOWS } from "@/lib/z-layers";
 import { startUploads, uploadedInto } from "@/store/uploads";
 import { confirmDialog } from "@/lib/ask";
 import type { FolderSizes } from "@/lib/files/sizes";
@@ -437,7 +437,7 @@ export function FileExplorer({ project }: { project?: string } = {}) {
           </table>
           </ContextMenuTrigger>
           {menuTarget && (
-            <ContextMenuContent className="w-56" positionerStyle={{ zIndex: Z_FILE_DIALOGS }}>
+            <ContextMenuContent className="w-56">
               <ContextMenuLabel className="truncate font-mono" title={menuTarget.path}>
                 {menuEntry ? menuTarget.name : `${menuTarget.path} (this folder)`}
               </ContextMenuLabel>
@@ -510,7 +510,7 @@ export function FileExplorer({ project }: { project?: string } = {}) {
       <UploadList />
 
       <Dialog open={!!dialog} onOpenChange={(o) => { if (!o && !busy) setDialog(null); }}>
-        <DialogContent className="sm:max-w-lg" style={{ zIndex: Z_FILE_DIALOGS }}>
+        <DialogContent className="sm:max-w-lg">
           {dialog?.kind === "mkdir" && (
             <form onSubmit={(e) => { e.preventDefault(); void act(() => post({ op: "mkdir", dir: cwd, name: draft })); }}>
               <DialogHeader><DialogTitle>New folder</DialogTitle><DialogDescription>In {cwd}</DialogDescription></DialogHeader>
