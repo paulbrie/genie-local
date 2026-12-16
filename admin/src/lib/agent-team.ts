@@ -17,6 +17,7 @@ import {
   agentSummary,
   ingestLine,
   newParse,
+  resolveParents,
   SESSION_ID_RE,
   terminalOf,
 } from "@/lib/agent-team-core";
@@ -64,9 +65,13 @@ export type TeamSessionRow = {
   terminal: string | null;
 };
 
+/** `parent`: the agent that started it (`resolveParents`), when that one is shown too; else null (the session's, or
+ *  not known) */
+export type TeamAgent = AgentSummary & { parent: string | null };
+
 export type Team = {
   session: TeamSessionRow & { cwd: string | null };
-  agents: AgentSummary[];
+  agents: TeamAgent[];
   generatedAt: string;
 };
 
@@ -301,12 +306,21 @@ export async function getTeam(sessionId: string): Promise<Team | null> {
   const sessionLive = live.known ? row.live : null;
   const now = Date.now();
   const read = await Promise.all(dir.files.map(async (f) => ({ f, t: await refresh(f.abs) })));
-  const agents = read
-    .filter((r): r is { f: AgentFile; t: Tracked } => !!r.t)
+  const readable = read.filter((r): r is { f: AgentFile; t: Tracked } => !!r.t);
+  // (who started whom, over every agent read: one shown may have been started by one past the cap)
+  const parents = resolveParents(
+    readable.map(({ f, t }) => ({ id: f.id, startedAt: t.parse.firstAt, brief: t.parse.brief, spawns: t.parse.spawns })),
+  );
+  const shown = readable
     .sort((a, b) => b.t.mtimeMs - a.t.mtimeMs)
     .slice(0, MAX_AGENTS)
     .map(({ f, t }) => agentSummary(f.id, t.parse, { now, mtimeMs: t.mtimeMs, sessionLive, partial: t.partial }))
     .sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? "") || a.id.localeCompare(b.id));
+  const shownIds = new Set(shown.map((a) => a.id));
+  const agents = shown.map((a) => {
+    const parent = parents.get(a.id) ?? null;
+    return { ...a, parent: parent && shownIds.has(parent) ? parent : null };
+  });
   const cwd = read.find((r) => r.t?.parse.cwd)?.t?.parse.cwd ?? null;
   return { session: { ...row, cwd }, agents, generatedAt: new Date(now).toISOString() };
 }

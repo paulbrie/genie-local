@@ -7,8 +7,8 @@ import { SECRET_PATTERNS } from "@/lib/repo-file-guard";
  * session that uses the Agent tool writes each agent's transcript as JSONL, one entry per line, and links it as
  * /tmp/claude-<uid>/<project-slug>/<session-id>/tasks/<agentId>.output. Pure: lines go in one by one (`ingestLine`,
  * fed incrementally by lib/agent-team.ts), a summary or a detail comes out (`agentSummary`, `agentDetail`), every
- * text in it redacted and capped. What the transcripts don't hold (who briefed whom past the session, the parent's
- * own model) is left out.
+ * text in it redacted and capped. Who started whom is read from the agents' own Agent calls and their answers
+ * (`resolveParents`); what the transcripts don't hold (the session's own calls, its model) is left out.
  *
  * What a line can be: `type` user (the brief first, then tool results, or a later message to the agent), assistant
  * (`message.model`, `message.usage`, `message.content` with text / thinking / tool_use blocks; one block a line, the
@@ -53,6 +53,12 @@ export type StoryEvent = {
   error?: string;
 };
 
+/**
+ * A helper agent this agent started (an Agent tool call): when, its prompt as a key (`promptKey`), and the helper's
+ * id once the call's answer names it (`spawnedId`). `by`: the `agentId` the entry carried, the agent that wrote it.
+ */
+export type AgentSpawn = { call: string; at: string | null; key: string; child: string | null; by: string | null };
+
 /** What a transcript's lines add up to, kept per file and fed line by line. */
 export type AgentParse = {
   firstAt: string | null;
@@ -85,6 +91,8 @@ export type AgentParse = {
   events: StoryEvent[];
   /** how many events there have been in all: the last one's `n` */
   eventSeq: number;
+  /** the helpers it started (the latest SPAWNS_KEPT), for who started whom (`resolveParents`) */
+  spawns: AgentSpawn[];
 };
 
 export type AgentTokens = TokenCounts & { context: number };
@@ -128,6 +136,9 @@ export const BRIEF_MAX = 24 * 1024;
 export const WORDS_MAX = 48 * 1024;
 export const STEPS_KEPT = 12;
 export const STORY_EVENTS_KEPT = 240;
+export const SPAWNS_KEPT = 200;
+/** the tools that start a helper agent ("Task", its older name) */
+const AGENT_TOOLS = new Set(["Agent", "Task"]);
 /** an event's text is cut at this (its own words a bit longer: they carry the story) */
 const EVENT_TEXT_MAX = 240;
 const SAY_TEXT_MAX = 480;
@@ -163,6 +174,7 @@ export function newParse(): AgentParse {
     steps: [],
     events: [],
     eventSeq: 0,
+    spawns: [],
   };
 }
 
@@ -328,6 +340,53 @@ function userContent(content: unknown): { text: string; results: number; errors:
   return { text: texts.join("\n\n"), results, errors, answers };
 }
 
+/** how much of a prompt identifies it: a helper's brief against the prompt of a call that started one */
+const PROMPT_KEY_MAX = 600;
+
+/** A prompt or a brief as a key: the harness's notes out, the spaces folded, its start. Empty for none. */
+export function promptKey(text: string | null): string {
+  return stripReminders(text ?? "").replace(/\s+/g, " ").trim().slice(0, PROMPT_KEY_MAX);
+}
+
+/** all of a tool result's text (a string, or its text blocks), its first 16 KB */
+function allText(content: unknown): string {
+  const text =
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content.map((b) => str(rec(b)?.text) ?? "").join("\n")
+        : "";
+  return text.slice(0, 16 * 1024);
+}
+
+/**
+ * The id of the agent an Agent call started, from its answer. Claude Code records the tool's own result beside the
+ * answer (`toolUseResult`, sdk-tools.d.ts' AgentOutput): `agentId` for a helper run to its end ("completed") and for
+ * one sent to the background ("async_launched", with its `outputFile`, …/tasks/<id>.output). Without one, the answer's
+ * text, which names it "agentId: <id>" (the last such mention: a report quoting another agent's comes before it).
+ */
+export function spawnedId(result: Record<string, unknown> | null, content: unknown): string | null {
+  const ok = (v: unknown) => (typeof v === "string" && AGENT_ID_RE.test(v) ? v : null);
+  if (result) {
+    const id = ok(result.agentId) ?? ok(str(result.outputFile)?.match(/(?:^|\/)([^/]+)\.output$/)?.[1]);
+    if (id) return id;
+  }
+  const named = [...allText(content).matchAll(/\bagentId:\s*([0-9A-Za-z][0-9A-Za-z_-]{3,80})/g)];
+  return ok(named.at(-1)?.[1]);
+}
+
+/** The answers to its Agent calls in a user entry: each names the helper it started. */
+function spawnAnswers(p: AgentParse, obj: Record<string, unknown>, content: unknown): void {
+  if (!Array.isArray(content)) return;
+  const answers = content.map(rec).filter((b): b is Record<string, unknown> => b?.type === "tool_result");
+  // (the entry's toolUseResult is its one answer's: with several in it, only their texts say)
+  const result = answers.length === 1 ? rec(obj.toolUseResult) : null;
+  for (const b of answers) {
+    const s = p.spawns.findLast((x) => x.call !== "" && x.call === b.tool_use_id);
+    if (s && !s.child) s.child = spawnedId(result, b.content);
+  }
+}
+
 /** One transcript line into the parse. Lines that aren't JSON objects are skipped. */
 export function ingestLine(p: AgentParse, line: string): void {
   let obj: Record<string, unknown> | null;
@@ -397,6 +456,11 @@ export function ingestLine(p: AgentParse, line: string): void {
           pushEvent(p, { at: ts, kind: "handback", text: oneLine(firstLine(report.text) ?? "", SAY_TEXT_MAX) });
         } else {
           p.last = "tool";
+          if (AGENT_TOOLS.has(name)) {
+            // (a helper started: known by the id its answer names, or, until then, by its brief)
+            p.spawns.push({ call: str(b.id) ?? "", at: ts, key: promptKey(str(input.prompt)), child: null, by: str(obj.agentId) });
+            if (p.spawns.length > SPAWNS_KEPT) p.spawns.splice(0, p.spawns.length - SPAWNS_KEPT);
+          }
           const desc = str(input.description)?.trim();
           pushEvent(p, {
             at: ts,
@@ -421,6 +485,7 @@ export function ingestLine(p: AgentParse, line: string): void {
     // (the harness's own notes don't move it: they come before a turn, and a late one after its report isn't news)
     if (obj.isMeta === true) return;
     const { text, results, errors, answers } = userContent(msg.content);
+    if (results && p.spawns.length) spawnAnswers(p, obj, msg.content);
     if (errors && Array.isArray(msg.content)) {
       // a failed call: marked on its event, with its error's first line
       for (const raw of msg.content) {
@@ -602,6 +667,80 @@ export function agentDetail(
     cwd: p.cwd,
     size: opts.size,
   };
+}
+
+/** a helper's first line may be stamped this much before the call that started it is (the two clocks are one) */
+const SPAWN_SLACK_MS = 5_000;
+
+export type ParentInput = { id: string; startedAt: string | null; brief: string | null; spawns: AgentSpawn[] };
+
+/**
+ * Who started whom, from the agents' own transcripts: an agent is another's helper when that one's Agent call was
+ * answered with its id (`spawnedId`), or, for a call not answered yet (a helper run to its end is answered only then),
+ * when its brief is that call's prompt and it started after the call. The session's own calls are in its transcript,
+ * which isn't read here: an agent no other agent started has null (the session's, or not known). Never a guess: a
+ * call claimed by two agents at the same moment, a brief matching two parents' calls alike, a helper that started
+ * before the call, a call written under another agent's id (`by`) are no link; a loop is cut at its earliest agent.
+ */
+export function resolveParents(agents: ParentInput[]): Map<string, string | null> {
+  const ids = new Set(agents.map((a) => a.id));
+  const startOf = new Map(agents.map((a) => [a.id, Date.parse(a.startedAt ?? "")]));
+  const after = (child: string, at: string | null) => {
+    const c = startOf.get(child) ?? NaN, t = Date.parse(at ?? "");
+    return !Number.isFinite(c) || !Number.isFinite(t) || c >= t - SPAWN_SLACK_MS;
+  };
+  const own = (a: ParentInput, s: AgentSpawn) => s.by === null || s.by === a.id;
+  /** the latest call wins; two different parents at the same latest moment: none */
+  const pick = (claims: { parent: string; at: number }[]): string | null => {
+    const top = Math.max(...claims.map((c) => c.at));
+    const parents = new Set(claims.filter((c) => c.at === top).map((c) => c.parent));
+    return parents.size === 1 ? [...parents][0] : null;
+  };
+  const time = (at: string | null) => Date.parse(at ?? "") || 0;
+
+  const named = new Map<string, { parent: string; at: number }[]>();
+  const pending = new Map<string, { parent: string; at: number; raw: string | null }[]>();
+  for (const a of agents)
+    for (const s of a.spawns) {
+      if (!own(a, s)) continue;
+      if (s.child) {
+        if (s.child === a.id || !ids.has(s.child) || !after(s.child, s.at)) continue;
+        named.set(s.child, [...(named.get(s.child) ?? []), { parent: a.id, at: time(s.at) }]);
+      } else if (s.key) pending.set(s.key, [...(pending.get(s.key) ?? []), { parent: a.id, at: time(s.at), raw: s.at }]);
+    }
+
+  const parent = new Map<string, string | null>();
+  for (const a of agents) {
+    const claims = named.get(a.id);
+    if (claims) {
+      parent.set(a.id, pick(claims));
+      continue;
+    }
+    const key = promptKey(a.brief);
+    const calls = key ? (pending.get(key) ?? []).filter((c) => c.parent !== a.id && after(a.id, c.raw)) : [];
+    parent.set(a.id, calls.length ? pick(calls) : null);
+  }
+
+  // A loop (data that contradicts itself): cut it at its earliest agent, which then hangs under the session.
+  const startKey = (id: string) => {
+    const t = startOf.get(id) ?? NaN;
+    return Number.isFinite(t) ? t : Infinity;
+  };
+  for (const id of parent.keys()) {
+    const seen = new Map<string, number>();
+    const path: string[] = [];
+    for (let cur: string | null = id; cur; cur = parent.get(cur) ?? null) {
+      const at = seen.get(cur);
+      if (at !== undefined) {
+        const loop = path.slice(at).sort((x, y) => startKey(x) - startKey(y) || x.localeCompare(y));
+        parent.set(loop[0], null);
+        break;
+      }
+      seen.set(cur, path.length);
+      path.push(cur);
+    }
+  }
+  return parent;
 }
 
 /** Sessions and agents ids as the tasks folder names them; anything else is refused before it touches a path. */

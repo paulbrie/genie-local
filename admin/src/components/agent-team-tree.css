@@ -1,0 +1,86 @@
+/*
+ * The Agents overlay's tree view and its view switch (agent-team-tree-view.tsx imports it): named classes from the
+ * theme with @apply, as agent-team-overlay.css (which says why a stylesheet of its own). The nodes, the chief, their
+ * labels and the motion are that sheet's (`team-…`); here only the canvas that scrolls, the fold nodes, the list's
+ * rows (a node beside its label), and the switch in the header.
+ */
+@reference "../app/globals.css";
+
+/* ------------------------------ the switch ------------------------------ */
+
+.team-views {
+  @apply flex items-center gap-0.5 rounded-md bg-white/5 p-0.5 ring-1 ring-white/10;
+}
+.team-view-btn {
+  @apply grid min-h-7 min-w-7 place-items-center rounded text-zinc-400 outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-fuchsia-300/70;
+}
+.team-view-btn[aria-pressed="true"] {
+  @apply bg-white/15 text-white ring-1 ring-white/30;
+}
+@media (forced-colors: active) {
+  .team-view-btn[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* ------------------------------ the canvas ------------------------------ */
+
+/* (the stage scrolls both ways; a mouse drag on its background pans) */
+.team-tree {
+  @apply relative min-h-0 min-w-0 flex-1 cursor-grab overflow-auto overscroll-contain;
+  scrollbar-gutter: stable;
+  scrollbar-color: rgb(255 255 255 / 0.2) transparent;
+}
+.team-tree[data-panning] {
+  @apply cursor-grabbing select-none;
+}
+.team-tree .team-node,
+.team-tree .team-fold {
+  cursor: pointer;
+}
+/* (smaller than the stage, the canvas sits in its middle; bigger, it scrolls from its corner) */
+.team-tree-frame {
+  @apply grid min-h-full min-w-full place-items-center;
+  width: max-content;
+}
+.team-tree-canvas {
+  @apply relative;
+}
+
+/* ------------------------------ a fold: "N finished" ------------------------------ */
+
+.team-fold {
+  @apply absolute flex flex-col items-center rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-white/70;
+}
+.team-fold-dot {
+  @apply grid shrink-0 place-items-center rounded-full border border-dashed border-white/35 bg-[#16162a] text-[11px] font-semibold text-zinc-200 shadow-md transition-transform duration-150 group-hover:scale-110;
+}
+.team-fold[aria-expanded="true"] .team-fold-dot {
+  @apply border-white/20 text-zinc-400;
+}
+.team-fold .team-label {
+  @apply mt-1.5;
+}
+.team-fold .team-label-title {
+  @apply text-zinc-300;
+}
+
+/* ------------------------------ the list (left to right on a narrow stage) ------------------------------ */
+
+.team-tree[data-mode="list"] .team-node,
+.team-tree[data-mode="list"] .team-fold {
+  @apply flex-row items-start gap-2 text-left;
+}
+.team-tree[data-mode="list"] .team-node > span:first-child {
+  @apply shrink-0;
+}
+.team-tree[data-mode="list"] .team-node .team-label,
+.team-tree[data-mode="list"] .team-fold .team-label {
+  @apply mt-0 min-w-0 flex-1 items-start;
+}
+.team-tree[data-mode="list"] .team-label-title {
+  @apply text-left;
+}
+.team-tree[data-mode="list"] .team-fold {
+  @apply items-center;
+}

@@ -400,8 +400,14 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   written) and capped (brief 24 KB, report 48 KB, 48 agents). The session's name, terminal and whether it still runs
   come from the registry (`readRegistry`) and tmux (`paneFor`). The transcripts don't say an agent's role: an advisor
   is a Fable agent or one whose brief's opening sentence addresses it as one ("You are advising …", "You are the
-  advisor …"; the word elsewhere doesn't count). Nor who briefed whom beyond the session, the session's own model or
-  the Agent tool's description, so none of that shows. Two agents whose titles read alike (the same first 40
+  advisor …"; the word elsewhere doesn't count). Nor the session's own model or the Agent tool's description, so
+  neither shows. Who started whom is read from the agents' own transcripts (`resolveParents` in agent-team-core.ts,
+  tested; each agent's `parent` in the team): an agent's Agent call is answered with the helper's id
+  (`toolUseResult.agentId`, as sdk-tools.d.ts' AgentOutput has it for "completed" and "async_launched", else its
+  `outputFile` or "agentId: …" in the answer's text), or, a foreground call not answered yet, the helper's brief is
+  that call's prompt and it started after it. The session's own calls are in its transcript, which isn't read: an
+  agent no other agent started is the session's (or not known), and it is never given a guessed parent (two parents
+  alike, a call written under another agent's id, a loop: none). Two agents whose titles read alike (the same first 40
   characters) are labelled apart (`distinctLabels`: the words where they part, or #1, #2 by start). States: running;
   quiet after 5 minutes mid-task with nothing written; done once it handed back its report (a background agent ends by
   calling `SubagentHandback` with `{ message }`: that message is its report, its first line under the node) or ended
@@ -413,6 +419,19 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   overlay had none of its own utilities and drew see-through. If a style change doesn't show after a deploy, look in
   the live release's `.next-prod/static/css` (`~genie/admin-release/current/admin`; each release slot keeps its own
   cache, so the first deploy into each builds from an empty one).
+  **Its tree view** (the header's Layout switch: Star, the default, Tree top down, Tree left to right; remembered per
+  browser as `agent-team-view`; `src/components/agent-team-tree-view.tsx`, its look in `agent-team-tree.css`, the
+  layout pure and tested in `src/lib/agent-team-tree.ts`): top down, the advisors above the chief of staff, its
+  workers below, each agent's helpers under it to any depth, rows wrapping to the stage's width; left to right, the
+  advisors left, workers right, helpers further right, a column per generation, a parent level with its first
+  helper. Narrower than 560 px, left to right is an indented list (a row per agent, its label beside it). Within a
+  parent the live ones come first (running, quiet, or holding a live helper or the agent picked). In a team of more
+  than 8, a parent's finished ones (2 or more with nothing live under them) fold into an "N finished" node that opens
+  them and then stays after them to fold them again; the agent picked never folds. Lines run in the gaps between
+  slots (`layoutTree` checks no node, label or line overlaps another): the shared stems, buses and lanes quiet, each
+  agent's own drop by its state, a running one's whole line from its parent flowing with its spark. The nodes, the
+  chief, the panel and its story are the star's (the overlay hands them in as `agentNode` / `chiefNode`); the canvas
+  scrolls (a mouse drag on its background pans), and a view change keeps the agent picked and brings it in sight.
   **Its story** (the panel's top; `src/lib/agent-story.ts`, pure parts and the prompt in `agent-story-core.ts`,
   tested): 3 to 7 plain sentences, oldest first, and "Now" while it runs. The base layer needs no model: its own words
   between tool calls and the `description`s its commands and helper agents were given, each run of calls folded into

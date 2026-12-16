@@ -5,6 +5,7 @@ import { Check, Crown, Hammer, Hourglass, Lightbulb, Loader2, Orbit, Pause, Play
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
 import { useSubject } from "subjecto/react";
 
+import { loadTeamView, saveTeamView, TeamTree, type TeamViewChoice, TeamViewSwitch } from "@/components/agent-team-tree-view";
 import { usePolled } from "@/components/desktop/widget-parts";
 import type { StoryView } from "@/lib/agent-story-core";
 import type { Team, TeamSessionRow } from "@/lib/agent-team";
@@ -106,6 +107,12 @@ function TeamView({ terminal, session, agent }: { terminal?: string; session?: s
       return true;
     }
   });
+  // (star, tree top down, tree left to right: this browser's choice; the agent picked stays picked across them)
+  const [view, setView] = useState<TeamViewChoice>(loadTeamView);
+  const chooseView = (v: TeamViewChoice) => {
+    setView(v);
+    saveTeamView(v);
+  };
   const path = sid
     ? `/api/claude/team?session=${encodeURIComponent(sid)}`
     : `/api/claude/team${terminal ? `?terminal=${encodeURIComponent(terminal)}` : ""}`;
@@ -173,6 +180,7 @@ function TeamView({ terminal, session, agent }: { terminal?: string; session?: s
           )}
         </div>
         <div className="ml-auto flex items-center gap-1">
+          <TeamViewSwitch value={view} onChange={chooseView} />
           <button
             type="button"
             onClick={toggleMotion}
@@ -197,14 +205,39 @@ function TeamView({ terminal, session, agent }: { terminal?: string; session?: s
       )}
 
       <div className="relative flex min-h-0 flex-1">
-        <Constellation
-          team={team}
-          motion={motion}
-          selected={picked}
-          onPick={setPicked}
-          loading={!data && !failed}
-          now={storyNow?.id === picked ? storyNow : null}
-        />
+        {team && view !== "star" ? (
+          <TeamTree
+            key={team.session.id}
+            agents={team.agents}
+            view={view}
+            motion={motion}
+            selected={picked}
+            onPick={setPicked}
+            now={storyNow?.id === picked ? storyNow : null}
+            glow={(a) => FAMILY[a.family].glow}
+            chiefNode={(l) => <Chief layout={l} team={team} running={team.agents.some((a) => a.state === "running")} />}
+            agentNode={(a, label, place, size) => (
+              <AgentNode
+                a={a}
+                label={label}
+                place={place}
+                size={size}
+                stageH={0}
+                selected={a.id === picked}
+                onPick={() => setPicked(a.id === picked ? null : a.id)}
+              />
+            )}
+          />
+        ) : (
+          <Constellation
+            team={team}
+            motion={motion}
+            selected={picked}
+            onPick={setPicked}
+            loading={!data && !failed}
+            now={storyNow?.id === picked ? storyNow : null}
+          />
+        )}
         {team && selected && (
           <AgentPanel
             key={selected.id}
@@ -230,6 +263,9 @@ function TeamView({ terminal, session, agent }: { terminal?: string; session?: s
           </span>
         ))}
         <span className="team-wide-only">An advisor is a Fable agent, or one whose brief opens by calling it an advisor.</span>
+        {view !== "star" && (
+          <span className="team-wide-only">A line is who started whom, from the agents&apos; own calls; one whose starter isn&apos;t known hangs under the session.</span>
+        )}
         <span className="ml-auto">
           {failed ? "Couldn't refresh" : team ? `Updated ${new Date(team.generatedAt).toLocaleTimeString()}` : ""}
         </span>
