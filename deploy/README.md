@@ -122,6 +122,55 @@ Knobs: `GUARD_DOCKER=0` leaves Docker alone, `GUARD_LIVE=0` the running user
 managers (their `oom_score_adj`, a `daemon-reexec`). The admin's own settings
 live in its unit and apply at its next restart (a deploy).
 
+## Deploys
+
+The admin deploys itself (the toolbar's "Deploy N commits", the Services page, or
+`sudo admin-ctl deploy`) from a **commit**, never from `/opt/project/admin`, where
+several agents edit at once: what is uncommitted there neither blocks a deploy nor
+ships with it. `admin-ctl` (root, `admin/ops/admin-ctl`) only takes the lock, picks
+the slot, switches it live and restarts the service; everything else runs as genie:
+
+```
+~genie/admin-release/
+  current -> slot-b        what admin.service runs (`admin-ctl serve`)
+  slot-a/  slot-b/         the live release and the one before it (the rollback)
+    RELEASE                "<sha> <epoch>": written last; a slot without it is no release
+    admin/                 `git archive <sha> admin` (no .git), .env.local -> /opt/project/admin's,
+                           node_modules (hard links to the checkout's when its installed packages are
+                           exactly this commit's package-lock.json, else its own `npm ci`),
+                           .next-prod (built here; its webpack cache stays valid, the path never changes)
+  .deploy/admin-release.sh the commit's own build steps (admin/ops/admin-release.sh), run as genie
+```
+
+A deploy: origin's tip of the branch (fetched; `--commit <sha>` for another, which
+is what the toolbar passes), exported into the slot that isn't live, built in a
+scope capped at 20 GB (a build peaks around 17), then that commit's migrations
+(always: `--migrate` is implied), then `current` switches and `admin.service`
+restarts. A build or a migration that fails leaves `current` and the live admin
+as they were. `sudo admin-ctl rollback` switches back to the other slot when it
+holds a whole release (migrations stay applied). `admin.service` runs
+`admin-ctl serve` through `/etc/systemd/system/admin.service.d/10-admin-release.conf`,
+which the first such deploy writes; with no release yet it serves the checkout as
+before. The checkout itself is still fast-forwarded by the toolbar (`--autostash`
+only when edits are in the way), but the deploy doesn't depend on that pull.
+
+What the live admin still takes from `/opt/project`: `admin/.env.local`, the
+`tools/` folders (sp, deepsec), `admin/scripts/review-hook.mjs` (written into each
+project's pre-push hook) and the files it manages there (nginx include, `.mcp.json`,
+`.review/`). `/admin-dev` is the working tree, as it should be.
+
+On a box set up before this, once the commit that brings it is pushed:
+
+```bash
+sudo install -o root -g root -m 0755 /opt/project/admin/ops/admin-ctl /usr/local/bin/admin-ctl
+sudo admin-ctl deploy
+```
+
+If the release doesn't start, back to the checkout's own server and build:
+`rm ~genie/admin-release/current && sudo systemctl restart admin.service`
+(`serve` falls back), or undo the drop-in:
+`sudo rm /etc/systemd/system/admin.service.d/10-admin-release.conf && sudo systemctl daemon-reload && sudo systemctl restart admin.service`.
+
 ## Test in Docker
 
 ```bash

@@ -18,13 +18,19 @@ type Status = {
   undeployedLog: string[];
   dirty: number;
   blocked: string | null;
+  /** what stays out of the deploy (uncommitted files, unpushed commits), one line each */
+  notes?: string[];
+  /** release: admin-ctl builds GitHub's commit; tree: an older admin-ctl builds this checkout as it is */
+  mode?: "release" | "tree";
+  /** the commit a deploy ships */
+  target?: string | null;
   /** the commit the running admin was built from (prod) */
   built: string | null;
   deploying: boolean;
   lastDeploy: "success" | "failed" | "none";
 };
 
-type Result = { ok: boolean; steps: string[]; error?: string; log: string };
+type Result = { ok: boolean; steps: string[]; warnings?: string[]; error?: string; deploying?: boolean; log: string };
 
 /** How often to ask GitHub whether there's anything new. */
 const POLL_MS = 3 * 60_000;
@@ -34,12 +40,15 @@ const DEPLOY_POLL_MS = 4000;
 const DEPLOY_WAIT_MS = 10 * 60_000;
 
 /**
- * Shows up in the toolbar only when GitHub is ahead of this checkout, and
- * updates the admin to match: pull, reinstall if the lockfile moved, then
- * build, migrate and restart. Or, when the commits are made here (so GitHub is
- * never ahead), when the running build is older than the checkout: then it only
- * deploys. The restart takes this page with it for a moment, which the
- * confirmation says plainly.
+ * Shows up in the toolbar when GitHub has commits to admin/ the live admin
+ * doesn't ("Deploy N commits"), or commits this checkout doesn't ("N updates").
+ * The click brings the checkout up to date (a fast-forward that keeps whatever
+ * is uncommitted in it) and deploys GitHub's commit: admin-ctl builds it from
+ * the commit, never from this checkout's files, migrates and restarts. What is
+ * uncommitted here doesn't block it and doesn't ship; the confirmation says so
+ * in a line, and that the restart takes this page with it for a moment. With an
+ * admin-ctl from before releases ("tree"), the build is this checkout as it is,
+ * so uncommitted files in admin/ block it, as they did.
  *
  * A deploy builds for a minute or so before it restarts: meanwhile (from this
  * tab or another, before a reload or after) the button says "Deploying…" and
@@ -110,14 +119,26 @@ export function AdminUpdateButton() {
   }
   if (status.behind < 1 && (status.undeployed ?? 0) < 1) return null;
 
-  // (nothing on GitHub to take: the commits are here, only not deployed)
-  const local = status.behind < 1;
+  const release = status.mode === "release";
+  // release: a deploy when admin/ has commits the live admin lacks, else only a pull. tree: as before, a deploy of
+  // the commits made here when GitHub isn't ahead, else an update (pull, then deploy).
+  const local = release ? (status.undeployed ?? 0) > 0 : status.behind < 1;
   const n = local ? status.undeployed : status.behind;
   const subjects = local ? status.undeployedLog : status.incoming;
   const what = local ? `Deploy ${n} commit${n === 1 ? "" : "s"}` : `${n} update${n === 1 ? "" : "s"}`;
   const listed = subjects.slice(0, 8).map((s) => `· ${s}`).join("\n");
   const more = subjects.length > 8 ? `\n…and ${subjects.length - 8} more` : "";
-  const ask = local ? "Deploy the commits the running admin doesn't have yet?" : "Update the admin to the latest on GitHub?";
+  const ask = local
+    ? "Deploy the commits the running admin doesn't have yet?"
+    : release
+      ? "Bring this checkout up to date with GitHub?"
+      : "Update the admin to the latest on GitHub?";
+  const notes = (status.notes ?? []).join("\n");
+  const how = !release
+    ? "It will build, migrate and restart, so this page will blink."
+    : local
+      ? `It builds GitHub's ${status.target?.slice(0, 7) ?? "commit"} (not the files in this checkout), migrates and restarts, so this page will blink.`
+      : "Nothing in admin/ changed, so the admin isn't rebuilt.";
 
   const update = async () => {
     if (status.blocked) {
@@ -125,7 +146,7 @@ export function AdminUpdateButton() {
       return;
     }
     if (
-      !(await confirmDialog(`${listed}${more}\n\nIt will build, migrate and restart, so this page will blink.`, {
+      !(await confirmDialog(`${listed}${more}${notes ? `\n\n${notes}` : ""}\n\n${how}`, {
         title: ask,
         confirmLabel: local ? "Deploy" : "Update",
       }))
@@ -139,7 +160,17 @@ export function AdminUpdateButton() {
     try {
       const res = await fetch(`${BASE_PATH}/api/admin-update`, { method: "POST" });
       const body: Result = await res.json();
+      // (a pull that collided with local edits: where they are kept, on screen until read)
+      for (const w of body.warnings ?? []) toast.warning(w, { duration: 60_000 });
       if (!res.ok || !body.ok) throw new Error(body.error ?? res.statusText);
+      if (body.deploying === false) {
+        // (only the checkout was brought up to date: no build to wait for)
+        wait.current = null;
+        toast.success(body.steps.join(" ") || "Up to date.", { id: note, duration: 8000 });
+        setRunning(false);
+        check();
+        return;
+      }
       // (the build takes a minute or so: the polls tell when the new one is up, then reload)
       if (wait.current) toast.loading(`${body.steps.join(" ")} This page reloads on the new version.`, { id: note });
     } catch (e) {

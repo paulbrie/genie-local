@@ -1,7 +1,9 @@
 # Install as /etc/systemd/system/admin.service (the PROD instance).
 # Serves the built app (.next-prod) at /admin on :3002 via the custom server.mjs
-# (next start + the /admin/pty WebSocket in one process).
-# Ship changes with `sudo admin-ctl deploy` (rebuild + restart).
+# (next start + the /admin/pty WebSocket in one process), from the release the
+# last deploy built (~genie/admin-release/current/admin), not this working copy.
+# Ship changes with `sudo admin-ctl deploy` (build a release of origin's tip,
+# migrate, restart). deploy/README.md "Deploys".
 [Unit]
 Description=Projects Supervisor — admin (Next.js PROD, /admin on :3002)
 After=network.target postgresql.service
@@ -23,8 +25,11 @@ Environment=NEXT_PUBLIC_BASE_PATH=/admin
 Environment=APP_DIST_DIR=.next-prod
 # Custom server (server.mjs) = `next start` + the /admin/pty WebSocket in one
 # process/port (PORT from the env above), so xterm terminals get a real PTY
-# instead of HTTP polling.
-ExecStart=/usr/bin/node /opt/project/admin/server.mjs
+# instead of HTTP polling. `admin-ctl serve` (as genie) execs the current
+# release's server.mjs in its folder, or this working copy's while there is no
+# release. The first release deploy also writes the same ExecStart as a drop-in
+# (admin.service.d/10-admin-release.conf) on boxes whose unit predates it.
+ExecStart=/usr/local/bin/admin-ctl serve
 # KillMode=process so restarting admin (e.g. on deploy) does NOT kill the
 # project dev servers launched from the UI (they live in this unit's cgroup).
 KillMode=process

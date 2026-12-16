@@ -28,12 +28,16 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   pane (`saveTerminalImage`); the path is a link in the terminal (a link provider in `terminal-bridge.ts`, across
   wrapped lines) that opens the picture through `GET /api/terminals/pastes/[file]` (`src/lib/terminal-pastes.ts`,
   pure and tested: the name checked, never a path).
-- **Two instances from this one working copy**, differing only by per-unit env
-  (`APP_BASE_PATH` / `NEXT_PUBLIC_BASE_PATH` / `APP_DIST_DIR`, see `next.config.ts`):
-  - **`admin.service`** — PROD at **`/admin`** on **:3002**: serves the
-    `.next-prod` build. This is the live site. Source edits do **not** show up
-    until you rebuild — ship with **`sudo admin-ctl deploy`** (builds `.next-prod`
-    then restarts `admin.service`; add `--migrate` to run drizzle first).
+- **Two instances**, differing by per-unit env (`APP_BASE_PATH` / `NEXT_PUBLIC_BASE_PATH` /
+  `APP_DIST_DIR`, see `next.config.ts`) and by where they run from:
+  - **`admin.service`** — PROD at **`/admin`** on **:3002**: the live site, run from a **release** of a
+    commit, not from this working copy: `~genie/admin-release/current/admin` (`admin-ctl serve`, through
+    the drop-in `admin.service.d/10-admin-release.conf` the first such deploy writes), with its own
+    `.next-prod`. Nothing in `/opt/project/admin` (`server.mjs`, `server/`, `scripts/`, `next.config.ts`,
+    `node_modules`) is loaded by it; `.env.local` is (the release links to it). Edits, committed or not, do
+    **not** show up until a deploy — **`sudo admin-ctl deploy`** ships origin's tip of the branch (pushed
+    commits only; `--commit <sha>` for another), always with that commit's migrations. `sudo admin-ctl
+    rollback` goes back to the release before. deploy/README.md "Deploys" has the layout.
   - **`admin-dev.service`** — on-demand DEV at **`/admin-dev`** on **:3003**:
     Next dev mode (`.next-dev` distDir) with hot-reload, for previewing changes on
     the live box before deploying. Not started at boot; control it via
@@ -88,18 +92,19 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   Origin/Referer; reproduce with a real browser. Prod (`next start` on `/admin`)
   has no such dev-origin restriction.
 
-- **Updating from GitHub.** The toolbar shows a button only when `origin` is ahead
-  of this checkout (`src/lib/admin-update.ts`, polled every 3 min via
-  `/api/admin-update`). It fast-forwards, reinstalls if `admin/package-lock.json`
-  moved (with NODE_ENV dropped, or npm skips the dev packages the build needs),
-  then runs the same `admin-ctl deploy --migrate` the Services page uses. Nothing
-  is forced: local commits or uncommitted edits block it with a message instead of
-  being overwritten. `ADMIN_REPO` overrides the repo path, which is how the git
-  half gets tested without touching the real one.
-  Commits made in this checkout and pushed never put `origin` ahead, so the button
-  also shows ("Deploy N commits") when `admin/` has commits newer than the running
-  build: `next.config.ts` bakes the commit a production build is made from into
-  `ADMIN_BUILT_COMMIT`, and the click only runs `admin-ctl deploy --migrate`.
+- **Updating from GitHub.** The toolbar button (`src/lib/admin-update.ts`, polled every 3 min via
+  `/api/admin-update`) shows "Deploy N commits" when origin has commits to `admin/` the live admin
+  doesn't (`next.config.ts` bakes the commit a production build is made from into `ADMIN_BUILT_COMMIT`;
+  a release build passes it in `ADMIN_BUILD_COMMIT`, having no `.git`), or "N updates" when origin is
+  only ahead of this checkout. The click fast-forwards the checkout (plainly, or with git's
+  `--autostash` when uncommitted edits are in the way; a collision keeps them whole in the stash list,
+  and the result names the entry; diverged history or untracked files in the way: not pulled, and the
+  deploy goes on), reinstalls the checkout's packages whose lockfile moved, then runs `admin-ctl deploy
+  --migrate --commit <origin's sha>`. Uncommitted files never block it and never ship (the confirmation
+  says how many stay here); commits not pushed aren't deployed. Nothing is forced, reset or dropped.
+  With an `admin-ctl` from before releases (its `status` lacks `releases=1`) the build is this working
+  copy, so the old guard stays: uncommitted files in `admin/` block it. Decisions in
+  `admin-update-core.ts`, git in `admin-update-git.ts` (both tested; `ADMIN_REPO` overrides the repo).
 
 ## Data & config
 
@@ -368,7 +373,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   to globals.css), not utilities in the global sheet: a deploy's build reuses `.next-prod/cache`, and on 2026-12-14
   that cache gave back the previous build's client stylesheet (globals.css rebuilt for the server only), so the live
   overlay had none of its own utilities and drew see-through. If a style change doesn't show after a deploy, look in
-  `.next-prod/static/css` for it.
+  the live release's `.next-prod/static/css` (`~genie/admin-release/current/admin`; each release slot keeps its own
+  cache, so the first deploy into each builds from an empty one).
   **Its story** (the panel's top; `src/lib/agent-story.ts`, pure parts and the prompt in `agent-story-core.ts`,
   tested): 3 to 7 plain sentences, oldest first, and "Now" while it runs. The base layer needs no model: its own words
   between tool calls and the `description`s its commands and helper agents were given, each run of calls folded into

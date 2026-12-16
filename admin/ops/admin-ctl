@@ -6,49 +6,123 @@
 # thing genie may run as root (via a scoped NOPASSWD sudoers rule), so the UI can
 # control the prod/dev services and ship builds without granting broad sudo.
 #
-#   deploy [--migrate]  build prod (.next-prod) [after drizzle migrate] then
-#                       restart admin.service. Runs detached; progress streams to
-#                       /tmp/projects/admin-deploy.log (visible in the Logs page).
-#   dev-start|dev-stop|dev-restart   control admin-dev.service (:3002, /admin-dev)
-#   status              prod/dev active state + last deploy result (one k=v/line)
+#   deploy [--commit SHA]
+#                       ship a commit: SHA, or origin's tip of the checkout's branch (fetched first). It is built
+#                       from the commit itself, in a release folder beside the live one, never in /opt/project/admin:
+#                       uncommitted files there neither block a deploy nor ship with it. Then that commit's drizzle
+#                       migrations, always (code never goes live without its tables; --migrate, which an older
+#                       admin-ctl needed for them, is accepted and changes nothing), and admin.service is switched to
+#                       the release and restarted. A build or migration that fails leaves the live admin as it is.
+#                       Runs detached; progress streams to /tmp/projects/admin-deploy.log (the Logs page).
+#   rollback            back to the release before (migrations stay applied) and restart admin.service
+#   serve               admin.service's ExecStart, run by systemd as genie (never as root): the current release's
+#                       server.mjs, or the checkout's own while there is no release yet
+#   dev-start|dev-stop|dev-restart   control admin-dev.service (:3003, /admin-dev: the working tree, as before)
+#   status              prod/dev active state, last deploy result, the live release (one k=v/line)
 #
-# Security: root-owned, not group/other-writable; internally whitelists the
-# subcommands below, so the sudoers wildcard on arguments can't run anything else.
+# Releases live in ~genie/admin-release: slot-a and slot-b, one live and the one before it (the rollback), and
+# `current`, a link to the live one. A deploy builds into the other slot, so nothing a build does reaches what is
+# serving. The build's steps are admin/ops/admin-release.sh as committed in the commit being deployed, run as genie.
+#
+# Security: root-owned, not group/other-writable; internally whitelists the subcommands below, so the sudoers wildcard
+# on arguments can't run anything else. Everything in a folder genie can write (the repo, the releases, the log) is
+# done as genie through runuser, and root never executes a file genie can write: the build script runs as genie. Root
+# itself only takes the deploy lock, writes admin.service's drop-in (fixed text, below) and restarts the services.
 set -euo pipefail
+# (serve hands the service's own PATH on to the admin)
+CALLER_PATH="${PATH:-/usr/local/bin:/usr/bin:/bin}"
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 APP_DIR=/opt/project/admin
+REPO="${APP_DIR%/admin}"
 NODE=/usr/bin/node
-NEXT="$APP_DIR/node_modules/next/dist/bin/next"
-DRIZZLE="$APP_DIR/node_modules/.bin/drizzle-kit"
 RUN_USER=genie
+RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6 || true)"
+case "$RUN_HOME" in /?*) ;; *) RUN_HOME="/home/$RUN_USER" ;; esac
+RELEASE_ROOT="$RUN_HOME/admin-release"
+# A build peaks around 17 GB: it runs in a scope of its own with this cap, so running out kills the build (whole) and
+# never the admin or anything else on the box.
+BUILD_MEMORY_MAX=20G
 
 LOGDIR=/tmp/projects
 LOG="$LOGDIR/admin-deploy.log"
 STATUS="$LOGDIR/admin-deploy.status"   # one line: RUNNING|SUCCESS|FAILED <epoch>
 LOCK=/run/admin-ctl.deploy.lock
 
-# Prod instance env — baked into the build (NEXT_PUBLIC_*) and read by next.config.ts.
-PROD_ENV=(APP_BASE_PATH=/admin NEXT_PUBLIC_BASE_PATH=/admin APP_DIST_DIR=.next-prod)
-# The build goes here, beside what's live, and is swapped in only when it succeeded: a build that fails or is killed
-# (it peaks around 17 GB) never touches .next-prod, and the running admin never serves a directory being rewritten
-# (a restart into one dies on a missing server/preview-props.json, and keeps dying until the build is over).
-BUILD_DIR=.next-prod-next
-# The build before, until the next deploy: a rollback by hand is `mv .next-prod-prev .next-prod` and a restart.
-PREV_DIR=.next-prod-prev
+# admin.service starts through `admin-ctl serve` (the release), whatever ExecStart its unit file has: written by the
+# first deploy that has a release to serve, so a box whose unit predates releases (or that an upgrade refreshes
+# admin-ctl on but not the units) needs nothing else.
+DROPIN_DIR=/etc/systemd/system/admin.service.d
+DROPIN="$DROPIN_DIR/10-admin-release.conf"
+dropin_text() {
+  cat <<'EOF'
+# Written by /usr/local/bin/admin-ctl (deploy). admin.service runs the release the last deploy built
+# (~genie/admin-release/current/admin), or /opt/project/admin's own server.mjs while there is none.
+# Delete this file and `systemctl daemon-reload` to serve the working tree again.
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/admin-ctl serve
+EOF
+}
 
 # $LOGDIR is owned by genie, so root must not touch files there directly: genie
 # could symlink the log/status to e.g. /etc/shadow. All access goes through runuser.
 as_user_write()  { runuser -u "$RUN_USER" -- tee    "$1" >/dev/null; }
 as_user_append() { runuser -u "$RUN_USER" -- tee -a "$1" >/dev/null; }
+# A command as genie, with genie's HOME (git's credentials, npm's cache) rather than root's.
+as_genie() { runuser -u "$RUN_USER" -- env HOME="$RUN_HOME" USER="$RUN_USER" LOGNAME="$RUN_USER" PATH=/usr/local/bin:/usr/bin:/bin "$@"; }
 
 require_root() {
   [ "$(id -u)" = 0 ] || { echo "admin-ctl: must run as root (via sudo)" >&2; exit 1; }
 }
 
+# The slot `current` points at (slot-a|slot-b), or nothing.
+live_slot() {
+  local l
+  l="$(as_genie readlink -- "$RELEASE_ROOT/current" 2>/dev/null || true)"
+  case "$l" in slot-a|slot-b) echo "$l" ;; *) echo "" ;; esac
+}
+other_slot() { if [ "$1" = slot-a ]; then echo slot-b; else echo slot-a; fi; }
+# The commit a slot holds a whole release of (its RELEASE and its build), or failure.
+slot_release() {
+  local r
+  as_genie test -f "$RELEASE_ROOT/$1/admin/.next-prod/BUILD_ID" || return 1
+  r="$(as_genie cat -- "$RELEASE_ROOT/$1/RELEASE" 2>/dev/null)" || return 1
+  r="${r%% *}"
+  [[ "$r" =~ ^[0-9a-f]{40}$ ]] || return 1
+  echo "$r"
+}
+# `current` → $1, in one rename.
+switch_to() {
+  as_genie ln -sfn -- "$1" "$RELEASE_ROOT/.current.new" && as_genie mv -T -- "$RELEASE_ROOT/.current.new" "$RELEASE_ROOT/current"
+}
+ensure_dropin() {
+  [ "$(cat "$DROPIN" 2>/dev/null || true)" = "$(dropin_text)" ] && return 0
+  echo "--- admin.service starts the current release from now on ($DROPIN) ---"
+  mkdir -p "$DROPIN_DIR" && dropin_text > "$DROPIN" && chmod 0644 "$DROPIN" && systemctl daemon-reload
+}
+
+# The commit to deploy: the one asked for, or origin's tip of the checkout's branch. Messages to stderr (the log).
+resolve_commit() {
+  local want="$1" branch="" sha
+  if [ -n "$want" ]; then
+    sha="$want"
+  else
+    branch="$(as_genie git -C "$REPO" symbolic-ref --short -q HEAD 2>/dev/null || true)"
+    [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || branch=main
+    as_genie git -C "$REPO" fetch --quiet origin "$branch" >&2 \
+      || echo "admin-ctl: couldn't fetch origin: deploying origin/$branch as last fetched" >&2
+    sha="$(as_genie git -C "$REPO" rev-parse --verify -q "refs/remotes/origin/$branch^{commit}" 2>/dev/null || true)"
+  fi
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "admin-ctl: nothing to deploy (no origin/${branch:-?} in $REPO)" >&2; return 1; }
+  as_genie git -C "$REPO" cat-file -e "$sha^{commit}" 2>/dev/null || { echo "admin-ctl: $sha is not a commit in $REPO" >&2; return 1; }
+  echo "$sha"
+}
+
 # The detached deploy worker. Holds a lock so two clicks can't build concurrently.
 do_worker() {
-  local migrate="$1"
+  # ($1: whether --migrate was given, which no longer changes anything: migrations always run)
+  local commit="$2"
   # The admin runs shielded from the OOM killer (OOMScoreAdjust in admin.service) and this worker is its child: the
   # build is the first thing to go when memory runs out, not the last (admin/src/lib/oom-shield.mjs does the same).
   echo 0 > /proc/self/oom_score_adj 2>/dev/null || true
@@ -56,43 +130,39 @@ do_worker() {
   flock -n 9 || { echo "admin-ctl: a deploy is already running" >&2; exit 1; }
   runuser -u "$RUN_USER" -- mkdir -p "$LOGDIR"
   {
-    echo "===== deploy started $(date -Is) (migrate=$migrate) ====="
+    echo "===== deploy started $(date -Is) (${commit:-the tip of origin}; migrations: always) ====="
     echo "RUNNING $(date +%s)" | as_user_write "$STATUS"
-    local ok=1
-    cd "$APP_DIR"
-    # The nginx reload helper the sudoers file names, from the tree: a box installed before 2026-12 has none (the admin
-    # then says "ft-nginx-reload: command not found" when an app's port is set), and a changed one is refreshed.
-    if [ -f "$APP_DIR/ops/ft-nginx-reload" ] && ! cmp -s "$APP_DIR/ops/ft-nginx-reload" /usr/local/bin/ft-nginx-reload; then
-      install -o root -g root -m 0755 "$APP_DIR/ops/ft-nginx-reload" /usr/local/bin/ft-nginx-reload && echo "--- ft-nginx-reload installed to /usr/local/bin ---"
-    fi
-    if [ "$migrate" = "1" ]; then
-      echo "--- drizzle-kit migrate ---"
-      runuser -u "$RUN_USER" -- env "${PROD_ENV[@]}" "$NODE" "$DRIZZLE" migrate || ok=0
+    local ok=1 sha="" live="" slot="" script="$RELEASE_ROOT/.deploy/admin-release.sh"
+    sha="$(resolve_commit "$commit")" || ok=0
+    if [ "$ok" = 1 ]; then
+      live="$(live_slot)"
+      slot="$(other_slot "$live")"
+      echo "--- commit $sha: built in $RELEASE_ROOT/$slot (live: ${live:-no release yet, the build in $APP_DIR}) ---"
+      # This commit's own build steps, written and run as genie.
+      as_genie mkdir -p -- "$RELEASE_ROOT/.deploy" || ok=0
+      [ "$ok" = 1 ] && { as_genie bash -c 'git -C "$1" show "$2:admin/ops/admin-release.sh" > "$3"' _ "$REPO" "$sha" "$script" \
+        || { echo "admin-ctl: $sha has no admin/ops/admin-release.sh (it predates deploys from releases)"; ok=0; }; }
     fi
     if [ "$ok" = 1 ]; then
-      echo "--- next build ($BUILD_DIR, webpack) ---"
-      runuser -u "$RUN_USER" -- rm -rf "$BUILD_DIR"
-      # the last build's webpack cache, as hard links (nothing copied): a minute's build instead of several
-      if [ -d .next-prod/cache ]; then
-        runuser -u "$RUN_USER" -- mkdir -p "$BUILD_DIR" && runuser -u "$RUN_USER" -- cp -al .next-prod/cache "$BUILD_DIR/cache" || true
+      local args=(build --commit "$sha" --into "$RELEASE_ROOT/$slot" --repo "$REPO" --migrate)
+      systemd-run --scope --quiet --collect --unit="admin-deploy-$(date +%s)" \
+        -p MemoryMax="$BUILD_MEMORY_MAX" -p MemorySwapMax=0 -p OOMPolicy=kill -- \
+        runuser -u "$RUN_USER" -- env -u TURBOPACK HOME="$RUN_HOME" USER="$RUN_USER" LOGNAME="$RUN_USER" \
+        PATH=/usr/local/bin:/usr/bin:/bin bash "$script" "${args[@]}" || ok=0
+      if [ "$ok" = 1 ] && [ "$(slot_release "$slot" || true)" != "$sha" ]; then
+        echo "admin-ctl: $RELEASE_ROOT/$slot holds no whole release of $sha"; ok=0
       fi
-      # Force the webpack builder: Next 16's default (Turbopack) production build
-      # fails to prerender /_global-error ("Cannot read properties of null
-      # (reading 'useContext')") and exits non-zero. `-u TURBOPACK` guards against
-      # an inherited TURBOPACK=1, which would otherwise collide with --webpack.
-      runuser -u "$RUN_USER" -- env -u TURBOPACK "${PROD_ENV[@]}" APP_DIST_DIR="$BUILD_DIR" NODE_ENV=production "$NODE" "$NEXT" build --webpack || ok=0
-      [ "$ok" = 1 ] && [ -f "$BUILD_DIR/BUILD_ID" ] || { echo "admin-ctl: no build in $BUILD_DIR; .next-prod stays as it is"; ok=0; }
+      [ "$ok" = 1 ] || echo "admin-ctl: the live admin stays as it is"
     fi
+    if [ "$ok" = 1 ]; then ensure_dropin || ok=0; fi
     if [ "$ok" = 1 ]; then
-      echo "--- $BUILD_DIR → .next-prod (the one before in $PREV_DIR), systemctl restart admin.service ---"
-      runuser -u "$RUN_USER" -- rm -rf "$PREV_DIR"
-      if [ -d .next-prod ]; then runuser -u "$RUN_USER" -- mv .next-prod "$PREV_DIR" || ok=0; fi
-      [ "$ok" = 1 ] && { runuser -u "$RUN_USER" -- mv "$BUILD_DIR" .next-prod || ok=0; }
+      echo "--- current → $slot (the one before stays in ${live:-$APP_DIR}), systemctl restart admin.service ---"
+      switch_to "$slot" || ok=0
       [ "$ok" = 1 ] && { systemctl restart admin.service || ok=0; }
     fi
     if [ "$ok" = 1 ]; then
       echo "SUCCESS $(date +%s)" | as_user_write "$STATUS"
-      echo "===== deploy OK $(date -Is) ====="
+      echo "===== deploy OK $(date -Is): ${sha:0:12} is live ====="
     else
       echo "FAILED $(date +%s)" | as_user_write "$STATUS"
       echo "===== deploy FAILED $(date -Is) ====="
@@ -107,13 +177,30 @@ case "${1:-}" in
   status)
     echo "prod=$(systemctl is-active admin.service 2>/dev/null || true)"
     echo "dev=$(systemctl is-active admin-dev.service 2>/dev/null || true)"
-    if [ "$(id -u)" = 0 ]; then st="$(runuser -u "$RUN_USER" -- cat "$STATUS" 2>/dev/null || echo none)"
-    else st="$(cat "$STATUS" 2>/dev/null || echo none)"; fi
+    if [ "$(id -u)" = 0 ]; then
+      st="$(runuser -u "$RUN_USER" -- cat "$STATUS" 2>/dev/null || echo none)"
+      rel="$(runuser -u "$RUN_USER" -- cat "$RELEASE_ROOT/current/RELEASE" 2>/dev/null || echo none)"
+    else
+      st="$(cat "$STATUS" 2>/dev/null || echo none)"
+      rel="$(cat "$RELEASE_ROOT/current/RELEASE" 2>/dev/null || echo none)"
+    fi
     echo "deploy=$st"
+    # (the admin's update button reads these: a helper that deploys from releases, and what it last made live)
+    echo "releases=1"
+    echo "release=${rel%% *}"
     ;;
   deploy)
     require_root
-    migrate=0; [ "${2:-}" = "--migrate" ] && migrate=1
+    shift
+    migrate=0 commit=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --migrate) migrate=1; shift ;;
+        --commit) [ $# -ge 2 ] || { echo "admin-ctl: --commit takes a commit id" >&2; exit 2; }; commit="$2"; shift 2 ;;
+        *) echo "admin-ctl: deploy takes [--commit SHA] (and --migrate, which is always on)" >&2; exit 2 ;;
+      esac
+    done
+    [ -z "$commit" ] || [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "admin-ctl: --commit takes a full commit id" >&2; exit 2; }
     # $LOGDIR made by an older admin-ctl as root: hand it to genie once (a real directory of root's, never a link; genie
     # couldn't put anything inside while it was root's). Otherwise the worker's first write as genie fails and, with
     # set -e, it dies before it has logged a line (2026-12-08).
@@ -122,11 +209,46 @@ case "${1:-}" in
     fi
     runuser -u "$RUN_USER" -- mkdir -p "$LOGDIR"
     runuser -u "$RUN_USER" -- test -w "$LOGDIR" || { echo "admin-ctl: $LOGDIR is not writable by $RUN_USER" >&2; exit 1; }
-    setsid "$0" __worker "$migrate" >/dev/null 2>&1 </dev/null &
+    setsid "$0" __worker "$migrate" "$commit" >/dev/null 2>&1 </dev/null &
     echo "deploy started (tail /tmp/projects/admin-deploy.log)"
     ;;
-  __worker) require_root; do_worker "${2:-0}" ;;
+  __worker)
+    require_root
+    [[ "${2:-}" =~ ^[01]$ ]] && { [ -z "${3:-}" ] || [[ "$3" =~ ^[0-9a-f]{40}$ ]]; } || exit 2
+    do_worker "$2" "${3:-}"
+    ;;
+  rollback)
+    require_root
+    exec 9>"$LOCK"
+    flock -n 9 || { echo "admin-ctl: a deploy is running: roll back once it's over" >&2; exit 1; }
+    live="$(live_slot)"
+    [ -n "$live" ] || { echo "admin-ctl: no release is live: nothing to roll back to" >&2; exit 1; }
+    prev="$(other_slot "$live")"
+    sha="$(slot_release "$prev")" || { echo "admin-ctl: $RELEASE_ROOT/$prev holds no whole release (a deploy after it failed or never ran)" >&2; exit 1; }
+    ensure_dropin
+    switch_to "$prev"
+    systemctl restart admin.service
+    echo "rolled back to ${sha:0:12} ($prev); its database migrations were not undone"
+    ;;
+  serve)
+    # As admin.service's user: as root it would run the admin as root.
+    [ "$(id -u)" != 0 ] || { echo "admin-ctl: serve is admin.service's start, as $RUN_USER, never as root" >&2; exit 1; }
+    export PATH="$CALLER_PATH"
+    # (ADMIN_RELEASE_ROOT: a test instance's releases; only here, as the user)
+    root="${ADMIN_RELEASE_ROOT:-$RELEASE_ROOT}"
+    dir="$APP_DIR"
+    if [ -f "$root/current/RELEASE" ] && [ -f "$root/current/admin/server.mjs" ] && [ -f "$root/current/admin/.next-prod/BUILD_ID" ]; then
+      dir="$(cd -P -- "$root/current/admin" && pwd)"
+      rel="$(cat -- "$root/current/RELEASE")"
+      echo "admin-ctl serve: release ${rel:0:12} in $dir"
+    else
+      echo "admin-ctl serve: no release in $root yet: $dir's own server and build"
+    fi
+    cd -- "$dir"
+    export NODE_ENV=production
+    exec "$NODE" "$dir/server.mjs"
+    ;;
   *)
-    echo "usage: admin-ctl {deploy [--migrate]|dev-start|dev-stop|dev-restart|status}" >&2
+    echo "usage: admin-ctl {deploy [--commit SHA]|rollback|dev-start|dev-stop|dev-restart|status|serve}" >&2
     exit 2 ;;
 esac

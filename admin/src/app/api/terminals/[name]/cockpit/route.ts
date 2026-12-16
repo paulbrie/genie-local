@@ -11,8 +11,9 @@ export const dynamic = "force-dynamic";
 
 const noStore = { "Cache-Control": "no-store" };
 
-// The admin runs from <repo>/admin (ADMIN_REPO says otherwise, as for updates).
-const SP_DIR = path.join(process.env.ADMIN_REPO || path.resolve(process.cwd(), ".."), "tools", "sp");
+// The repo's tools/sp (ADMIN_REPO says otherwise, as for updates): the live admin runs from a release of admin/
+// alone (ops/admin-ctl), with no tools/ beside it.
+const SP_DIR = path.join(process.env.ADMIN_REPO || "/opt/project", "tools", "sp");
 
 type Ctx = { params: Promise<{ name: string }> };
 

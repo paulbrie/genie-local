@@ -6,10 +6,14 @@ import type { NextConfig } from "next";
 // when this checkout has commits the running admin doesn't (src/lib/admin-update.ts).
 // Commits made on this box and pushed never put GitHub ahead, so without it there
 // was nothing to offer. Empty in dev: it reloads from the working copy anyway.
+// A deploy builds a release exported from the commit (ops/admin-release.sh), with
+// no .git for git to read HEAD from, and says which one in ADMIN_BUILD_COMMIT.
 const BUILT_COMMIT = (() => {
   if (process.env.NODE_ENV !== "production") return "";
+  if (/^[0-9a-f]{40}$/.test(process.env.ADMIN_BUILD_COMMIT ?? "")) return process.env.ADMIN_BUILD_COMMIT as string;
   try {
-    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname, encoding: "utf8" }).trim();
+    // (stderr dropped: a release has no .git, and git would say so at every start)
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return "";
   }
@@ -29,8 +33,9 @@ const PUBLIC_HOSTS = (process.env.APP_PUBLIC_HOSTS ?? "")
 
 const nextConfig: NextConfig = {
   // Served behind Nginx at https://<public-host>/admin (prod) and /admin-dev
-  // (the hot-reload dev instance). Both run from THIS working copy;
-  // they differ only by env, set per systemd unit:
+  // (the hot-reload dev instance). Dev runs from this working copy, prod from a
+  // release of a commit (ops/admin-ctl, ops/admin-release.sh); they differ only
+  // by env, set per systemd unit:
   //   prod → APP_BASE_PATH=/admin      APP_DIST_DIR=.next-prod  (next start :3002)
   //   dev  → APP_BASE_PATH=/admin-dev  APP_DIST_DIR=.next-dev   (next dev   :3003)
   // Separate distDir keeps `next dev` and `next build/start` from clobbering

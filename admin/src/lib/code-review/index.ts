@@ -27,7 +27,9 @@ const DIR = process.env.REVIEW_DIR ?? "/opt/project/.review";
 const CONFIG = path.join(DIR, "config.json");
 const RESULTS = path.join(DIR, "results");
 const LIVE = path.join(DIR, "live");
-const HOOK_SCRIPT = path.join(process.cwd(), "scripts", "review-hook.mjs");
+// The repo's own copy, not the running admin's: the path is written into each project's hook and must outlive a
+// deploy, and the live admin runs from a release folder that the one after next rewrites (ops/admin-ctl).
+const HOOK_SCRIPT = path.join(process.env.ADMIN_REPO || "/opt/project", "admin", "scripts", "review-hook.mjs");
 /** Marks the hook as ours, so it's never mistaken for (or written over) a project's own. */
 const MARK = "# genie-review";
 const CHAINED = "pre-push.genie-chained";
@@ -90,7 +92,8 @@ export type ProjectReview = { settings: ReviewSettings; hooks: HookState[]; resu
 // deepsec (tools/deepsec, https://deepsec.sh): 270 MB once installed, so only when a project turns it on. Without its
 // install scripts (nothing of its own needs one) and its optional binaries (Codex's, and a copy of claude: the hook
 // runs the box's own).
-const DEEPSEC_DIR = path.join(process.env.ADMIN_REPO || path.resolve(process.cwd(), ".."), "tools", "deepsec");
+// (the repo's: the live admin runs from a release of admin/ alone, with no tools/ beside it)
+const DEEPSEC_DIR = path.join(process.env.ADMIN_REPO || "/opt/project", "tools", "deepsec");
 const DEEPSEC_INSTALLING = path.join(DEEPSEC_DIR, ".installing");
 const DEEPSEC_LOG = "/tmp/projects/deepsec-install.log";
 

@@ -281,7 +281,8 @@ proxy does not run for raw upgrades.
 `KillMode=process`, so restarting the dashboard does **not** kill the project
 dev servers, tmux sessions or agent runs it spawned (all detached). Two root-owned
 helpers are the only privileged operations the app needs by design:
-- `admin-ctl`: `deploy [--migrate]`, `dev-start|dev-stop|dev-restart`, `status`
+- `admin-ctl`: `deploy [--commit SHA]`, `rollback`, `dev-start|dev-stop|dev-restart`, `status` (and `serve`,
+  `admin.service`'s start, run as genie)
 - `ft-nginx-reload`: `nginx -t && systemctl reload nginx`
 
 Both are granted through `/etc/sudoers.d/admin-supervisor`.
@@ -593,8 +594,9 @@ sudo -u genie env -u TURBOPACK APP_BASE_PATH=/admin NEXT_PUBLIC_BASE_PATH=/admin
   APP_DIST_DIR=.next-prod NODE_ENV=production node node_modules/next/dist/bin/next build --webpack
 ```
 
-This is exactly what `admin-ctl deploy` runs. Its comment explains that the
-default Turbopack production build fails to prerender `/_global-error`.
+`admin-ctl deploy` runs the same build later, in a release of a commit rather than
+in the working tree (`admin/ops/admin-release.sh`, [deploy/README.md](deploy/README.md#deploys)).
+Its comment explains that the default Turbopack production build fails to prerender `/_global-error`.
 
 **8. systemd units.** Use the reference units in `admin/ops/`. They start the
 custom `server.mjs`, which is required for the terminal PTY WebSocket. Fill in
@@ -948,16 +950,18 @@ Server-only modules (`src/lib/signals.ts`, `runner.ts`, `terminals.ts`,
 
 ### On the server: prod vs dev instance
 
-- **`/admin` (prod, `admin.service`)** serves the `.next-prod` build. Source
-  edits do **not** show up until you deploy.
-- **`/admin-dev` (dev, `admin-dev.service`)** runs `next dev` from the same
-  working copy with hot reload. Use it to preview changes on the live box.
+- **`/admin` (prod, `admin.service`)** runs a release of a pushed commit, built
+  apart from the working copy (`~genie/admin-release`). Edits, committed or not,
+  do **not** show up until you deploy, and uncommitted ones never do.
+- **`/admin-dev` (dev, `admin-dev.service`)** runs `next dev` from the working
+  copy with hot reload. Use it to preview changes on the live box.
 
 ```bash
 sudo admin-ctl dev-start | dev-stop | dev-restart   # control /admin-dev
-sudo admin-ctl deploy                               # build .next-prod (webpack) → restart admin.service
-sudo admin-ctl deploy --migrate                     # drizzle migrate first
-sudo admin-ctl status                               # prod=…, dev=…, deploy=SUCCESS|FAILED|RUNNING <epoch>
+sudo admin-ctl deploy                               # origin's tip: build a release, migrate, restart admin.service on it
+sudo admin-ctl deploy --commit <sha>                # another commit
+sudo admin-ctl rollback                             # the release before
+sudo admin-ctl status                               # prod=…, dev=…, deploy=SUCCESS|FAILED|RUNNING <epoch>, release=<sha>
 ```
 
 `deploy` runs detached and holds a lock, so two deploys can't overlap. Progress
@@ -973,7 +977,7 @@ upgrade (the same one the Genie recipe performs, plus the rebuild):
 cd /opt/project
 sudo -u genie git fetch origin && sudo -u genie git reset --hard origin/main   # untracked .env.local/.mcp.json/projects/ survive
 for p in admin tools tools/local-genie-mcp; do (cd /opt/project/$p && sudo -u genie npm install --no-audit --no-fund); done
-sudo admin-ctl deploy --migrate          # migrate + rebuild .next-prod + restart admin.service
+sudo admin-ctl deploy                    # build a release of origin/main, migrate, restart admin.service on it
 sudo systemctl restart genie-stats.service
 ```
 
