@@ -1,10 +1,19 @@
 import { BoardsManager } from "@/components/boards/boards-manager";
+import { starredBoardIds } from "@/lib/board-stars";
 import { listBoards } from "@/lib/boards/db";
+import { sessionSubject } from "@/lib/project-stars";
 
 export const dynamic = "force-dynamic";
 
+/** /boards: every board, the ones the person signed in starred first, and the archived ones. */
 export default async function BoardsPage() {
-  const [boards, archived] = await Promise.all([listBoards(), listBoards(true)]);
+  const subject = await sessionSubject();
+  const [boards, archived, starred] = await Promise.all([
+    listBoards(),
+    listBoards(true),
+    // (none without the board_stars table: a build live before its migration)
+    subject ? starredBoardIds(subject).catch(() => new Set<number>()) : new Set<number>(),
+  ]);
   return (
     <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-6">
       <header>
@@ -15,7 +24,7 @@ export default async function BoardsPage() {
           edit boards through <span className="font-mono">/api/boards</span>.
         </p>
       </header>
-      <BoardsManager initial={boards} initialArchived={archived} />
+      <BoardsManager initial={boards} initialArchived={archived} initialStarred={[...starred]} />
     </main>
   );
 }

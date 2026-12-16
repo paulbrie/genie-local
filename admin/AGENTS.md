@@ -497,6 +497,17 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   first (⌘K's empty query lists them above the pages); those lists stay whole. Without the table (a build live before
   its migration) every list reads as none starred and starring answers 503 saying so. Its look is `project-star.css`'s
   named classes (as `git-setup.css`), not new utilities.
+- **Starred boards**, the same per person (`board_stars`, migration 0039, cascading with the board; `src/lib/board-stars.ts`,
+  the sidebar's list in `board-stars-core.ts`, tested; `sessionSubject` and the merge are projects'). A star on each card
+  of the Boards page (by its name: on hover and focus, always once starred), in the open board's tab, and on its
+  sidebar row (as a project's); `PUT|DELETE /api/boards/[id]/star` (a session only: the boards' API key is nobody; a
+  star on an archived board is a 409). `GET /api/boards` says `starred` per board to a session. The client's copy is
+  `src/store/board-stars.ts`, as projects'. The Boards page puts the starred first; the sidebar lists every starred
+  board first (opened here or not), then the boards opened lately as before (opened here, then edited last, 10 in
+  all), less the starred ones; no fold. Its stars come from the board list alone (not archived), asked for again on
+  each navigation and after a change on the Boards page, so an archived or deleted board never shows as starred
+  there; a star stays through an archive, and comes back with a restore. The archived list has no stars. Boards aren't
+  in ⌘K. Without the table, none starred and a 503 saying so. Look: `boards/board-star.css` plus project-star.css.
 - **Remote per repo** (a project's Git tab → Remote): GitHub, GitLab (gitlab.com or self-hosted, nested groups), Bitbucket
   or any host taking a token as the password over https. The URL (`owner/repo` for GitHub, ssh or https,
   normalized to https, credentials stripped) becomes the repo's `origin`; the access token

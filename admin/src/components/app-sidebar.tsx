@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useMemo, useState, useSyncExterna
 import { Bot, ChevronDown, LogOut, MemoryStick, PanelLeftClose, PanelLeftOpen, FolderPlus, Workflow, X } from "lucide-react";
 import { useSubject } from "subjecto/react";
 
+import { SidebarBoards } from "@/components/boards/board-star";
 import { DeskNavLink, DeskVsCodeLink } from "@/components/desktop/desktop";
 import { SpiridushMenu } from "@/components/desktop/desktop-menu";
 import { ChiefRow } from "@/components/chief-of-staff-row";
@@ -27,7 +28,7 @@ import { useIsMobile } from "@/lib/use-is-mobile";
 import { useNavBadges } from "@/lib/use-nav-badges";
 import { desk, liveWin, loadDesk, raisePath } from "@/store/desktop";
 import { memoryOf, projectMemory } from "@/store/project-memory";
-import { hydrateRecentBoards, recentBoards, syncRecentBoards } from "@/store/recent-boards";
+import { hydrateRecentBoards, recentBoards, refreshBoards } from "@/store/recent-boards";
 import { projectStars, starredOf, syncStars } from "@/store/project-stars";
 import { openRun } from "@/store/runs";
 import { mobileNav } from "@/store/ui";
@@ -123,15 +124,10 @@ export function AppSidebar() {
     [size],
   );
   const [boards] = useSubject(recentBoards);
-  // The boards last opened on this browser, as sub-items under Boards: their
-  // names refreshed (and archived ones dropped) from the board list.
-  useEffect(() => {
-    hydrateRecentBoards();
-    fetch(`${BASE_PATH}/api/boards`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((list) => Array.isArray(list) && syncRecentBoards(list))
-      .catch(() => {});
-  }, []);
+  // The starred boards, then the boards last opened on this browser, as sub-items under Boards: their names refreshed
+  // (and archived ones dropped) from the board list, asked for again on each navigation (store/recent-boards.ts).
+  useEffect(() => hydrateRecentBoards(), []);
+  useEffect(() => void refreshBoards(), [pathname]);
 
   const [closedGroups, setClosedGroups] = useState<string[]>([]);
 
@@ -324,31 +320,9 @@ export function AppSidebar() {
                 </div>
               )}
 
-              {/* The boards last opened here, as sub-items under Boards. */}
+              {/* The starred boards, then the boards last opened here, as sub-items under Boards, each with its star. */}
               {item.href === "/boards" && !rail && !folded && boards.length > 0 && (
-                <div className="mt-px flex flex-col gap-px">
-                  {boards.map((b) => {
-                    const here = current === `/boards/${b.id}`;
-                    return (
-                      <Link
-                        key={b.id}
-                        href={`/boards/${b.id}`}
-                        onClick={closeMobile}
-                        onNavigate={(e) => side.openPage(`/boards/${b.id}`, e)}
-                        aria-current={here ? "page" : undefined}
-                        title={b.title}
-                        style={side.sub}
-                        className={`flex items-center gap-2 rounded-md py-0.5 pr-2 text-xs transition-colors ${
-                          here
-                            ? "font-medium text-foreground"
-                            : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-                        }`}
-                      >
-                        <span className="truncate">{b.title}</span>
-                      </Link>
-                    );
-                  })}
-                </div>
+                <SidebarBoards boards={boards} current={current} sub={side.sub} openPage={side.openPage} onNavigate={closeMobile} />
               )}
 
               {/* Currently-working terminals, as sub-items under Terminals, the

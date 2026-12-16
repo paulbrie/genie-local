@@ -703,6 +703,22 @@ export const projectStars = pgTable(
   (t) => [primaryKey({ columns: [t.subject, t.projectId] })],
 );
 
+/**
+ * The boards someone starred (src/lib/board-stars.ts): first on the Boards page and always in the sidebar, before the
+ * boards opened lately. Per person, by their session's subject, as projectStars; gone with the board.
+ */
+export const boardStars = pgTable(
+  "board_stars",
+  {
+    subject: text("subject").notNull(),
+    boardId: integer("board_id")
+      .notNull()
+      .references(() => boards.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.subject, t.boardId] })],
+);
+
 export type Connection = typeof connections.$inferSelect;
 export type SavedQuery = typeof savedQueries.$inferSelect;
 export type Diagram = typeof diagrams.$inferSelect;

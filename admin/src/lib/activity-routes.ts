@@ -69,6 +69,7 @@ export const API_ROUTES = [
   "/api/boards/[id]/assets",
   "/api/boards/[id]/history",
   "/api/boards/[id]/ops",
+  "/api/boards/[id]/star",
   "/api/boards/assets/[board]/[file]",
   "/api/browsers",
   "/api/browsers/[id]",

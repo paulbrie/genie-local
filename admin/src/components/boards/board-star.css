@@ -1,0 +1,47 @@
+/*
+ * Starred boards (board-star.tsx imports it, after project-star.css, whose .star-toggle and sidebar row it shares): the
+ * star on a board's card on the Boards page and in an open board's tab. Named classes built with @apply, not utilities
+ * in globals.css's sheet, as project-star.css says why.
+ * @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ */
+@reference "../../app/globals.css";
+
+/* A card on the Boards page: at the right of its name (whose line leaves it the room), clear of the preview and of the
+   card's tools; on the card's hover and while it has the keyboard's focus, always once starred, and faintly where
+   nothing can hover (a phone), so it can be tapped. */
+.board-card {
+  @apply relative;
+}
+
+.board-card-body {
+  @apply pr-11;
+}
+
+.board-card-star {
+  @apply absolute right-2.5 bottom-4.5 size-7 opacity-0 hover:bg-accent;
+}
+
+.board-card-star svg {
+  @apply size-4;
+}
+
+.board-card:hover .board-card-star,
+.board-card:focus-within .board-card-star,
+.board-card-star[aria-pressed="true"] {
+  @apply opacity-100;
+}
+
+@media (hover: none) {
+  .board-card-star:not([aria-pressed="true"]) {
+    @apply opacity-60;
+  }
+}
+
+/* The open board's tab (its header): after its name, always there. */
+.board-tab-star {
+  @apply size-6 hover:bg-muted;
+}
+
+.board-tab-star svg {
+  @apply size-3.5;
+}

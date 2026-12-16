@@ -1,17 +1,22 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronRight, Copy, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { useSubject } from "subjecto/react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BASE_PATH } from "@/lib/config";
 import type { BoardSummary } from "@/lib/boards/db";
 import { confirmDialog, promptDialog } from "@/lib/ask";
+import { starredFirst } from "@/lib/project-stars-core";
+import { boardStars, boardStarredOf } from "@/store/board-stars";
+import { refreshBoards } from "@/store/recent-boards";
 
+import { BoardStarButton } from "./board-star";
 import { identity, loadIdentity } from "./identity";
 
 const STICKY_TINTS = ["#fde68a", "#93c5fd", "#86efac", "#f9a8d4"];
@@ -34,11 +39,28 @@ function ago(d: Date | string) {
   return new Date(d).toLocaleDateString();
 }
 
-export function BoardsManager({ initial, initialArchived }: { initial: BoardSummary[]; initialArchived: BoardSummary[] }) {
+/**
+ * The Boards page: a new board, every board as a card, the starred ones first (each card's star, store/board-stars.ts;
+ * `initialStarred`, the ids starred when the page was rendered, until a list has said), and the archived ones folded
+ * away, with no star.
+ */
+export function BoardsManager({
+  initial,
+  initialArchived,
+  initialStarred,
+}: {
+  initial: BoardSummary[];
+  initialArchived: BoardSummary[];
+  initialStarred: number[];
+}) {
   const router = useRouter();
   const [title, setTitle] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [pending, start] = useTransition();
+  const [stars] = useSubject(boardStars);
+  const starred = (b: BoardSummary) => boardStarredOf(stars, b.id, initialStarred.includes(b.id));
+  // (the sidebar's list too, each time this page has a new one: a board archived here drops out of it, starred or not)
+  useEffect(() => void refreshBoards(), [initial]);
 
   const run = (fn: () => Promise<void>) =>
     start(async () => {
@@ -78,8 +100,9 @@ export function BoardsManager({ initial, initialArchived }: { initial: BoardSumm
         <p className="text-sm text-muted-foreground">No boards yet. Create one to get started.</p>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {initial.map((b) => (
-            <div key={b.id} className="group relative overflow-hidden rounded-xl border bg-card shadow-sm transition hover:shadow-md">
+          {/* (one keyed list: a card starred or unstarred moves to its place) */}
+          {starredFirst(initial, starred).map((b) => (
+            <div key={b.id} className="board-card group relative overflow-hidden rounded-xl border bg-card shadow-sm transition hover:shadow-md">
               <Link href={`/boards/${b.id}`} className="block" data-testid={`board-card-${b.id}`}>
                 <div
                   className="relative h-32 overflow-hidden bg-zinc-50 dark:bg-zinc-900"
@@ -95,7 +118,7 @@ export function BoardsManager({ initial, initialArchived }: { initial: BoardSumm
                     </div>
                   ))}
                 </div>
-                <div className="p-3">
+                <div className="board-card-body p-3">
                   <div className="truncate font-medium">{b.title}</div>
                   <div className="text-xs text-muted-foreground">
                     {b.items} item{b.items === 1 ? "" : "s"} · edited {ago(b.updatedAt)}
@@ -103,6 +126,8 @@ export function BoardsManager({ initial, initialArchived }: { initial: BoardSumm
                   </div>
                 </div>
               </Link>
+              {/* (beside the link, not in it: a click here stars, it doesn't open the board) */}
+              <BoardStarButton id={b.id} title={b.title} starred={starred(b)} variant="card" />
               <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition group-hover:opacity-100">
                 <Button
                   size="icon-xs"

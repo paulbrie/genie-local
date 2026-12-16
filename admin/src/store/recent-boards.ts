@@ -2,9 +2,14 @@
 
 import { Subject } from "subjecto";
 
+import { sidebarBoards, type SidebarBoard } from "@/lib/board-stars-core";
+import { BASE_PATH } from "@/lib/config";
+import { boardStars, boardStarredOf, syncBoardStars } from "@/store/board-stars";
+
 /**
- * The boards last opened on this browser, most recent first, shown under Boards in the sidebar. Persisted to
- * localStorage; starts empty for a stable first render and is filled in by hydrateRecentBoards() after mount.
+ * The boards shown under Boards in the sidebar: the starred ones first (store/board-stars.ts), then the boards last
+ * opened on this browser, most recent first. Those are persisted to localStorage; it starts empty for a stable first
+ * render and is filled in by hydrateRecentBoards() after mount.
  */
 export type RecentBoard = { id: number; title: string };
 
@@ -12,21 +17,21 @@ const KEY = "admin.boards.recent";
 export const RECENT_BOARDS_MAX = 10;
 
 /**
- * What the sidebar shows: the boards opened here, then, in the places left (so it isn't empty on a browser that
- * hasn't opened any yet), the boards edited last. Only the opened ones are remembered.
+ * What the sidebar shows: every starred board, then the boards opened here, then, in the places left (so it isn't empty
+ * on a browser that hasn't opened any yet), the boards edited last; none twice (board-stars-core.ts sidebarBoards).
+ * Only the opened ones are remembered.
  */
-export const recentBoards = new Subject<RecentBoard[]>([], { name: "boards.recent" });
+export const recentBoards = new Subject<SidebarBoard[]>([], { name: "boards.recent" });
 
 let opened: RecentBoard[] | null = null;
 /** the board list, most recently edited first (as /api/boards sends it); null until fetched */
 let known: RecentBoard[] | null = null;
+// (a star clicked anywhere re-draws the list; subscribed once, from hydrateRecentBoards)
+let followsStars = false;
 
 function show() {
-  const titles = known && new Map(known.map((b) => [b.id, b.title]));
-  // (a board archived or deleted since drops out; a renamed one shows its new name)
-  const mine = titles ? load().filter((b) => titles.has(b.id)).map((b) => ({ id: b.id, title: titles.get(b.id)! })) : load();
-  const ids = new Set(mine.map((b) => b.id));
-  recentBoards.next([...mine, ...(known ?? []).filter((b) => !ids.has(b.id))].slice(0, RECENT_BOARDS_MAX));
+  const stars = boardStars.getValue();
+  recentBoards.next(sidebarBoards(known, load(), (id) => boardStarredOf(stars, id), RECENT_BOARDS_MAX));
 }
 
 function remember(next: RecentBoard[]) {
@@ -55,6 +60,10 @@ function load(): RecentBoard[] {
 
 /** Restore the list. Call once, client-side, after mount. */
 export function hydrateRecentBoards() {
+  if (!followsStars) {
+    followsStars = true;
+    boardStars.subscribe(() => show());
+  }
   load();
   show();
 }
@@ -64,8 +73,24 @@ export function noteBoardOpened(id: number, title: string) {
   remember([{ id, title }, ...load().filter((b) => b.id !== id)].slice(0, RECENT_BOARDS_MAX));
 }
 
-/** The board list as fetched: current names, the boards gone from it, and the ones to fill the list with. */
-export function syncRecentBoards(list: RecentBoard[]) {
+/**
+ * The board list as fetched: current names, the boards gone from it, the ones to fill the list with, and which are
+ * starred (`starred` on each; `askedAt`, when it was asked for, as syncBoardStars takes it).
+ */
+export function syncRecentBoards(list: (RecentBoard & { starred?: boolean })[], askedAt = 0) {
   known = list.map((b) => ({ id: b.id, title: b.title }));
+  syncBoardStars(list, askedAt);
   show();
+}
+
+/** Asks for the board list again (the sidebar, on each navigation; the Boards page, after a change there). */
+export async function refreshBoards(): Promise<void> {
+  const askedAt = Date.now();
+  try {
+    const r = await fetch(`${BASE_PATH}/api/boards`, { cache: "no-store" });
+    const list = r.ok ? await r.json() : null;
+    if (Array.isArray(list)) syncRecentBoards(list, askedAt);
+  } catch {
+    /* keep the last list */
+  }
 }

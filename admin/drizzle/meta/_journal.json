@@ -274,6 +274,13 @@
       "when": 1797436759760,
       "tag": "0038_app_run_command",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797445796054,
+      "tag": "0039_board_stars",
+      "breakpoints": true
     }
   ]
 }

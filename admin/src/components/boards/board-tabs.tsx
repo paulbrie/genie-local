@@ -13,6 +13,8 @@ import { cn } from "@/lib/utils";
 import { Z_MENUS } from "@/lib/z-layers";
 import { noteBoardOpened, syncRecentBoards } from "@/store/recent-boards";
 
+import { BoardStarButton } from "./board-star";
+
 /** The boards kept open as tabs, in order, on this browser. */
 const KEY = "boards.tabs";
 
@@ -40,9 +42,10 @@ const saveTabs = (ids: number[]) => localStorage.setItem(KEY, JSON.stringify(ids
  * Tabs across the top of a board, one per board kept open, to go between a few
  * boards in a click. Opening a board adds its tab; × (or a middle click) closes
  * one; + offers the rest. Titles come from the board list, refreshed when the
- * window comes back into focus, so a rename elsewhere shows up.
+ * window comes back into focus, so a rename elsewhere shows up. The open board's
+ * tab has its star (board-star.tsx; `starred`, as the page was rendered).
  */
-export function BoardTabs({ current, title }: { current: number; title: string }) {
+export function BoardTabs({ current, title, starred = false }: { current: number; title: string; starred?: boolean }) {
   const router = useRouter();
   const [tabs, setTabs] = useState<number[]>([current]);
   const [boards, setBoards] = useState<Summary[] | null>(null);
@@ -146,6 +149,7 @@ export function BoardTabs({ current, title }: { current: number; title: string }
           >
             {titles.get(id) ?? "…"}
           </Link>
+          {id === current && <BoardStarButton id={id} title={titles.get(id) ?? title} starred={starred} variant="tab" />}
           {id === current && here && (
             <span
               className={cn(

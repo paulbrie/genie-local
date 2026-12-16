@@ -52,9 +52,10 @@ export type StarChange = { on: boolean; at: number };
 
 /**
  * The starred slugs a list from the server says, with this browser's own changes made after that list was asked for
- * (`askedAt`) laid over it: a poll that left before a click and came back after mustn't undo the click.
+ * (`askedAt`) laid over it: a poll that left before a click and came back after mustn't undo the click. (Boards'
+ * stars use it with their ids, board-stars-core.ts.)
  */
-export function mergeStars(server: Iterable<string>, changes: ReadonlyMap<string, StarChange>, askedAt: number): Set<string> {
+export function mergeStars<K = string>(server: Iterable<K>, changes: ReadonlyMap<K, StarChange>, askedAt: number): Set<K> {
   const out = new Set(server);
   for (const [slug, c] of changes) {
     if (c.at < askedAt) continue;
@@ -64,8 +65,8 @@ export function mergeStars(server: Iterable<string>, changes: ReadonlyMap<string
   return out;
 }
 
-/** Whether two sets of slugs hold the same ones. */
-export function sameStars(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+/** Whether two sets of slugs (or ids) hold the same ones. */
+export function sameStars<K = string>(a: ReadonlySet<K>, b: ReadonlySet<K>): boolean {
   if (a.size !== b.size) return false;
   for (const s of a) if (!b.has(s)) return false;
   return true;
