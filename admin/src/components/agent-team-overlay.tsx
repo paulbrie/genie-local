@@ -2,10 +2,11 @@
 
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { Check, Crown, Hammer, Hourglass, Lightbulb, Loader2, Orbit, Pause, Play, Square, X } from "lucide-react";
-import { type CSSProperties, useCallback, useMemo, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
 import { useSubject } from "subjecto/react";
 
 import { usePolled } from "@/components/desktop/widget-parts";
+import type { StoryView } from "@/lib/agent-story-core";
 import type { Team, TeamSessionRow } from "@/lib/agent-team";
 import type { AgentDetail, AgentState, AgentSummary, ModelFamily } from "@/lib/agent-team-core";
 import { distinctLabels, formatDuration, formatTokens, layoutTeam, type TeamLayout, type TeamPlace } from "@/lib/agent-team-layout";
@@ -112,6 +113,8 @@ function TeamView({ terminal, session }: { terminal?: string; session?: string }
   if (!sid && data?.team) setSid(data.team.session.id);
   const sessions = data?.sessions ?? [];
   const selected = team?.agents.find((a) => a.id === picked) ?? null;
+  // (the open panel's Now, from its story: the line under its node while it runs)
+  const [storyNow, setStoryNow] = useState<{ id: string; text: string } | null>(null);
   const fellBack = !!terminal && !!data?.terminal && !data.terminal.hasAgents && sid === data.team?.session.id;
 
   const toggleMotion = () => {
@@ -191,9 +194,22 @@ function TeamView({ terminal, session }: { terminal?: string; session?: string }
       )}
 
       <div className="relative flex min-h-0 flex-1">
-        <Constellation team={team} motion={motion} selected={picked} onPick={setPicked} loading={!data && !failed} />
+        <Constellation
+          team={team}
+          motion={motion}
+          selected={picked}
+          onPick={setPicked}
+          loading={!data && !failed}
+          now={storyNow?.id === picked ? storyNow : null}
+        />
         {team && selected && (
-          <AgentPanel key={selected.id} sessionId={team.session.id} agent={selected} onClose={() => setPicked(null)} />
+          <AgentPanel
+            key={selected.id}
+            sessionId={team.session.id}
+            agent={selected}
+            onClose={() => setPicked(null)}
+            onNow={setStoryNow}
+          />
         )}
       </div>
 
@@ -227,12 +243,15 @@ function Constellation({
   selected,
   onPick,
   loading,
+  now,
 }: {
   team: Team | null;
   motion: boolean;
   selected: string | null;
   onPick: (id: string | null) => void;
   loading: boolean;
+  /** the open panel's Now, for its node */
+  now: { id: string; text: string } | null;
 }) {
   const [size, setSize] = useState({ w: 0, h: 0 });
   const observe = useCallback((el: HTMLDivElement | null) => {
@@ -283,7 +302,7 @@ function Constellation({
             return place ? (
               <AgentNode
                 key={a.id}
-                a={a}
+                a={now?.id === a.id && isLive(a.state) ? { ...a, doing: now.text } : a}
                 label={labels.get(a.id) ?? a.title}
                 place={place}
                 size={layout.node}
@@ -536,13 +555,92 @@ function TextBlock({ text, truncated, empty }: { text: string | null; truncated?
   );
 }
 
-function AgentPanel({ sessionId, agent, onClose }: { sessionId: string; agent: AgentSummary; onClose: () => void }) {
+/** "claude-haiku-4-5" → "Haiku" */
+function modelName(id: string): string {
+  const m = id.match(/(haiku|sonnet|opus|fable)/i);
+  return m ? m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() : id;
+}
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+/** The story of its work: a few plain lines, oldest first, and what it's doing now; all text, never HTML. */
+function Story({ story, live }: { story: StoryView; live: boolean }) {
+  const m = story.model;
+  return (
+    <section className="team-story" aria-label="The story of its work">
+      <div className="team-story-head">
+        <h3 className="team-h3">{live ? "What it's doing" : "What it did"}</h3>
+        <span
+          className="team-story-layer"
+          data-layer={story.layer}
+          title={
+            m
+              ? `Written by ${m.name} from its transcript at ${clock(m.at)}: ${formatTokens(m.tokensIn)} tokens in, ${m.tokensOut} out, ${(m.ms / 1000).toFixed(1)} s`
+              : "Its own words between commands, and its commands' descriptions"
+          }
+        >
+          {m ? `Summary by ${modelName(m.name)}` : "From its own notes"}
+        </span>
+        {story.pending && <Loader2 className="team-faint size-3 animate-spin" aria-label="Summarising" />}
+      </div>
+      {story.earlier > 0 && <p className="team-faint mb-1">… {story.earlier} earlier</p>}
+      {story.lines.length > 0 ? (
+        <ol className="team-story-lines" data-layer={story.layer}>
+          {story.lines.map((l, i) => (
+            <li key={i}>{l}</li>
+          ))}
+        </ol>
+      ) : (
+        <p className="team-faint">Nothing yet.</p>
+      )}
+      {story.now && (
+        <p className="team-story-now">
+          <span className="team-story-now-tag">Now</span>
+          {story.now}
+        </p>
+      )}
+      {story.note ? (
+        <p className="team-story-note" data-failed={story.note.startsWith("The summary failed") || undefined}>
+          {story.note}
+        </p>
+      ) : (
+        m && (
+          <p className="team-story-note">
+            {modelName(m.name)} at {clock(m.at)}
+            {m.behind > 0 ? (live ? ", a few steps behind: it catches up at most once a minute" : ", before its last steps") : ""}. It
+            can miss detail: the report and the commands below are the record.
+          </p>
+        )
+      )}
+    </section>
+  );
+}
+
+function AgentPanel({
+  sessionId,
+  agent,
+  onClose,
+  onNow,
+}: {
+  sessionId: string;
+  agent: AgentSummary;
+  onClose: () => void;
+  onNow: (now: { id: string; text: string } | null) => void;
+}) {
   const live = isLive(agent.state);
-  const { data, failed } = usePolled<{ agent: AgentDetail }>(
-    `/api/claude/team?session=${encodeURIComponent(sessionId)}&agent=${encodeURIComponent(agent.id)}`,
+  // (story=1: its story is told while its panel is open, and only then; asked again soon while one is being written)
+  const { data, failed } = usePolled<{ agent: AgentDetail & { story?: StoryView } }>(
+    `/api/claude/team?session=${encodeURIComponent(sessionId)}&agent=${encodeURIComponent(agent.id)}&story=1`,
     live ? 3000 : 20_000,
+    (json) => (json.agent?.story?.pending ? 2000 : null),
   );
   const d = data?.agent?.id === agent.id ? data.agent : null;
+  const story = d?.story ?? null;
+  const nowText = live ? (story?.now ?? null) : null;
+  useEffect(() => {
+    onNow(nowText ? { id: agent.id, text: nowText } : null);
+  }, [agent.id, nowText, onNow]);
+  useEffect(() => () => onNow(null), [onNow]);
   const f = FAMILY[agent.family];
   const advisor = agent.role === "advisor";
   const wordsTitle = agent.state === "done" ? "Report" : agent.state === "failed" ? "Its last words (the error)" : "Its latest words";
@@ -583,6 +681,18 @@ function AgentPanel({ sessionId, agent, onClose }: { sessionId: string; agent: A
       </div>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-xs">
+        {story ? (
+          <Story story={story} live={live} />
+        ) : (
+          live &&
+          agent.doing && (
+            <section>
+              <h3 className="team-h3">Now</h3>
+              <p className="team-now">{agent.doing}</p>
+            </section>
+          )
+        )}
+
         <div className="grid grid-cols-2 gap-2">
           <Stat label="Started" value={agent.startedAt ? new Date(agent.startedAt).toLocaleTimeString() : "—"} hint={formatDateTime(agent.startedAt)} />
           <Stat label={live ? "Running for" : "Took"} value={formatDuration(agent.durationMs)} />
@@ -614,13 +724,6 @@ function AgentPanel({ sessionId, agent, onClose }: { sessionId: string; agent: A
           />
         </div>
 
-        {live && agent.doing && (
-          <section>
-            <h3 className="team-h3">Now</h3>
-            <p className="team-now">{agent.doing}</p>
-          </section>
-        )}
-
         {!d ? (
           <div className="team-faint grid place-items-center py-8">
             {failed ? "Couldn't read this agent." : <Loader2 className="size-5 animate-spin" />}
@@ -628,8 +731,8 @@ function AgentPanel({ sessionId, agent, onClose }: { sessionId: string; agent: A
         ) : (
           <>
             {d.steps.length > 0 && (
-              <section>
-                <h3 className="team-h3">Latest steps</h3>
+              <details className="team-steps">
+                <summary className="team-h3">Its latest commands ({d.steps.length})</summary>
                 <ol className="space-y-1">
                   {[...d.steps].reverse().map((s, i) => (
                     <li key={`${s.at}-${i}`} className="flex min-w-0 gap-2">
@@ -642,7 +745,7 @@ function AgentPanel({ sessionId, agent, onClose }: { sessionId: string; agent: A
                     </li>
                   ))}
                 </ol>
-              </section>
+              </details>
             )}
             <section>
               <h3 className="team-h3">Brief</h3>

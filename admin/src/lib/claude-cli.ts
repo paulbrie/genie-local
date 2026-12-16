@@ -87,6 +87,94 @@ export function runClaude(
   });
 }
 
+export type ClaudeDataAnswer = { text: string; model: string; tokensIn: number; tokensOut: number; costUsd: number; ms: number };
+
+/**
+ * Run the same CLI on untrusted data (a transcript to summarise, for the Agents overlay's stories): no tools at all
+ * (`--tools ""`), no MCP servers, no extended thinking, our own system prompt instead of Claude Code's, the data on
+ * stdin (never in argv, where `ps` would show it), nothing kept on disk (`--no-session-persistence`). Its answer with
+ * its tokens, its cost at list price and its time.
+ */
+export function runClaudeData(
+  prompt: string,
+  opts: { system: string; model?: string; timeoutMs?: number },
+): Promise<ClaudeDataAnswer> {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const [file, ...head] = unshielded(["claude"]);
+    const child = spawn(
+      file,
+      [
+        ...head,
+        "-p",
+        "--model",
+        opts.model ?? "claude-haiku-4-5",
+        "--output-format",
+        "json",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--system-prompt",
+        opts.system,
+      ],
+      {
+        cwd: "/tmp",
+        // (no extended thinking: a summary needs none, and with it Haiku spent 5,000 tokens and 36 s on five lines)
+        env: { ...process.env, HOME: process.env.HOME ?? "/home/genie", MAX_THINKING_TOKENS: "0" },
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
+
+    let out = "";
+    let err = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("timed out"));
+    }, opts.timeoutMs ?? 45_000);
+
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.stdin.on("error", () => {
+      /* it exited before reading: its close says why */
+    });
+    child.stdin.end(prompt);
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      let env: {
+        is_error?: boolean;
+        result?: string;
+        total_cost_usd?: number;
+        usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+        modelUsage?: Record<string, unknown>;
+      } | null = null;
+      try {
+        env = JSON.parse(out);
+      } catch {
+        /* not JSON: an error below */
+      }
+      if (code !== 0 || !env || env.is_error || typeof env.result !== "string") {
+        const why = (typeof env?.result === "string" && env.result) || err.trim() || `claude exited ${code}`;
+        reject(new Error(why.split("\n")[0].slice(0, 200)));
+        return;
+      }
+      const u = env.usage ?? {};
+      resolve({
+        text: env.result,
+        model: Object.keys(env.modelUsage ?? {})[0] ?? opts.model ?? "claude-haiku-4-5",
+        tokensIn: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
+        tokensOut: u.output_tokens ?? 0,
+        costUsd: env.total_cost_usd ?? 0,
+        ms: Date.now() - started,
+      });
+    });
+  });
+}
+
 /** Files a read-only run may never open, whatever the folder: env files, keys, certificates, secret folders, git's own store. */
 export const READ_ONLY_DENY = [
   "Read(./.env)",

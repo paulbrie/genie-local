@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { agentWithStory } from "@/lib/agent-story";
 import { getAgent, getTeam, listTeamSessions, sessionOfTerminal } from "@/lib/agent-team";
 
 export const dynamic = "force-dynamic";
@@ -13,8 +14,10 @@ const noStore = { headers: { "Cache-Control": "no-store" } };
  * GET /api/claude/team[?session=<id> | ?terminal=<name>]
  *   → { sessions, team }: the sessions that started agents (the latest first) and the asked one's agents (the
  *     terminal's session, else the latest when neither is given or the terminal's has none).
- * GET /api/claude/team?session=<id>&agent=<id>
- *   → { agent }: one agent with its brief, its last words (its report once done) and its latest steps.
+ * GET /api/claude/team?session=<id>&agent=<id>[&story=1]
+ *   → { agent }: one agent with its brief, its last words (its report once done) and its latest steps; with story=1
+ *     (its panel is open) also `agent.story`, the story of its work (lib/agent-story.ts): Claude's (Haiku), asked for
+ *     at most once a minute while it runs and once when it ends, cached and shared, else its own notes and commands.
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -22,7 +25,7 @@ export async function GET(request: Request) {
   const agent = searchParams.get("agent");
 
   if (agent) {
-    const detail = session ? await getAgent(session, agent) : null;
+    const detail = !session ? null : searchParams.get("story") === "1" ? await agentWithStory(session, agent) : await getAgent(session, agent);
     if (!detail) return NextResponse.json({ error: "No such agent" }, { status: 404, ...noStore });
     return NextResponse.json({ agent: detail }, noStore);
   }

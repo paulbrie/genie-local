@@ -313,6 +313,14 @@ export async function getTeam(sessionId: string): Promise<Team | null> {
 
 /** One agent of a session, with its brief, its last words (its report once done) and its latest steps. */
 export async function getAgent(sessionId: string, agentId: string): Promise<AgentDetail | null> {
+  return (await readAgent(sessionId, agentId))?.detail ?? null;
+}
+
+/**
+ * The same, with what was read of its transcript (for its story, lib/agent-story.ts) and a key naming that
+ * transcript: its path and inode, so a file replaced under the same name is another.
+ */
+export async function readAgent(sessionId: string, agentId: string): Promise<{ detail: AgentDetail; parse: AgentParse; key: string } | null> {
   if (!SESSION_ID_RE.test(sessionId) || !AGENT_ID_RE.test(agentId)) return null;
   const [dirs, live] = await Promise.all([sessionDirs(), liveSessions()]);
   const dir = dirs.find((d) => d.row.id === sessionId);
@@ -321,5 +329,6 @@ export async function getAgent(sessionId: string, agentId: string): Promise<Agen
   const t = await refresh(file.abs);
   if (!t) return null;
   const sessionLive = live.known ? rowOf(dir, live).live : null;
-  return agentDetail(file.id, t.parse, { now: Date.now(), mtimeMs: t.mtimeMs, sessionLive, partial: t.partial, size: t.size });
+  const detail = agentDetail(file.id, t.parse, { now: Date.now(), mtimeMs: t.mtimeMs, sessionLive, partial: t.partial, size: t.size });
+  return { detail, parse: t.parse, key: `${file.abs}:${t.ino}` };
 }

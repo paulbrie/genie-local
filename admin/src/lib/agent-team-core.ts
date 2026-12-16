@@ -32,6 +32,27 @@ export type AgentState = "running" | "quiet" | "done" | "failed" | "stopped";
 export type TokenCounts = { input: number; output: number; cacheRead: number; cacheWrite: number };
 export type AgentStep = { at: string | null; text: string };
 
+/**
+ * One thing an agent did or said, kept for the story of its work (agent-story-core.ts): its own words between tool
+ * calls (`say`), its thinking when the transcript has any (`think`: often empty or only a signature, then left out), a
+ * tool call (with the `description` a command or a helper agent was given, what it worked on, and whether it failed),
+ * a message sent to it after its brief, its hand-back, an interruption, an API error. `n` counts them from the
+ * transcript's start: the story's place in it.
+ */
+export type StoryEvent = {
+  n: number;
+  at: string | null;
+  kind: "say" | "think" | "tool" | "prompt" | "handback" | "interrupt" | "error";
+  text: string;
+  tool?: string;
+  /** the description a command (Bash) or a helper agent was given, as its author wrote it */
+  desc?: string;
+  id?: string;
+  failed?: boolean;
+  /** a failed call's first line of error */
+  error?: string;
+};
+
 /** What a transcript's lines add up to, kept per file and fed line by line. */
 export type AgentParse = {
   firstAt: string | null;
@@ -60,6 +81,10 @@ export type AgentParse = {
   last: "none" | "prompt" | "text" | "thinking" | "tool" | "result" | "handback" | "interrupt" | "error";
   error: string | null;
   steps: AgentStep[];
+  /** the latest STORY_EVENTS_KEPT of what it did and said, for its story */
+  events: StoryEvent[];
+  /** how many events there have been in all: the last one's `n` */
+  eventSeq: number;
 };
 
 export type AgentTokens = TokenCounts & { context: number };
@@ -102,6 +127,10 @@ export type AgentDetail = AgentSummary & {
 export const BRIEF_MAX = 24 * 1024;
 export const WORDS_MAX = 48 * 1024;
 export const STEPS_KEPT = 12;
+export const STORY_EVENTS_KEPT = 240;
+/** an event's text is cut at this (its own words a bit longer: they carry the story) */
+const EVENT_TEXT_MAX = 240;
+const SAY_TEXT_MAX = 480;
 /** ended on words with no stop reason recorded: done once it has been this quiet */
 export const DONE_QUIET_MS = 45_000;
 /** mid-task and silent this long: "quiet" */
@@ -132,7 +161,43 @@ export function newParse(): AgentParse {
     last: "none",
     error: null,
     steps: [],
+    events: [],
+    eventSeq: 0,
   };
+}
+
+/** text on one line, cut at max */
+function oneLine(text: string, max: number): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+function pushEvent(p: AgentParse, e: Omit<StoryEvent, "n">): StoryEvent {
+  const ev = { ...e, n: ++p.eventSeq };
+  p.events.push(ev);
+  if (p.events.length > STORY_EVENTS_KEPT) p.events.splice(0, p.events.length - STORY_EVENTS_KEPT);
+  return ev;
+}
+
+/** what a tool call worked on, in a few words: a file, a pattern, a command's first line, an address */
+function toolTarget(input: Record<string, unknown>): string {
+  // (a search's pattern before the folder it searched)
+  for (const k of ["file_path", "notebook_path", "pattern", "path", "url", "query", "command", "skill"]) {
+    const v = input[k];
+    if (typeof v === "string" && v.trim()) return oneLine(v.split("\n").find((l) => l.trim()) ?? v, EVENT_TEXT_MAX);
+  }
+  return "";
+}
+
+/** the first line of a tool result's text (a string, or its text blocks) */
+function resultText(content: unknown): string {
+  const text =
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content.map((b) => (b && typeof b === "object" && typeof (b as { text?: unknown }).text === "string" ? (b as { text: string }).text : "")).join("\n")
+        : "";
+  return oneLine(stripReminders(text).split("\n").find((l) => l.trim()) ?? "", EVENT_TEXT_MAX);
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
@@ -310,8 +375,12 @@ export function ingestLine(p: AgentParse, line: string): void {
         p.msgText = joined.text;
         p.msgTextTruncated ||= joined.truncated;
         p.last = "text";
+        if (!synthetic) pushEvent(p, { at: ts, kind: "say", text: oneLine(stripReminders(b.text), SAY_TEXT_MAX) });
       } else if (b.type === "thinking" || b.type === "redacted_thinking") {
         p.last = "thinking";
+        // (often empty, or only its signature: then there is nothing to keep)
+        const thought = typeof b.thinking === "string" ? b.thinking.trim() : "";
+        if (thought) pushEvent(p, { at: ts, kind: "think", text: oneLine(thought, EVENT_TEXT_MAX) });
       } else if (b.type === "tool_use") {
         const name = str(b.name) ?? "tool", input = rec(b.input) ?? {};
         p.toolCalls++;
@@ -325,12 +394,25 @@ export function ingestLine(p: AgentParse, line: string): void {
           p.msgTextTruncated = report.truncated;
           p.handbackId = str(b.id) ?? "";
           p.last = "handback";
-        } else p.last = "tool";
+          pushEvent(p, { at: ts, kind: "handback", text: oneLine(firstLine(report.text) ?? "", SAY_TEXT_MAX) });
+        } else {
+          p.last = "tool";
+          const desc = str(input.description)?.trim();
+          pushEvent(p, {
+            at: ts,
+            kind: "tool",
+            tool: name,
+            text: toolTarget(input),
+            ...(desc ? { desc: oneLine(desc, EVENT_TEXT_MAX) } : {}),
+            ...(str(b.id) ? { id: b.id as string } : {}),
+          });
+        }
       }
     }
     if (obj.isApiErrorMessage === true || (synthetic && /^\s*API Error/i.test(p.msgText))) {
       p.error = p.msgText || "API error";
       p.last = "error";
+      pushEvent(p, { at: ts, kind: "error", text: oneLine(p.error, EVENT_TEXT_MAX) });
     }
     return;
   }
@@ -339,6 +421,18 @@ export function ingestLine(p: AgentParse, line: string): void {
     // (the harness's own notes don't move it: they come before a turn, and a late one after its report isn't news)
     if (obj.isMeta === true) return;
     const { text, results, errors, answers } = userContent(msg.content);
+    if (errors && Array.isArray(msg.content)) {
+      // a failed call: marked on its event, with its error's first line
+      for (const raw of msg.content) {
+        const b = rec(raw);
+        if (b?.type !== "tool_result" || b.is_error !== true) continue;
+        const ev = p.events.findLast((e) => e.kind === "tool" && e.id === b.tool_use_id);
+        if (ev) {
+          ev.failed = true;
+          ev.error = resultText(b.content);
+        }
+      }
+    }
     if (results) {
       p.toolErrors += errors;
       // (the hand-back's own result, if one is written, is not more work: it stays handed back)
@@ -348,6 +442,7 @@ export function ingestLine(p: AgentParse, line: string): void {
     const words = stripReminders(text);
     if (/^\[Request interrupted by user/.test(words)) {
       p.last = "interrupt";
+      pushEvent(p, { at: ts, kind: "interrupt", text: "Interrupted" });
       return;
     }
     if (!words) return;
@@ -360,6 +455,7 @@ export function ingestLine(p: AgentParse, line: string): void {
     } else if (!results) {
       // a later message to it (it was sent more work): it's going again
       p.last = "prompt";
+      pushEvent(p, { at: ts, kind: "prompt", text: oneLine(firstLine(words) ?? words, SAY_TEXT_MAX) });
     }
   }
 }
@@ -414,6 +510,30 @@ function lastMs(p: AgentParse, mtimeMs: number): number {
   return Math.max(mtimeMs || 0, Date.parse(p.lastAt ?? "") || 0);
 }
 
+/** A text's first sentence, cut at max. */
+export function firstSentence(text: string, max = 160): string {
+  // (a colon goes on: "The tests agree: an enemy in range is never shot." is one sentence)
+  const t = (text.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s/)[0] ?? "").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+/**
+ * What a running agent is doing, in its own words where it has some: the description its current command was given,
+ * else the sentence it wrote just before its latest steps (within the last few, and since its last brief or
+ * hand-back). Null when it has none: then its latest step says it.
+ */
+export function ownNow(p: AgentParse): string | null {
+  const last = p.events[p.events.length - 1];
+  if (!last) return null;
+  if (last.kind === "tool" && last.desc) return firstSentence(last.desc);
+  for (let i = p.events.length - 1, seen = 0; i >= 0 && seen < 6; i--, seen++) {
+    const e = p.events[i];
+    if (e.kind === "say") return firstSentence(e.text) || null;
+    if (e.kind === "prompt" || e.kind === "handback") break;
+  }
+  return null;
+}
+
 function doingOf(p: AgentParse, state: AgentState): string | null {
   const lastStep = p.steps[p.steps.length - 1]?.text ?? null;
   switch (state) {
@@ -423,11 +543,15 @@ function doingOf(p: AgentParse, state: AgentState): string | null {
       return p.error ? firstLine(redactText(p.error)) : "API error";
     case "stopped":
       return p.last === "interrupt" ? "Interrupted" : "Its session ended mid-task";
-    default:
+    default: {
+      if (p.last === "prompt" || p.last === "none") return "Reading its brief";
+      // (its own words over the command line: "Checking why the howitzers never fire" says more than "$ grep -n …")
+      const own = ownNow(p);
+      if (own) return firstLine(redactText(own));
       if (p.last === "text") return p.msgText ? firstLine(redactText(p.msgText)) : null;
       if (p.last === "thinking") return "Thinking";
-      if (p.last === "prompt" || p.last === "none") return "Reading its brief";
       return lastStep;
+    }
   }
 }
 

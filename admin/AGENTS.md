@@ -344,8 +344,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   session's agents as a constellation. The session (the chief of staff) at the centre, its advisors on the inner ring as
   hexagons, its workers further out as circles, each coloured by its model (Fable, Opus, Sonnet, Haiku); a running one
   spins and pulses, its line to the centre flowing, the others settle with a badge (done, failed, quiet, stopped). Pause
-  stops the motion (remembered; with reduced motion asked for there is none). A click opens its brief, its latest steps,
-  its numbers (tool calls, context, output and cache tokens, how long) and its report, all as text, never HTML. The
+  stops the motion (remembered; with reduced motion asked for there is none). A click opens the story of its work, its
+  numbers (tool calls, context, output and cache tokens, how long), its latest commands (folded), its brief and its
+  report, all as text, never HTML. The
   session picker lists every session that started agents, the latest first; from a terminal it opens on that terminal's
   session. Data: `GET /api/claude/team` (`src/lib/agent-team.ts`; pure parts in `agent-team-core.ts` and
   `agent-team-layout.ts`, tested): the agents' outputs Claude Code links as
@@ -368,6 +369,24 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   that cache gave back the previous build's client stylesheet (globals.css rebuilt for the server only), so the live
   overlay had none of its own utilities and drew see-through. If a style change doesn't show after a deploy, look in
   `.next-prod/static/css` for it.
+  **Its story** (the panel's top; `src/lib/agent-story.ts`, pure parts and the prompt in `agent-story-core.ts`,
+  tested): 3 to 7 plain sentences, oldest first, and "Now" while it runs. The base layer needs no model: its own words
+  between tool calls and the `description`s its commands and helper agents were given, each run of calls folded into
+  a line ("Read 14 files in src/lib/lite", failures with their first line; `foldEvents`), from the last 240 events the
+  parse keeps (`StoryEvent`; empty or signature-only thinking is skipped). The condensed layer is Haiku through the
+  box's own `claude` CLI and its login, as the admin's other small jobs (`runClaudeData` in claude-cli.ts: no tools,
+  no MCP servers, no extended thinking, its own system prompt, the data on stdin, no session saved), asked only for the
+  agent whose panel is open (`?story=1` on the detail), at most once a minute while it runs and once when it ends,
+  kept per transcript and shared by whoever looks (`storyKeeper`): about 1.2k tokens in, 100 out, 2 to 3 s a call.
+  Incremental (`storyMode`): the first call tells the log (capped at 9 KB); later ones get the story so far and only
+  the events since, and add 1 to 3 lines after it, which stays as it was (rewritten whole each minute, Haiku dropped
+  the first findings); once more would pass 7 lines, it rewrites the whole in fewer, keeping findings, failures and
+  decisions. A failure, an empty answer or the 45 s timeout
+  shows the base layer, saying so, and is tried again after 2 minutes. The transcript goes to it as data; the prompt
+  says to state only what it shows, never turn a search into a finding, say when it is stuck, retrying or blocked and
+  never soften a failure; credentials are masked going in and coming out (`maskSecrets`). Under a running node, its
+  own words (the current command's description, else what it said last; `ownNow`), or its story's Now while its panel
+  is open. `AGENT_STORY=off` leaves the base layer; `AGENT_STORY_MODEL` picks another Claude model.
 - **Slack bot** (`src/lib/slack/`, docs in `docs/slack.md`). Runs in the prod
   process only, started by `src/instrumentation.ts` (`SLACK_ON_DEV=1` runs it on
   dev). It uses Socket Mode over `ws` with `fetch` for the Web API, no Slack SDK

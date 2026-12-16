@@ -163,6 +163,51 @@
 .team-pill {
   @apply rounded-full px-2 py-0.5;
 }
+
+/* its story: plain sentences, oldest first, a line each */
+.team-story {
+  @apply rounded-xl bg-white/[0.04] p-3 ring-1 ring-white/10;
+}
+.team-story-head {
+  @apply mb-2 flex items-center gap-2;
+}
+.team-story-head .team-h3 {
+  @apply mb-0;
+}
+.team-story-layer {
+  @apply ml-auto shrink-0 cursor-default rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-zinc-300;
+}
+.team-story-layer[data-layer="model"] {
+  @apply bg-emerald-400/15 text-emerald-200;
+}
+.team-story-lines {
+  @apply space-y-1.5 text-[13px] leading-snug text-zinc-100 [overflow-wrap:anywhere];
+}
+.team-story-lines > li {
+  @apply relative pl-3.5;
+}
+.team-story-lines > li::before {
+  @apply absolute top-[0.5em] left-0 size-1.5 rounded-full bg-zinc-500 content-[''];
+}
+/* (the base layer's lines, its notes and commands, a little smaller) */
+.team-story-lines[data-layer="base"] {
+  @apply text-xs text-zinc-200;
+}
+.team-story-now {
+  @apply mt-2 flex items-baseline gap-2 rounded-lg bg-sky-400/10 px-2.5 py-1.5 text-[13px] leading-snug text-sky-100 ring-1 ring-sky-400/20 [overflow-wrap:anywhere];
+}
+.team-story-now-tag {
+  @apply shrink-0 text-[10px] font-semibold tracking-wide text-sky-300 uppercase;
+}
+.team-story-note {
+  @apply mt-2 text-[10px] leading-snug text-zinc-500;
+}
+.team-story-note[data-failed] {
+  @apply text-amber-300/90;
+}
+.team-steps > summary {
+  @apply mb-1 cursor-pointer list-inside select-none hover:text-zinc-200;
+}
 .team-dim {
   @apply text-zinc-400;
 }

@@ -85,7 +85,8 @@ describe("agent team: a transcript read line by line", () => {
     const p = feed(DONE.slice(0, 5).concat(DONE[5]));
     const last = T0 + 7_000;
     assert.equal(stateOf(p, last + 1000, last, true), "running");
-    assert.equal(agentSummary("a", p, { now: last + 1000, mtimeMs: last, sessionLive: true }).doing, "$ npm test");
+    // (its own words before the command, over the command line)
+    assert.equal(agentSummary("a", p, { now: last + 1000, mtimeMs: last, sessionLive: true }).doing, "Now the tests.");
     assert.equal(stateOf(p, last + QUIET_MS, last, true), "quiet");
     assert.equal(stateOf(p, last + GONE_MS, last, false), "stopped");
     // (whether its session runs unknown: never taken for gone)
