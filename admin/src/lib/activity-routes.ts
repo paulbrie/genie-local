@@ -162,6 +162,7 @@ export const API_ROUTES = [
   "/api/project-memory/history",
   "/api/projects",
   "/api/projects/[slug]/scripts",
+  "/api/projects/[slug]/star",
   "/api/projects/[slug]/tasks",
   "/api/projects/[slug]/railway",
   "/api/projects/[slug]/vercel",

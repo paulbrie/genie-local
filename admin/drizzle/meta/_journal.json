@@ -260,6 +260,13 @@
       "when": 1797274438852,
       "tag": "0036_browser_links_serves_ollama",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797431555393,
+      "tag": "0037_project_stars",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { StarMark } from "@/components/project-star";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -84,10 +85,12 @@ export function ProjectCard({
   project,
   running,
   memory,
+  starred = false,
 }: {
   project: ProjectSignals;
   running: Set<string>;
   memory: Record<string, number>;
+  starred?: boolean;
 }) {
   // One pass over the apps: pair each with its live running state (so the row
   // map below doesn't recompute isAppServerRunning) and accumulate the header
@@ -125,9 +128,12 @@ export function ProjectCard({
         )}
         <CardHeader>
           <div className="flex items-start justify-between gap-2">
-            <CardTitle className="truncate text-[15px]" title={project.slug}>
-              {project.slug}
-            </CardTitle>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <CardTitle className="truncate text-[15px]" title={project.slug}>
+                {project.slug}
+              </CardTitle>
+              {starred && <StarMark />}
+            </div>
             <Badge variant="outline" className="shrink-0 tabular-nums">
               {appCount} {appCount === 1 ? "app" : "apps"}
             </Badge>

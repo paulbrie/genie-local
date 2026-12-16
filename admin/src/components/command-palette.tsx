@@ -24,10 +24,12 @@ import { SETTINGS_PANES } from "@/components/settings/panes";
 import { rankCommands, isPaletteShortcut, type Command } from "@/lib/command-search";
 import { BASE_PATH } from "@/lib/config";
 import type { ProjectNavItem } from "@/lib/dashboard-metrics";
+import { starredFirst } from "@/lib/project-stars-core";
 import { PROJECT_TAB_LABELS, PROJECT_TABS } from "@/lib/project-tabs";
 import { cn } from "@/lib/utils";
 import { Z_COMMAND_PALETTE } from "@/lib/z-layers";
 import { openPage } from "@/store/desktop";
+import { projectStars, starredOf, syncStars } from "@/store/project-stars";
 import { liveTerminals, openTerminal } from "@/store/terminals";
 import { commandPalette } from "@/store/ui";
 
@@ -85,7 +87,7 @@ export function CommandPalette() {
   return open && pathname !== "/login" ? <Palette /> : null;
 }
 
-type Item = Command & { icon: LucideIcon; run: () => void };
+type Item = Command & { icon: LucideIcon; run: () => void; starred?: boolean };
 
 // (projects, once fetched, for a minute: the palette opens often)
 let projectsCache: { at: number; list: ProjectNavItem[] } | null = null;
@@ -94,6 +96,7 @@ function Palette() {
   const router = useRouter();
   const { resolvedTheme, setTheme } = useTheme();
   const [terminals] = useSubject(liveTerminals);
+  const [stars] = useSubject(projectStars);
   const [projects, setProjects] = useState<ProjectNavItem[]>(projectsCache?.list ?? []);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -103,9 +106,11 @@ function Palette() {
   useEffect(() => {
     if (projectsCache && Date.now() - projectsCache.at < 60_000) return;
     let live = true;
+    const askedAt = Date.now();
     fetch(`${BASE_PATH}/api/projects`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((json: { projects?: ProjectNavItem[] } | null) => {
+        if (json?.projects) syncStars(json.projects, askedAt);
         if (!live || !json?.projects) return;
         projectsCache = { at: Date.now(), list: json.projects };
         setProjects(json.projects);
@@ -135,16 +140,19 @@ function Palette() {
     // (the Settings app's panes but its first, which is the app itself: Users in Settings)
     for (const p of SETTINGS_PANES.slice(1))
       out.push({ id: `page:${p.href}`, kind: "page", label: p.label, detail: "Settings", keywords: `settings ${p.keywords}`, icon: p.icon, run: go(p.href) });
-    for (const p of projects) {
+    // (the starred first, as in the sidebar)
+    const starred = (p: ProjectNavItem) => starredOf(stars, p.slug, p.starred);
+    for (const p of starredFirst(projects, starred)) {
       const base = `/projects/${encodeURIComponent(p.slug)}`;
       out.push({
         id: `project:${p.slug}`,
         kind: "project",
         label: p.slug,
-        detail: [p.running ? "running" : null, p.openTasks ? `${p.openTasks} to do` : null].filter(Boolean).join(" · ") || undefined,
+        detail: [starred(p) ? "starred" : null, p.running ? "running" : null, p.openTasks ? `${p.openTasks} to do` : null].filter(Boolean).join(" · ") || undefined,
         keywords: "project",
         icon: FolderKanban,
         run: go(base),
+        starred: starred(p),
       });
       // (not Next.js: only some projects have it, and nothing here says which)
       for (const tab of PROJECT_TABS) {
@@ -220,11 +228,18 @@ function Palette() {
       },
     );
     return out;
-  }, [projects, terminals, resolvedTheme, setTheme, router]);
+  }, [projects, stars, terminals, resolvedTheme, setTheme, router]);
 
-  // (an empty query lists the pages and the actions; projects, tabs and terminals answer to typing)
+  // (an empty query lists the starred projects first, then the pages and the actions; the other projects, tabs and
+  // terminals answer to typing)
   const results = useMemo(
-    () => (q.trim() ? rankCommands(items, q) : items.filter((i) => i.kind === "page" || i.kind === "action")),
+    () =>
+      q.trim()
+        ? rankCommands(items, q)
+        : [
+            ...items.filter((i) => i.kind === "project" && i.starred),
+            ...items.filter((i) => i.kind === "page" || i.kind === "action"),
+          ],
     [items, q],
   );
   const current = Math.min(sel, Math.max(0, results.length - 1));

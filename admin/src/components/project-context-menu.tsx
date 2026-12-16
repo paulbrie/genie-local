@@ -13,6 +13,7 @@ import {
   ScrollText,
   Square,
   SquareTerminal,
+  Star,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -33,10 +34,12 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { useStarred } from "@/components/project-star";
 import { StatusDot } from "@/components/ui/status-dot";
 import { BASE_PATH } from "@/lib/config";
 import type { RunStatus } from "@/lib/runner";
 import { runSlug } from "@/lib/run-slug";
+import { setStar } from "@/store/project-stars";
 
 type AppScripts = {
   app: string;
@@ -57,11 +60,12 @@ const OPS: Record<ScriptOp, { run: typeof startAppAction; doing: string; done: s
 /**
  * Right-click on a project in the sidebar (and the desktop's status widget): its tabs (Scripts ▸ every script,
  * Tasks, Notes, Git). Each script has its own menu: Start, or Stop / Restart
- * when it runs, plus Show in the Scripts tab and its Logs.
+ * when it runs, plus Show in the Scripts tab and its Logs. And Star / Unstar (store/project-stars.ts).
  */
 export function ProjectContextMenu({
   slug,
   ports,
+  starred: listed = false,
   onNavigate,
   onChanged,
   navigate,
@@ -70,6 +74,8 @@ export function ProjectContextMenu({
   slug: string;
   /** Ports of its running apps. */
   ports: number[];
+  /** Starred, as the list said (the live answer is the store's). */
+  starred?: boolean;
   onNavigate: () => void;
   /** Where its pages open (the desktop: a window); else this page goes there. */
   navigate?: (href: string) => void;
@@ -78,6 +84,7 @@ export function ProjectContextMenu({
   children: React.ReactNode;
 }) {
   const router = useRouter();
+  const starred = useStarred(slug, listed);
   const [apps, setApps] = useState<AppScripts[] | null>(null);
   const [failed, setFailed] = useState(false);
   const base = `/projects/${encodeURIComponent(slug)}`;
@@ -251,6 +258,11 @@ export function ProjectContextMenu({
           Git
         </ContextMenuItem>
         <ContextMenuSeparator />
+        {/* (starred: listed first, and the sidebar folds the rest away) */}
+        <ContextMenuItem onClick={() => void setStar(slug, !starred)}>
+          <Star className={starred ? "star-on" : undefined} />
+          {starred ? "Unstar" : "Star"}
+        </ContextMenuItem>
         <ContextMenuItem onClick={() => go("/projects")}>
           <FileCode2 />
           All projects

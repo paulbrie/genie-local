@@ -380,6 +380,18 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
 - The projects page (`src/app/projects/page.tsx`) and detail (`src/app/projects/[slug]/page.tsx`)
   are `dynamic = 'force-dynamic'` (they read live signals every load). `params`
   is a `Promise` — `await` it.
+- **Starred projects** (per person: `project_stars`, migration 0037, keyed by the session's subject, `user:<email>` or
+  `admin` for the shared login, so a phone and a computer agree; `src/lib/project-stars.ts`, pure parts in
+  `project-stars-core.ts`, tested). A star on a sidebar row (in its left margin: on hover and keyboard focus, always
+  once starred, faintly where nothing hovers), in the project's header, and Star / Unstar in its right-click menu;
+  `PUT|DELETE /api/projects/[slug]/star`. The client's copy is `src/store/project-stars.ts`: a click shows at once,
+  goes back with a toast if the server refuses, and a list asked for before a click can't undo it (`mergeStars`);
+  `/api/projects` says `starred` per project. The sidebar lists the starred first, then "N more" (with how many of them
+  run) unfolding the rest, folded unless this browser unfolded it (`admin.sidebar.moreProjects`); the project open now
+  stays in sight; nothing starred, the whole list as before. The Projects widget, /projects and ⌘K put the starred
+  first (⌘K's empty query lists them above the pages); those lists stay whole. Without the table (a build live before
+  its migration) every list reads as none starred and starring answers 503 saying so. Its look is `project-star.css`'s
+  named classes (as `git-setup.css`), not new utilities.
 - **Remote per repo** (a project's Git tab → Remote): GitHub, GitLab (gitlab.com or self-hosted, nested groups), Bitbucket
   or any host taking a token as the password over https. The URL (`owner/repo` for GitHub, ssh or https,
   normalized to https, credentials stripped) becomes the repo's `origin`; the access token

@@ -6,13 +6,16 @@ import { useSubject } from "subjecto/react";
 import { toast } from "sonner";
 
 import { ProjectCard } from "@/components/project-card";
+import { StarMark } from "@/components/project-star";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { rescanAllAction } from "@/app/actions";
 import { BASE_PATH } from "@/lib/config";
 import { formatBytes } from "@/lib/format";
+import { starredFirst } from "@/lib/project-stars-core";
 import { appServerMemBytes, isAppServerRunning } from "@/lib/run-slug";
 import type { ProjectSignals } from "@/lib/types";
+import { projectStars, starredOf } from "@/store/project-stars";
 import { search, viewMode } from "@/store/ui";
 
 const STATUS_POLL_MS = 5000;
@@ -21,12 +24,17 @@ export function Dashboard({
   projects,
   initialRunning,
   initialMemory,
+  initialStarred,
 }: {
   projects: ProjectSignals[];
   initialRunning: string[];
   initialMemory: Record<string, number>;
+  /** The projects the person starred, as the page was rendered (then the store's, live). */
+  initialStarred: string[];
 }) {
   const [query, setQuery] = useSubject(search);
+  const [stars] = useSubject(projectStars);
+  const starred = (slug: string) => starredOf(stars, slug, initialStarred.includes(slug));
   const [mode, setMode] = useSubject(viewMode);
   const [isPending, startTransition] = useTransition();
   const [running, setRunning] = useState<Set<string>>(
@@ -64,8 +72,10 @@ export function Dashboard({
   }, []);
 
   const q = query.trim().toLowerCase();
+  // (the starred first, each group in its order)
+  const listed = starredFirst(projects, (p) => starred(p.slug));
   const filtered = q
-    ? projects.filter(
+    ? listed.filter(
         (p) =>
           p.slug.toLowerCase().includes(q) ||
           p.apps.some(
@@ -74,7 +84,7 @@ export function Dashboard({
               (a.name ?? "").toLowerCase().includes(q),
           ),
       )
-    : projects;
+    : listed;
 
   function handleRescan() {
     startTransition(async () => {
@@ -136,11 +146,12 @@ export function Dashboard({
               project={p}
               running={running}
               memory={memory}
+              starred={starred(p.slug)}
             />
           ))}
         </div>
       ) : (
-        <ProjectList projects={filtered} running={running} memory={memory} />
+        <ProjectList projects={filtered} running={running} memory={memory} starred={starred} />
       )}
     </div>
   );
@@ -150,10 +161,12 @@ function ProjectList({
   projects,
   running,
   memory,
+  starred,
 }: {
   projects: ProjectSignals[];
   running: Set<string>;
   memory: Record<string, number>;
+  starred: (slug: string) => boolean;
 }) {
   return (
     <div className="divide-y rounded-md border">
@@ -187,7 +200,10 @@ function ProjectList({
                 }
               />
               <div className="min-w-0">
-                <div className="truncate font-medium">{p.slug}</div>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-medium">{p.slug}</span>
+                  {starred(p.slug) && <StarMark />}
+                </div>
                 <div className="truncate font-mono text-xs text-muted-foreground">
                   {appNames || "no apps"}
                 </div>

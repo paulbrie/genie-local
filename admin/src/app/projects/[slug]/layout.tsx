@@ -3,12 +3,14 @@ import { notFound } from "next/navigation";
 
 import { DeleteProjectButton } from "@/components/delete-project-button";
 import { ProjectFrame } from "@/components/project-frame";
+import { ProjectStarButton } from "@/components/project-star";
 import { ProjectTabNav } from "@/components/project-tab-nav";
 import { RescanProjectButton } from "@/components/rescan-project-button";
 import { RestoreProjectButton } from "@/components/restore-project-button";
 import { getNotes, getProduction, getTasks } from "@/lib/data";
 import { nextDependency } from "@/lib/next-dir";
 import { getProject } from "@/lib/project-page";
+import { isProjectStarred, sessionSubject } from "@/lib/project-stars";
 import { readScripts } from "@/lib/signals";
 
 /**
@@ -27,13 +29,15 @@ export default async function ProjectLayout({
   const detail = await getProject(slug);
   if (!detail) notFound();
   const { project, apps } = detail;
+  const subject = await sessionSubject();
 
-  const [notes, tasks, production, appScripts, appNext] = await Promise.all([
+  const [notes, tasks, production, appScripts, appNext, starred] = await Promise.all([
     getNotes(project.id),
     getTasks(project.id),
     getProduction(project.id),
     Promise.all(apps.map(({ app }) => readScripts(app.path))),
     Promise.all(apps.map(({ app }) => nextDependency(app.path))),
+    subject ? isProjectStarred(subject, project.id).catch(() => false) : false,
   ]);
   const scriptCount = appScripts.reduce((n, s) => n + Object.keys(s).length, 0);
   const tabs = [
@@ -58,7 +62,11 @@ export default async function ProjectLayout({
           <Link href="/" className="text-sm text-muted-foreground hover:underline">
             ← All projects
           </Link>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">{project.slug}</h1>
+          {/* (its star: listed first, the sidebar folding the rest away) */}
+          <div className="mt-1 flex items-center gap-1.5">
+            <h1 className="text-2xl font-semibold tracking-tight">{project.slug}</h1>
+            {!project.archived && <ProjectStarButton slug={project.slug} starred={starred} variant="head" />}
+          </div>
           <p className="font-mono text-xs text-muted-foreground">
             {project.path} · {apps.length} {apps.length === 1 ? "app" : "apps"}
             {production && (

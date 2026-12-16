@@ -6,15 +6,18 @@ import { useEffect, useState } from "react";
 import { useSubject } from "subjecto/react";
 
 import { ProjectContextMenu } from "@/components/project-context-menu";
+import { StarMark } from "@/components/project-star";
 import { TerminalContextMenu } from "@/components/terminal-context-menu";
 import { Empty, ROW, WidgetHeader, WidgetList } from "@/components/desktop/widget-parts";
 import { fmtTokens, memoryTitle, shortBytes, termLabel, TermDot } from "@/components/nav-status";
 import { StatusDot } from "@/components/ui/status-dot";
 import { BASE_PATH } from "@/lib/config";
 import type { ProjectNavItem } from "@/lib/dashboard-metrics";
+import { starredFirst } from "@/lib/project-stars-core";
 import { cn } from "@/lib/utils";
 import { openPage } from "@/store/desktop";
 import { memoryOf, projectMemory } from "@/store/project-memory";
+import { projectStars, starredOf, syncStars } from "@/store/project-stars";
 import { liveTerminals, openTerminal, type LiveTerminal, type TermStatus } from "@/store/terminals";
 
 // The desktop's two widgets, as their frame (desktop.tsx's WidgetFrame) holds them: a header, which is the grip it's
@@ -70,10 +73,14 @@ export function TerminalsWidget({ folded }: { folded: boolean }) {
   );
 }
 
-/** Every project with whether it's running, its ports, memory and tickets; one opens in a window (the one already on it, if any). */
+/**
+ * Every project with whether it's running, its ports, memory and tickets, the starred first; one opens in a window (the
+ * one already on it, if any).
+ */
 export function ProjectsWidget({ folded }: { folded: boolean }) {
   const router = useRouter();
   const [memory] = useSubject(projectMemory);
+  const [stars] = useSubject(projectStars);
   const [projects, setProjects] = useState<ProjectNavItem[] | null>(null);
   // bumped after a script is started or stopped from a project's menu: its running state, now and once it's bound
   const [reload, setReload] = useState(0);
@@ -82,9 +89,11 @@ export function ProjectsWidget({ folded }: { folded: boolean }) {
     let live = true;
     const load = async () => {
       try {
+        const askedAt = Date.now();
         const r = await fetch(`${BASE_PATH}/api/projects`, { cache: "no-store" });
         if (!r.ok) return;
         const json = (await r.json()) as { projects?: ProjectNavItem[] };
+        if (json.projects) syncStars(json.projects, askedAt);
         if (live && json.projects) setProjects(json.projects);
       } catch {
         /* keep the last list */
@@ -100,7 +109,11 @@ export function ProjectsWidget({ folded }: { folded: boolean }) {
     };
   }, [reload]);
 
-  const projs = [...(projects ?? [])].sort((a, b) => Number(b.running) - Number(a.running) || a.slug.localeCompare(b.slug));
+  const starred = (p: ProjectNavItem) => starredOf(stars, p.slug, p.starred);
+  const projs = starredFirst(
+    [...(projects ?? [])].sort((a, b) => Number(b.running) - Number(a.running) || a.slug.localeCompare(b.slug)),
+    starred,
+  );
   const running = (projects ?? []).filter((p) => p.running).length;
 
   // a project's page inline, or its window to the front if it's popped out
@@ -131,6 +144,7 @@ export function ProjectsWidget({ folded }: { folded: boolean }) {
                 key={p.slug}
                 slug={p.slug}
                 ports={p.ports}
+                starred={p.starred}
                 onNavigate={() => {}}
                 onChanged={() => setReload((n) => n + 1)}
                 navigate={openPath}
@@ -148,6 +162,7 @@ export function ProjectsWidget({ folded }: { folded: boolean }) {
                     label={p.running ? "Running" : "Not running"}
                   />
                   <span className="truncate">{p.slug}</span>
+                  {starred(p) && <StarMark />}
                   {p.ports.length > 0 && (
                     <span className="ml-auto shrink-0 font-mono text-[10px] text-emerald-700 dark:text-emerald-400">:{p.ports.join(" :")}</span>
                   )}

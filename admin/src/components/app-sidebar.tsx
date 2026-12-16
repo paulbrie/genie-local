@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Bot, ChevronDown, LogOut, MemoryStick, PanelLeftClose, PanelLeftOpen, FolderPlus, Workflow, X } from "lucide-react";
 import { useSubject } from "subjecto/react";
 
@@ -12,6 +12,7 @@ import { fmtTokens, memoryTitle, shortBytes, termLabel, TermDot } from "@/compon
 import { isActive, NAV, NAV_HREFS, type NavItem } from "@/components/nav-items";
 import { NewProjectDialog } from "@/components/new-project-dialog";
 import { ProjectContextMenu } from "@/components/project-context-menu";
+import { ProjectStarButton } from "@/components/project-star";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { TerminalContextMenu } from "@/components/terminal-context-menu";
 import { ContextMenuItem } from "@/components/ui/context-menu";
@@ -19,11 +20,13 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { BASE_PATH } from "@/lib/config";
 import type { ProjectNavItem } from "@/lib/dashboard-metrics";
 import { navShown, SIDEBAR_ICON, sidebarWidth, sideGlyph, VSCODE_NAV } from "@/lib/desktop";
+import { sidebarProjects } from "@/lib/project-stars-core";
 import { useIsMobile } from "@/lib/use-is-mobile";
 import { useNavBadges } from "@/lib/use-nav-badges";
 import { desk, liveWin, loadDesk, raisePath } from "@/store/desktop";
 import { memoryOf, projectMemory } from "@/store/project-memory";
 import { hydrateRecentBoards, recentBoards, syncRecentBoards } from "@/store/recent-boards";
+import { projectStars, starredOf, syncStars } from "@/store/project-stars";
 import { openRun } from "@/store/runs";
 import { mobileNav } from "@/store/ui";
 import { openTerminal } from "@/store/terminals";
@@ -31,6 +34,34 @@ import { openTerminal } from "@/store/terminals";
 const STORAGE_KEY = "admin.sidebar.collapsed";
 /** The nav groups folded shut (by href); open by default. */
 const GROUPS_KEY = "admin.sidebar.closedGroups";
+/** "1" when the projects past the starred ones are unfolded; folded by default. */
+const MORE_KEY = "admin.sidebar.moreProjects";
+
+// (this browser's choice, read where it's drawn: the server draws it folded, as it was)
+const moreListeners = new Set<() => void>();
+function subscribeMore(fn: () => void) {
+  moreListeners.add(fn);
+  window.addEventListener("storage", fn);
+  return () => {
+    moreListeners.delete(fn);
+    window.removeEventListener("storage", fn);
+  };
+}
+function readMore(): boolean {
+  try {
+    return localStorage.getItem(MORE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function writeMore(on: boolean) {
+  try {
+    localStorage.setItem(MORE_KEY, on ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+  for (const fn of moreListeners) fn();
+}
 
 /**
  * The sidebar's rows: their icons' size (Settings: desk.sidebarSize), the indent that puts a sub-item under its
@@ -483,6 +514,9 @@ function NavGroup({
  * Projects, with the projects as its sub-items (like the terminals under
  * Terminals): a dot when one of its apps is running, and its tickets to do.
  * The list comes from /api/projects, refreshed on navigation and every 30 s.
+ * The starred ones come first, then a row ("31 more") that unfolds the rest,
+ * folded unless this browser unfolded it (project-stars-core.ts sidebarProjects);
+ * the project open now stays in sight. A row's star is in its left margin.
  */
 function ProjectsGroup({
   item,
@@ -502,6 +536,10 @@ function ProjectsGroup({
   const side = useContext(SideContext);
   const [list, setList] = useState<ProjectNavItem[] | null>(null);
   const [memory] = useSubject(projectMemory);
+  const [stars] = useSubject(projectStars);
+  const more = useSyncExternalStore(subscribeMore, readMore, () => false);
+  // the project open now (its page inline or popped out live), kept in sight while the rest is folded
+  const here = usePathname().match(/^\/projects\/([^/]+)/)?.[1];
   // Bumped after a script is started / stopped from a project's menu, or a project is created.
   const [reload, setReload] = useState(0);
   const [creating, setCreating] = useState(false);
@@ -509,9 +547,11 @@ function ProjectsGroup({
     let active = true;
     const load = async () => {
       try {
+        const askedAt = Date.now();
         const res = await fetch(`${BASE_PATH}/api/projects`, { cache: "no-store" });
         if (!res.ok) return;
         const json = (await res.json()) as { projects: ProjectNavItem[] };
+        syncStars(json.projects, askedAt);
         if (active) setList(json.projects);
       } catch {
         /* ignore: keep the last list */
@@ -567,68 +607,108 @@ function ProjectsGroup({
   );
   if (rail) return head;
 
+  // The starred first; the rest behind the "N more" row (none with nothing starred: the whole list as ever).
+  const starred = (slug: string) => starredOf(stars, slug, list?.find((p) => p.slug === slug)?.starred);
+  const groups = list
+    ? sidebarProjects(list, starred, { expanded: more, open: list.find((p) => encodeURIComponent(p.slug) === here)?.slug ?? null })
+    : null;
+  // (the star sits in the margin left of the row's dot, under the heading's icon)
+  const starLeft = Math.max(0, (Number(side.sub.paddingLeft) || 28) - 22);
+
+  const row = (p: ProjectNavItem) => {
+    const href = `/projects/${encodeURIComponent(p.slug)}`;
+    const on = pathname === href || pathname.startsWith(`${href}/`);
+    // what it has in memory now (store/project-memory), red past its limit
+    const mem = memoryOf(memory, p.slug);
+    const limit = memory?.limits[p.slug];
+    const over = !!mem && !!limit && mem.bytes > limit * 1024 * 1024;
+    const memText = mem && mem.bytes > 0 ? shortBytes(mem.bytes) : null;
+    return (
+      // Right-click: the project's tabs, and its scripts.
+      <ProjectContextMenu
+        key={p.slug}
+        slug={p.slug}
+        ports={p.ports ?? []}
+        starred={p.starred}
+        onNavigate={onNavigate}
+        onChanged={() => setReload((n) => n + 1)}
+      >
+        <div className="star-row">
+          <Link
+            href={href}
+            onClick={onNavigate}
+            onNavigate={(e) => side.openPage(href, e)}
+            aria-current={on ? "page" : undefined}
+            style={side.sub}
+            title={`${p.slug}${p.running ? ` · running${(p.ports ?? []).length ? ` on :${(p.ports ?? []).join(", :")}` : ""}` : ""}${mem ? ` · ${memoryTitle(mem)}${limit ? ` (limit ${shortBytes(limit * 1024 * 1024)})` : ""}` : ""} · ${p.openTasks} ticket${p.openTasks === 1 ? "" : "s"} to do${p.inProgress ? ` (${p.inProgress} in progress)` : ""}`}
+            className={`flex items-center gap-2 rounded-md py-0.5 pr-2 text-xs transition-colors ${
+              on ? "bg-accent font-medium text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+            }`}
+          >
+            <StatusDot
+              color={p.running ? "bg-emerald-500" : "bg-muted-foreground/30"}
+              pulse={p.running}
+              size="sm"
+              label={p.running ? "Running" : "Not running"}
+            />
+            <span className="truncate">{p.slug}</span>
+            {(p.ports ?? []).length > 0 && (
+              <span className="ml-auto shrink-0 font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                :{(p.ports ?? []).join(" :")}
+              </span>
+            )}
+            {memText && (
+              <span
+                className={`shrink-0 font-mono text-[10px] tabular-nums ${(p.ports ?? []).length > 0 ? "" : "ml-auto"} ${over ? "font-semibold text-destructive" : "opacity-70"}`}
+                data-testid={`project-mem-${p.slug}`}
+              >
+                {memText}
+              </span>
+            )}
+            {p.openTasks > 0 && (
+              <span className={`shrink-0 tabular-nums opacity-70 ${(p.ports ?? []).length > 0 || memText ? "" : "ml-auto"}`}>
+                {p.openTasks}
+              </span>
+            )}
+          </Link>
+          {/* (beside the link, not in it: a click here stars, it doesn't go there) */}
+          <ProjectStarButton slug={p.slug} starred={p.starred} variant="row" left={starLeft} />
+        </div>
+      </ProjectContextMenu>
+    );
+  };
+
   return (
     <div>
       {head}
-      {open && list && (
+      {open && groups && (
         <div className="mt-px flex flex-col gap-px">
-          {list.map((p) => {
-            const href = `/projects/${encodeURIComponent(p.slug)}`;
-            const on = pathname === href || pathname.startsWith(`${href}/`);
-            // what it has in memory now (store/project-memory), red past its limit
-            const mem = memoryOf(memory, p.slug);
-            const limit = memory?.limits[p.slug];
-            const over = !!mem && !!limit && mem.bytes > limit * 1024 * 1024;
-            const memText = mem && mem.bytes > 0 ? shortBytes(mem.bytes) : null;
-            return (
-              // Right-click: the project's tabs, and its scripts.
-              <ProjectContextMenu
-                key={p.slug}
-                slug={p.slug}
-                ports={p.ports ?? []}
-                onNavigate={onNavigate}
-                onChanged={() => setReload((n) => n + 1)}
+          {/* (one keyed list: a row starred or unstarred moves, rather than being drawn anew, so it keeps the focus) */}
+          {[
+            ...groups.top.map(row),
+            groups.folds && (
+              <button
+                key="more"
+                type="button"
+                onClick={() => writeMore(!more)}
+                aria-expanded={more}
+                title={more ? `Fold the other ${groups.more} away` : `Show the other ${groups.more}${groups.moreRunning ? `, ${groups.moreRunning} running` : ""}`}
+                style={side.sub}
+                className="star-more"
               >
-                <Link
-                  href={href}
-                  onClick={onNavigate}
-                  onNavigate={(e) => side.openPage(href, e)}
-                  aria-current={on ? "page" : undefined}
-                  style={side.sub}
-                  title={`${p.slug}${p.running ? ` · running${(p.ports ?? []).length ? ` on :${(p.ports ?? []).join(", :")}` : ""}` : ""}${mem ? ` · ${memoryTitle(mem)}${limit ? ` (limit ${shortBytes(limit * 1024 * 1024)})` : ""}` : ""} · ${p.openTasks} ticket${p.openTasks === 1 ? "" : "s"} to do${p.inProgress ? ` (${p.inProgress} in progress)` : ""}`}
-                  className={`flex items-center gap-2 rounded-md py-0.5 pr-2 text-xs transition-colors ${
-                    on ? "bg-accent font-medium text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-                  }`}
-                >
-                  <StatusDot
-                    color={p.running ? "bg-emerald-500" : "bg-muted-foreground/30"}
-                    pulse={p.running}
-                    size="sm"
-                    label={p.running ? "Running" : "Not running"}
-                  />
-                  <span className="truncate">{p.slug}</span>
-                  {(p.ports ?? []).length > 0 && (
-                    <span className="ml-auto shrink-0 font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
-                      :{(p.ports ?? []).join(" :")}
-                    </span>
-                  )}
-                  {memText && (
-                    <span
-                      className={`shrink-0 font-mono text-[10px] tabular-nums ${(p.ports ?? []).length > 0 ? "" : "ml-auto"} ${over ? "font-semibold text-destructive" : "opacity-70"}`}
-                      data-testid={`project-mem-${p.slug}`}
-                    >
-                      {memText}
-                    </span>
-                  )}
-                  {p.openTasks > 0 && (
-                    <span className={`shrink-0 tabular-nums opacity-70 ${(p.ports ?? []).length > 0 || memText ? "" : "ml-auto"}`}>
-                      {p.openTasks}
-                    </span>
-                  )}
-                </Link>
-              </ProjectContextMenu>
-            );
-          })}
+                <ChevronDown className="star-more-chevron" aria-hidden />
+                <span>{groups.more} more</span>
+                {/* (folded: whether any of them runs, as their dots would say) */}
+                {!more && groups.moreRunning > 0 && (
+                  <span className="star-more-running">
+                    <StatusDot color="bg-emerald-500" size="sm" />
+                    {groups.moreRunning} running
+                  </span>
+                )}
+              </button>
+            ),
+            ...groups.below.map(row),
+          ]}
         </div>
       )}
     </div>

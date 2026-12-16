@@ -1,5 +1,6 @@
 import { Dashboard } from "@/components/dashboard";
 import { getRunningInfo } from "@/lib/app-run-status";
+import { sessionSubject, starredSlugs } from "@/lib/project-stars";
 import { PROJECTS_ROOT } from "@/lib/signals";
 import { scanAndPersist } from "@/lib/scan";
 
@@ -7,11 +8,13 @@ import { scanAndPersist } from "@/lib/scan";
 // so it must never be statically cached.
 export const dynamic = "force-dynamic";
 
-/** /projects: every project's live status (scan + running apps). */
+/** /projects: every project's live status (scan + running apps), the ones the person starred first. */
 export default async function ProjectsPage() {
-  const [projects, runs] = await Promise.all([
+  const subject = await sessionSubject();
+  const [projects, runs, starred] = await Promise.all([
     scanAndPersist(),
     getRunningInfo(),
+    subject ? starredSlugs(subject).catch(() => []) : [],
   ]);
   const running = runs.map((r) => r.slug);
   const initialMemory = Object.fromEntries(
@@ -32,6 +35,7 @@ export default async function ProjectsPage() {
         projects={projects}
         initialRunning={running}
         initialMemory={initialMemory}
+        initialStarred={starred}
       />
     </main>
   );

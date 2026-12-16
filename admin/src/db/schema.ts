@@ -7,6 +7,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   real,
   serial,
   text,
@@ -680,6 +681,23 @@ export const taskDiscovery = pgTable("task_discovery", {
   lastError: text("last_error"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * The projects someone starred (src/lib/project-stars.ts): listed first, the sidebar folding the rest away. Per person,
+ * by their session's subject ("user:<email>" for Sign in with Genie, "admin" for the shared login), so the phone and the
+ * computer agree.
+ */
+export const projectStars = pgTable(
+  "project_stars",
+  {
+    subject: text("subject").notNull(),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.subject, t.projectId] })],
+);
 
 export type Connection = typeof connections.$inferSelect;
 export type SavedQuery = typeof savedQueries.$inferSelect;

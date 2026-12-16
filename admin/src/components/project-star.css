@@ -1,0 +1,112 @@
+/*
+ * Starred projects (project-star.tsx imports it): the star on a project's sidebar row, in its header, in the Projects
+ * widget, and the sidebar's "N more" row. Its look is here, as named classes built with @apply, not as utilities in
+ * globals.css's sheet: a deploy's build reuses the last build's webpack cache, which has handed back the client
+ * stylesheet of the build before (see agent-team-overlay.css), so utilities seen for the first time can be missing on
+ * the live admin. A stylesheet of its own is compiled when it is new or changed.
+ * @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ */
+@reference "../app/globals.css";
+
+/* The toggle, wherever it is: an outline star, filled amber once starred. */
+.star-toggle {
+  @apply flex shrink-0 items-center justify-center rounded text-muted-foreground transition-[opacity,color] outline-none;
+}
+
+.star-toggle:hover {
+  @apply text-foreground;
+}
+
+.star-toggle:focus-visible {
+  @apply ring-2 ring-ring;
+}
+
+.star-toggle[aria-pressed="true"],
+.star-mark {
+  @apply text-amber-500;
+}
+
+.star-toggle[aria-pressed="true"]:hover {
+  @apply text-amber-600;
+}
+
+.star-toggle[aria-pressed="true"] svg,
+.star-mark svg {
+  fill: currentColor;
+}
+
+/* The context menu's Unstar: the star as it is. */
+svg.star-on {
+  @apply text-amber-500;
+  fill: currentColor;
+}
+
+/* A sidebar row: the link, and the star in the margin to its left (under the Projects heading's icon). The star shows
+   on the row's hover and while the row has the keyboard's focus, always once starred, and faintly where nothing can
+   hover (a phone), so it can be tapped. */
+.star-row {
+  @apply relative;
+}
+
+.star-row-toggle {
+  @apply absolute top-1/2 size-[18px] -translate-y-1/2 opacity-0;
+}
+
+.star-row-toggle svg {
+  @apply size-3;
+}
+
+.star-row:hover .star-row-toggle,
+.star-row:focus-within .star-row-toggle,
+.star-row-toggle[aria-pressed="true"] {
+  @apply opacity-100;
+}
+
+@media (hover: none) {
+  .star-row-toggle:not([aria-pressed="true"]) {
+    @apply opacity-40;
+  }
+}
+
+/* The project's header: beside its name. */
+.star-head-toggle {
+  @apply size-8 hover:bg-accent;
+}
+
+.star-head-toggle svg {
+  @apply size-[18px];
+}
+
+/* A starred project in a list that only shows it (the Projects widget, the /projects page). */
+.star-mark {
+  @apply inline-flex shrink-0 items-center;
+}
+
+.star-mark svg {
+  @apply size-2.5;
+}
+
+/* The sidebar's "N more" row, under the starred projects: unfolds the rest. */
+.star-more {
+  @apply flex w-full items-center gap-2 rounded-md py-0.5 pr-2 text-left text-xs text-muted-foreground transition-colors outline-none;
+}
+
+.star-more:hover {
+  @apply bg-accent/50 text-foreground;
+}
+
+.star-more:focus-visible {
+  @apply ring-2 ring-ring;
+}
+
+.star-more-chevron {
+  @apply size-3 shrink-0 transition-transform;
+}
+
+.star-more[aria-expanded="false"] .star-more-chevron {
+  @apply -rotate-90;
+}
+
+.star-more-running {
+  @apply ml-auto flex shrink-0 items-center gap-1 tabular-nums text-emerald-700 dark:text-emerald-400;
+}
