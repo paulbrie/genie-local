@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { renameAgent } from "@/lib/task-delegate";
 import {
   captureTerminal,
-  renameTerminal,
   resizeTerminal,
   sendKey,
   sendText,
@@ -85,7 +85,7 @@ export async function POST(
 
 const renameSchema = z.object({ name: z.string().min(1).max(31) });
 
-/** Rename a terminal (tmux rename-session). */
+/** Rename a terminal (tmux rename-session), its tickets with it (renameAgent). */
 export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ name: string }> },
@@ -100,7 +100,7 @@ export async function PATCH(
     );
   }
   try {
-    const terminal = await renameTerminal(name, parsed.data.name);
+    const terminal = await renameAgent(name, parsed.data.name);
     return NextResponse.json({ terminal }, { headers: noStore });
   } catch (e) {
     return NextResponse.json(

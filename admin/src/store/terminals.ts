@@ -46,6 +46,8 @@ export function setTerminalStatus(name: string, status: TermStatus) {
  */
 export type SessionTokens = { input: number; output: number; total: number };
 export type LiveTerminal = {
+  /** tmux's session id: the same through a rename (lib/terminal-renames.ts) */
+  id?: string;
   name: string;
   status: TermStatus;
   tokens?: SessionTokens | null; // cumulative session tokens (Claude only)
@@ -140,13 +142,21 @@ export function restoreTerminal(name: string) {
   set({ open: s.open, minimized: s.minimized.filter((n) => n !== name) });
 }
 
+// How many times a renamed session took each name here: the dock keys a window by it (windowKey), so when a name
+// passes to another session (the new Chief of Staff takes it from the former one, in the same poll), the window under
+// that name is a new one attached to its new session, never the old one showing the session that went on elsewhere.
+const generation = new Map<string, number>();
+
+/** The React key of a terminal's window: its name, and a new one each time a renamed session took that name. */
+export const windowKey = (name: string) => `${name}\u0000${generation.get(name) ?? 0}`;
+
 /** Carry a window's dock membership over when its session is renamed. */
 export function renameTerminal(oldName: string, next: string) {
+  generation.set(next, (generation.get(next) ?? 0) + 1);
   const s = dock.getValue();
-  set({
-    open: s.open.map((n) => (n === oldName ? next : n)),
-    minimized: s.minimized.map((n) => (n === oldName ? next : n)),
-  });
+  // (never two windows of one name, whatever order renames come in)
+  const moved = (names: string[]) => names.map((n) => (n === oldName ? next : n)).filter((n, i, all) => all.indexOf(n) === i);
+  set({ open: moved(s.open), minimized: moved(s.minimized) });
 }
 
 /** Drop windows whose tmux session has disappeared. */

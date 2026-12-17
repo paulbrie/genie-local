@@ -253,6 +253,15 @@ export async function delegatedTickets() {
     .orderBy(desc(tasks.assignedAt));
 }
 
+/**
+ * A terminal renamed: its tickets, whatever their status, are the new name's (the card, the claim local-genie checks
+ * by name, "last:"). Their threads stay as written ("Delegated to <the old name>"). How many moved.
+ */
+export async function renameAssignee(from: string, to: string): Promise<number> {
+  const rows = await db.update(tasks).set({ assignee: to }).where(eq(tasks.assignee, from)).returning({ id: tasks.id });
+  return rows.length;
+}
+
 /** Record the delegation on the task and leave a line in its thread (a former agent's claim goes with it). */
 export async function assignTask(
   projectId: number,

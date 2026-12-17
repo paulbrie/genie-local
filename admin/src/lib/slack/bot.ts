@@ -9,7 +9,7 @@ import { db } from "@/db";
 import { projects } from "@/db/schema";
 import { addTask, getProjectIdBySlug, getTask, getTasks, setTaskStatus } from "@/lib/data";
 import { askAboutTerminals } from "@/lib/terminal-qa";
-import { captureTerminal, listTerminals, sendKey, sendText, type Terminal } from "@/lib/terminals";
+import { captureTerminal, listTerminals, onTerminalRenamed, sendKey, sendText, type Terminal } from "@/lib/terminals";
 
 import {
   ACTION_KEY,
@@ -105,6 +105,7 @@ class Bot {
 
   async start() {
     await this.load();
+    onTerminalRenamed((from, to) => this.renamed(from, to));
     const auth = await slackApi<{ user_id: string; team: string }>(this.token, "auth.test");
     this.botUserId = auth.user_id;
     log(`signed in to ${auth.team} as ${auth.user_id}; ${this.allowed.size} allowed user(s)`);
@@ -154,6 +155,31 @@ class Bot {
   private remember(ts: string, channel: string, terminal: string) {
     this.state.threads[ts] = { channel, terminal, at: Date.now() };
     this.save();
+  }
+
+  /** A terminal renamed in this process (onTerminalRenamed): its threads, its mute, what it was seen doing and the thread its next alert goes to follow it. */
+  private renamed(from: string, to: string) {
+    let changed = false;
+    for (const t of Object.values(this.state.threads)) {
+      if (t.terminal !== from) continue;
+      t.terminal = to;
+      changed = true;
+    }
+    if (this.state.muted.includes(from)) {
+      this.state.muted = [...new Set(this.state.muted.map((m) => (m === from ? to : m)))];
+      changed = true;
+    }
+    const mem = this.mem.get(from);
+    if (mem) {
+      this.mem.delete(from);
+      this.mem.set(to, mem);
+    }
+    const follow = this.followUp.get(from);
+    if (follow) {
+      this.followUp.delete(from);
+      this.followUp.set(to, follow);
+    }
+    if (changed) this.save();
   }
 
   private async resolveTargets(): Promise<string[]> {

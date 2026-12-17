@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, gt, isNotNull, like, or } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNotNull, like, or } from "drizzle-orm";
 
 import { db } from "@/db";
 import { taskComments, tasks } from "@/db/schema";
@@ -39,6 +39,22 @@ export async function tickPortalProgress(): Promise<void> {
       .where(and(like(tasks.description, PORTAL_NOTE_LIKE), or(and(eq(tasks.status, "in_progress"), isNotNull(tasks.assignee)), and(eq(tasks.status, "done"), gt(tasks.updatedAt, recent)))));
     if (!rows.length) return;
     const terminals = rows.some((r) => r.status !== "done") ? await listTerminals() : [];
+    // An agent on more than one ticket (the Chief of Staff takes several) has a screen about all of them: the line
+    // then says what state it's in, never what it's doing (that may be another ticket, another project).
+    const holders = rows.filter((r) => r.status !== "done").map((r) => r.assignee!);
+    const shared = new Set(
+      holders.length
+        ? (
+            await db
+              .select({ assignee: tasks.assignee, n: count() })
+              .from(tasks)
+              .where(and(eq(tasks.status, "in_progress"), inArray(tasks.assignee, holders)))
+              .groupBy(tasks.assignee)
+          )
+            .filter((r) => r.n > 1)
+            .map((r) => r.assignee)
+        : [],
+    );
     const now = new Date();
     for (const t of rows) {
       try {
@@ -51,7 +67,7 @@ export async function tickPortalProgress(): Promise<void> {
         let line = PROGRESS_GONE;
         if (term) {
           const cap = await captureTerminal(term.name);
-          line = describeScreen(stripAnsi(cap.content), cap.status) ?? "Working on it";
+          line = describeScreen(shared.has(term.name) ? "" : stripAnsi(cap.content), cap.status) ?? "Working on it";
         }
         const note = await progressNote(t.id);
         if (note) await db.update(taskComments).set({ body: appendProgress(note.body, line, now) }).where(eq(taskComments.id, note.id));

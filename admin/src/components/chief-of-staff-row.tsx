@@ -1,12 +1,13 @@
 "use client";
 
 import { ChevronDown, Crown, MemoryStick } from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 
 import { openAgentTeam } from "@/components/agent-team-overlay";
 import { usePolled } from "@/components/desktop/widget-parts";
 import { fmtTokens, shortBytes, termLabel, TermDot } from "@/components/nav-status";
 import { TerminalContextMenu } from "@/components/terminal-context-menu";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Team } from "@/lib/agent-team";
 import { distinctLabels, formatDuration } from "@/lib/agent-team-layout";
 import { CHIEF_TITLE, chiefState, chiefTeam, familyLabel, footerAgents } from "@/lib/chief-of-staff";
@@ -60,6 +61,36 @@ type TeamAnswer = { team: Team | null; terminal?: { name: string; session: strin
 
 const STATE_WORD: Record<string, string> = { running: "running", quiet: "quiet, nothing written for 5 minutes" };
 
+// Its tooltips (the shared one, not the browser's): at the right of the sidebar, so the rows under it stay in sight;
+// after a short rest, at once from one row to the next (the provider's), on keyboard focus too, never on a touch.
+const TIP_DELAY_MS = 400;
+
+/** How long an agent has been at it: counted on while its tooltip is open (mounted only then), if it's still at work. */
+function Elapsed({ startedAt, durationMs, live }: { startedAt: string | null; durationMs: number | null; live: boolean }) {
+  const start = startedAt ? Date.parse(startedAt) : NaN;
+  const ticking = live && Number.isFinite(start);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!ticking) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [ticking]);
+  return <>{formatDuration(ticking ? Math.max(durationMs ?? 0, now - start) : durationMs)}</>;
+}
+
+/** A tooltip of the group: its trigger is `children`'s element (render prop: no button in a button), told by it. */
+function Tip({ text, children, describe = true }: { text: React.ReactNode; children: React.ReactElement; describe?: boolean }) {
+  const id = useId();
+  return (
+    <Tooltip>
+      <TooltipTrigger render={children} aria-describedby={describe ? id : undefined} />
+      <TooltipContent id={id} role="tooltip" side="right" sideOffset={10} className="cos-tip">
+        {text}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 /**
  * The Chief of Staff's row, first under the sidebar's Terminals whatever it's doing, a fine line under it: a little
  * larger than the others, a crown (the Agents overlay's) where their dot is, its name, tokens and memory as theirs,
@@ -110,99 +141,129 @@ export function ChiefRow({
     : "";
 
   return (
-    <div className="cos-slot">
-      <div className="cos-head">
-        <TerminalContextMenu name={t.name} claude={claude} chief onNavigate={onNavigate}>
-          <button
-            type="button"
-            onClick={onOpen}
-            title={
-              `Open ${t.name}, the ${CHIEF_TITLE} — ${termLabel(t.status)}${t.background ? ` (${t.background})` : ""}` +
-              (t.tokens ? ` · ↑ ${t.tokens.input.toLocaleString()} / ↓ ${t.tokens.output.toLocaleString()} tokens this session` : "") +
-              (t.memBytes ? ` · ${shortBytes(t.memBytes)} in memory` : "")
-            }
-            style={{ paddingLeft: padLeft }}
-            className="cos-row"
-            data-toggle={showToggle ? "" : undefined}
-            data-testid="chief-of-staff-row"
-          >
-            <span className="cos-line">
-              <span className="cos-icon-box">
-                <Crown className="cos-icon" aria-label={CHIEF_TITLE} />
-              </span>
-              <span className="cos-name">{t.name}</span>
-              {tokens > 0 && <span className="cos-num">{fmtTokens(tokens)}</span>}
-              {/* what it and everything it started have in memory (PSS) */}
-              {!!t.memBytes && (
-                <span className="cos-num" data-testid={`terminal-mem-${t.name}`}>
-                  <MemoryStick />
-                  {shortBytes(t.memBytes)}
-                </span>
-              )}
-            </span>
-            <span className="cos-line cos-state" data-status={t.status}>
-              <TermDot status={t.status} />
-              <span className="truncate">{state}</span>
-            </span>
-          </button>
-        </TerminalContextMenu>
-        {/* (beside the row, not in it: a click here folds, it doesn't open the terminal) */}
-        {showToggle && (
-          <button
-            type="button"
-            onClick={() => writeFold(!folded)}
-            aria-expanded={!folded}
-            aria-label={folded ? `Show the ${CHIEF_TITLE}'s agents${atWork ? ` (${atWork} at work)` : ""}` : `Fold the ${CHIEF_TITLE}'s agents away`}
-            title={folded ? `Show its agents${atWork ? ` (${atWork} at work)` : ""}` : "Fold its agents away"}
-            className="cos-fold"
-            data-testid="chief-team-toggle"
-          >
-            {folded && atWork > 0 && <span className="tabular-nums">{atWork}</span>}
-            <ChevronDown className="cos-fold-chevron" aria-hidden />
-          </button>
-        )}
-      </div>
-      {showGroup && team && group && (
-        <div
-          className="cos-team"
-          style={{ marginLeft: pad + 4 }}
-          role="group"
-          aria-label={`The ${CHIEF_TITLE}'s agents at work`}
-          data-testid="chief-team"
-        >
-          {group.shown.map((a, i) => {
-            const kind = a.role === "advisor" ? "Advisor" : "Worker";
-            const model = familyLabel(a.family);
-            const meta = a.state === "quiet" ? "quiet" : a.role === "advisor" ? "advisor" : (model ?? "");
-            return (
-              <button
-                key={a.id}
-                type="button"
-                onClick={() => openAgentTeam({ session: team.session.id, agent: a.id })}
-                title={`${a.title}\n${kind}${model ? ` · ${model}` : ""} · ${STATE_WORD[a.state] ?? a.state} · ${formatDuration(a.durationMs)}. Opens it in the Agents overlay.`}
-                aria-label={`${kind} ${labels[i]}${model ? `, ${model}` : ""}, ${a.state}`}
-                className="cos-agent"
-                data-role={a.role}
-                data-state={a.state}
-              >
-                <span className="cos-agent-glyph" aria-hidden />
-                <span className="cos-agent-title">{labels[i]}</span>
-                {meta && <span className="cos-agent-meta">{meta}</span>}
-              </button>
-            );
-          })}
-          {rest && (
-            <button
-              type="button"
-              onClick={() => openAgentTeam({ session: team.session.id })}
-              title="All its agents, in the Agents overlay"
-              className="cos-agent cos-agent-rest"
+    <TooltipProvider delay={TIP_DELAY_MS} closeDelay={0}>
+      <div className="cos-slot">
+        <div className="cos-head">
+          <TerminalContextMenu name={t.name} claude={claude} chief onNavigate={onNavigate}>
+            <Tip
+              text={
+                <>
+                  <span>{t.name === CHIEF_TITLE ? `Open the ${CHIEF_TITLE}` : `Open ${t.name}, the ${CHIEF_TITLE}`}</span>
+                  <span className="cos-tip-meta">
+                    {[
+                      `${termLabel(t.status)}${t.background ? ` (${t.background})` : ""}`,
+                      t.tokens ? `↑ ${t.tokens.input.toLocaleString()} / ↓ ${t.tokens.output.toLocaleString()} tokens this session` : null,
+                      t.memBytes ? `${shortBytes(t.memBytes)} in memory` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </>
+              }
             >
-              {rest}
-            </button>
+              <button
+                type="button"
+                onClick={onOpen}
+                style={{ paddingLeft: padLeft }}
+                className="cos-row"
+                data-toggle={showToggle ? "" : undefined}
+                data-testid="chief-of-staff-row"
+              >
+                <span className="cos-line">
+                  <span className="cos-icon-box">
+                    <Crown className="cos-icon" aria-label={CHIEF_TITLE} />
+                  </span>
+                  <span className="cos-name">{t.name}</span>
+                  {tokens > 0 && <span className="cos-num">{fmtTokens(tokens)}</span>}
+                  {/* what it and everything it started have in memory (PSS) */}
+                  {!!t.memBytes && (
+                    <span className="cos-num" data-testid={`terminal-mem-${t.name}`}>
+                      <MemoryStick />
+                      {shortBytes(t.memBytes)}
+                    </span>
+                  )}
+                </span>
+                <span className="cos-line cos-state" data-status={t.status}>
+                  <TermDot status={t.status} />
+                  <span className="truncate">{state}</span>
+                </span>
+              </button>
+            </Tip>
+          </TerminalContextMenu>
+          {/* (beside the row, not in it: a click here folds, it doesn't open the terminal; its label says what the tip says) */}
+          {showToggle && (
+            <Tip text={folded ? `Show its agents${atWork ? ` (${atWork} at work)` : ""}` : "Fold its agents away"} describe={false}>
+              <button
+                type="button"
+                onClick={() => writeFold(!folded)}
+                aria-expanded={!folded}
+                aria-label={folded ? `Show the ${CHIEF_TITLE}'s agents${atWork ? ` (${atWork} at work)` : ""}` : `Fold the ${CHIEF_TITLE}'s agents away`}
+                className="cos-fold"
+                data-testid="chief-team-toggle"
+              >
+                {folded && atWork > 0 && <span className="tabular-nums">{atWork}</span>}
+                <ChevronDown className="cos-fold-chevron" aria-hidden />
+              </button>
+            </Tip>
           )}
         </div>
-      )}
-    </div>
+        {showGroup && team && group && (
+          <div
+            className="cos-team"
+            style={{ marginLeft: pad + 4 }}
+            role="group"
+            aria-label={`The ${CHIEF_TITLE}'s agents at work`}
+            data-testid="chief-team"
+          >
+            {group.shown.map((a, i) => {
+              const kind = a.role === "advisor" ? "Advisor" : "Worker";
+              const model = familyLabel(a.family);
+              const meta = a.state === "quiet" ? "quiet" : a.role === "advisor" ? "advisor" : (model ?? "");
+              return (
+                // (its task as text, wrapped and cut at four lines; then the quieter facts, the time counted on while it shows)
+                <Tip
+                  key={a.id}
+                  text={
+                    <>
+                      <span className="cos-tip-task">{a.title}</span>
+                      <span className="cos-tip-meta">
+                        {kind}
+                        {model ? ` · ${model}` : ""} · {STATE_WORD[a.state] ?? a.state} ·{" "}
+                        <Elapsed startedAt={a.startedAt} durationMs={a.durationMs} live={a.state === "running" || a.state === "quiet"} />
+                      </span>
+                      <span className="cos-tip-meta">Opens it in the Agents overlay</span>
+                    </>
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={() => openAgentTeam({ session: team.session.id, agent: a.id })}
+                    aria-label={`${kind} ${labels[i]}${model ? `, ${model}` : ""}, ${a.state}`}
+                    className="cos-agent"
+                    data-role={a.role}
+                    data-state={a.state}
+                  >
+                    <span className="cos-agent-glyph" aria-hidden />
+                    <span className="cos-agent-title">{labels[i]}</span>
+                    {meta && <span className="cos-agent-meta">{meta}</span>}
+                  </button>
+                </Tip>
+              );
+            })}
+            {rest && (
+              <Tip text="All its agents, in the Agents overlay">
+                <button
+                  type="button"
+                  onClick={() => openAgentTeam({ session: team.session.id })}
+                  className="cos-agent cos-agent-rest"
+                >
+                  {rest}
+                </button>
+              </Tip>
+            )}
+          </div>
+        )}
+      </div>
+    </TooltipProvider>
   );
 }

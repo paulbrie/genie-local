@@ -3,7 +3,7 @@
 import { Crown, SquareTerminal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { killSession } from "@/components/terminal-dock";
+import { carryRename, killSession, refreshTerminals } from "@/components/terminal-dock";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -19,15 +19,39 @@ import { confirmDialog } from "@/lib/ask";
 
 /**
  * Make `name` the Chief of Staff (`on`; the one before stops being it) or take it off (lib/chief-of-staff.ts): kept on
- * its tmux session, for every browser. The lists show it at once; false (and a toast) when the server refused.
+ * its tmux session, for every browser. Made it, it's renamed "Chief of Staff" (the one called so before gets its own
+ * name back first), taken off, it gets its own name back; their tickets follow on the server, their windows here
+ * (carryRename), other tabs at their next poll. The lists show it at once; false (and a toast) when the server
+ * refused. A step refused after others were done is said, and what was done shows.
  */
 export async function setChiefOfStaff(name: string, on: boolean): Promise<boolean> {
   try {
     const res = await fetch(`${BASE_PATH}/api/terminals/${encodeURIComponent(name)}/chief`, { method: on ? "PUT" : "DELETE" });
-    const json = (await res.json().catch(() => ({}))) as { chief?: string | null; error?: string };
+    const json = (await res.json().catch(() => ({}))) as {
+      chief?: string | null;
+      renamed?: { from: string; to: string }[];
+      error?: string | null;
+    };
     if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
     const chief = json.chief ?? null;
-    setLiveTerminals(chiefFirst(liveTerminals.getValue().map((t) => ({ ...t, chief: t.name === chief })), (t) => t.chief));
+    const renamed = json.renamed ?? [];
+    let list = liveTerminals.getValue();
+    for (const { from, to } of renamed) {
+      carryRename(from, to);
+      list = list.map((t) => (t.name === from ? { ...t, name: to } : t));
+    }
+    setLiveTerminals(chiefFirst(list.map((t) => ({ ...t, chief: t.name === chief })), (t) => t.chief));
+    void refreshTerminals();
+    const mine = renamed.find((r) => r.from === name)?.to;
+    const others = renamed.filter((r) => r.from !== name && r.to !== name);
+    const said = [
+      on
+        ? `"${name}" is the ${CHIEF_TITLE} now${mine ? `, renamed "${mine}"` : ""}`
+        : `"${name}" is no longer the ${CHIEF_TITLE}${mine ? `, "${mine}" again` : ""}`,
+      ...others.map((r) => `the terminal called "${r.from}" is "${r.to}" now`),
+    ].filter(Boolean);
+    if (json.error) toast.warning(`${said.join("; ")}. But ${json.error}`);
+    else toast.success(said.join("; "));
     return true;
   } catch (e) {
     toast.error(`Couldn't ${on ? `make ${name} the ${CHIEF_TITLE}` : `take ${name} off as ${CHIEF_TITLE}`}: ${(e as Error).message}`);
@@ -79,8 +103,8 @@ export function TerminalContextMenu({
           onClick={() => void setChiefOfStaff(name, !chief)}
           title={
             chief
-              ? "It stops coming first and having a row of its own"
-              : "First in every list of terminals, with a row of its own in the sidebar; one at a time"
+              ? "It stops coming first and having a row of its own, and gets back the name it had before if that's free"
+              : `Renamed "${CHIEF_TITLE}" (the one called so before gets its own name back), first in every list of terminals, with a row of its own in the sidebar; it takes tickets whatever it's doing; one at a time`
           }
         >
           <Crown /> {chief ? `Remove as ${CHIEF_TITLE}` : `Set as ${CHIEF_TITLE}`}

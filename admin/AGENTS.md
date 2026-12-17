@@ -371,6 +371,19 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   ticket's thread saying its place (`batchNote`: "2 of 3, in order #10, #12, #15"); or each ticket gets a new agent of
   its own (`delegateToNewAgentAction`, one by one; the dialog lists the outcomes). The lock and planning checks are
   those of one ticket, per ticket; the agent given several moves them to in_progress one at a time.
+- **Who may be given a ticket** (`delegateRule` in `delegate-options.ts`, pure and tested; the ticket menu's Delegate
+  to, the drawer's, the dialog's and both actions ask it, so the server refuses what the menu greys out): a Claude
+  terminal, not on another ticket still in progress (one ticket, one context: a second brief landing mid-task mixes
+  two tasks), not at a prompt (typed text could answer it), and idle for a /clear, a /model or an /effort. **The Chief
+  of Staff takes a ticket whatever it's doing and however many it holds**: working, its brief waits in Claude's queue
+  for the end of its turn; the menu says what it's on ("on #955 · armata · takes more"), its brief says the ticket
+  comes on top of those, not in their place (`alongsideLine`), and each keeps its status, claim and assignee. It is
+  never sent /model or /effort (its own are kept, the toast says so), and never a /clear while it works or holds
+  another ticket ("keeps its context"). At a prompt, nobody is sent anything, it neither. Sending is one at a time
+  per terminal (`inTurn` in task-delegate.ts: a /clear, a tune and the brief of one delegation never interleave with
+  another's), and `typeBrief` looks at the pane before typing and again before the Enter: a prompt there, it types
+  nothing (or, one come up in between, leaves the text in the input, not sent) and says so; the ticket stays as it
+  was. With several in progress, the portal's progress line says only its state, never its screen's words.
 - **Report a bug or idea** (an icon always in the top bar, `FeedbackButton`, beside Search; the Spiridush menu; ⌘K; `src/components/feedback-dialog.tsx`, opened through
   `feedbackDialog` in `src/store/ui.ts`, mounted once in `app/layout.tsx`): a kind, a title and the details from
   whoever is signed in go to `POST /api/feedback`, which files them in Genie's tracker for this server
@@ -463,7 +476,14 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   is, "0" taken off), which tmux keeps through a rename; no mark anywhere, the terminal named "Chief of Staff" is it
   unless taken off. No table: the server's tmux is the record, so every browser agrees. A terminal's right-click
   (`TerminalContextMenu`, wherever it's used) has Set as / Remove as Chief of Staff, `PUT|DELETE
-  /api/terminals/[name]/chief` (`setChief` in terminals.ts unsets any other "1"). `listTerminals` puts it first;
+  /api/terminals/[name]/chief` (`setChiefOfStaff` in task-delegate.ts, one at a time, carrying out `chiefPlan`'s
+  steps). Set as also renames it "Chief of Staff", keeping the name it had in `@spiridus-chief-was`; one called so
+  before (the former, or one named so by hand) first gets its own name back, else a free one ("former Chief of
+  Staff", `freeName`), its tickets with it. It is marked before it's renamed and any other mark is taken off, so
+  there's never two; a rename refused (a name tmux won't take) leaves it the Chief of Staff under its own name, and
+  the answer says what was done and what wasn't. Remove as gives the name it had back when that's free, else keeps
+  this one, and marks it "0" (so one named so by hand is no longer it). It takes tickets whatever it's doing (above,
+  `delegateRule`). Only the admin's `admin-…` terminals can be it. `listTerminals` puts it first;
   lists that sort again (Home's Terminals widget, a ticket's Delegate to, ⌘K's ranking, the phone's switcher, the
   extension's picker) keep it first (`chiefFirst`), with a crown (`ChiefMark`). The sidebar gives it a row of its
   own at the top of Terminals whatever it's doing (`chief-of-staff-row.tsx`, its look in `chief-of-staff.css`): its
@@ -472,7 +492,20 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   finished"; a click opens the overlay on that agent). No terminal is recorded as its worker (a ticket's `assignee`
   says who got it, not who gave it), so none is grouped there. The group folds (`admin.sidebar.chiefTeam`, the count
   at work on the toggle); it asks `GET /api/claude/team?terminal=<name>&strict=1` (never `story=1`) only while the
-  list is on screen, the tab visible and the group open, every 15 s while agents run, else 45 s.
+  list is on screen, the tab visible and the group open, every 15 s while agents run, else 45 s. Its row, its fold
+  and its agents explain themselves in the shared tooltip (`ui/tooltip.tsx`, no `title`), at the sidebar's right,
+  after a short rest and then at once from row to row, on keyboard focus too, described to screen readers: an agent's
+  task (plain text, four lines at most), then kind, model, state and the time counted on while it shows.
+- **Renaming a terminal** (its window's title, `PATCH /api/terminals/[name]`, and becoming or leaving the Chief of
+  Staff) goes through `renameAgent` in task-delegate.ts: tmux, then the tickets (`renameAssignee`: every ticket whose
+  `assignee` is the old name, so their cards, claims and "last:" follow; put back if that fails; a comment saying
+  "Delegated to <old name>" stays as written), then `onTerminalRenamed`'s listeners (the Slack bot's threads, mutes and
+  alerts). The browser knows a session by its tmux id (`#{session_id}`, `id` on each terminal), so a rename seen in a
+  poll (`renamedSince` in `terminal-renames.ts`, tested: the freed name first, a swap through a third) carries its
+  window, dock, place, size, font and colour (`carryRename` in terminal-dock.tsx), whoever did it; a window keyed by
+  name gets a new generation when its name passes to another session (`windowKey`), so it reconnects to the right
+  one. The cockpit pane and the local-genie MCP ask tmux their terminal's name each time; a Claude whose MCP is from
+  before this change keeps its first name for claims it takes until it restarts.
 - **Slack bot** (`src/lib/slack/`, docs in `docs/slack.md`). Runs in the prod
   process only, started by `src/instrumentation.ts` (`SLACK_ON_DEV=1` runs it on
   dev). It uses Socket Mode over `ws` with `fetch` for the Web API, no Slack SDK

@@ -41,6 +41,7 @@ import {
 } from "@/lib/term-geometry";
 import { useIsMobile } from "@/lib/use-is-mobile";
 import { formatBytes } from "@/lib/format";
+import { type Named, renamedSince } from "@/lib/terminal-renames";
 import { useSpeechInput } from "@/lib/use-speech-input";
 import {
   closeTerminal,
@@ -54,6 +55,7 @@ import {
   setLiveTerminals,
   setTerminalStatus,
   type TermStatus,
+  windowKey,
 } from "@/store/terminals";
 import {
   type ConnState,
@@ -154,6 +156,15 @@ function saveFontSize(name: string, cls: FontSizeCls) {
     /* ignore */
   }
 }
+function moveFont(oldName: string, next: string) {
+  try {
+    const raw = localStorage.getItem(fontKey(oldName));
+    if (raw) localStorage.setItem(fontKey(next), raw);
+    localStorage.removeItem(fontKey(oldName));
+  } catch {
+    /* ignore */
+  }
+}
 function fontLabel(cls: FontSizeCls): string {
   return FONT_SIZES.find((f) => f.cls === cls)?.label ?? "Small";
 }
@@ -245,6 +256,30 @@ export async function killSession(name: string): Promise<boolean> {
   }
 }
 
+// The list the last poll got: the next one tells from it what was renamed meanwhile, here or anywhere (by the session's
+// id, terminal-renames.ts), so those windows follow their terminal instead of closing as gone.
+let seen: Named[] = [];
+// Renames carried here: a poll's answer asked for before one was carried is from before it, and is asked for again.
+let carried = 0;
+
+/**
+ * Carry what this browser keeps under a terminal's name to its new one: its window (open or minimized, so it
+ * reconnects under the new name), place and size, bar colour and font size. The last poll's list is renamed too, so
+ * the next poll doesn't carry it again (in a chain, "B" → "C" then "A" → "B", the second time would take A's for C's).
+ */
+export function carryRename(oldName: string, next: string) {
+  const color = loadBarColor(oldName);
+  if (color) {
+    saveBarColor(next, color);
+    saveBarColor(oldName, null);
+  }
+  moveGeom(oldName, next);
+  moveFont(oldName, next);
+  renameTerminal(oldName, next);
+  seen = seen.map((t) => (t.name === oldName ? { ...t, name: next } : t));
+  carried++;
+}
+
 /** Rename the tmux session, carrying window/dock state to the new name. */
 async function renameSession(oldName: string, next: string): Promise<boolean> {
   const to = next.trim();
@@ -257,14 +292,78 @@ async function renameSession(oldName: string, next: string): Promise<boolean> {
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error ?? "failed to rename");
-    saveBarColor(to, loadBarColor(oldName)); // carry bar colour over
-    moveGeom(oldName, to); // and position + size
-    renameTerminal(oldName, to);
+    carryRename(oldName, to);
     toast.success(`Renamed to "${to}"`);
     return true;
   } catch (e) {
     toast.error((e as Error).message);
     return false;
+  }
+}
+
+let polling = false;
+let pollAgain = false;
+
+/**
+ * Ask for the live sessions now (the dock does every 5 s): renames carried over, windows whose session vanished
+ * dropped (killed from another tab or the CLI), the live list and statuses set. A call while one runs runs once more
+ * after it, so a change made here (Set as Chief of Staff) is never overwritten by an answer from before it.
+ */
+export async function refreshTerminals(): Promise<void> {
+  if (polling) {
+    pollAgain = true;
+    return;
+  }
+  polling = true;
+  try {
+    do {
+      pollAgain = false;
+      await pollTerminals();
+    } while (pollAgain);
+  } finally {
+    polling = false;
+  }
+}
+
+async function pollTerminals() {
+  try {
+    const asked = carried;
+    const res = await fetch(API, { cache: "no-store" });
+    const json = await res.json();
+    if (!res.ok) return;
+    // (a rename carried here meanwhile: this answer may name the terminals as they were, and would undo it)
+    if (asked !== carried) {
+      pollAgain = true;
+      return;
+    }
+    const list: {
+      id?: string;
+      name: string;
+      status?: TermStatus;
+      background?: string | null;
+      tokens?: TokenMeter | null;
+      memBytes?: number;
+      chief?: boolean;
+    }[] = json.terminals ?? [];
+    for (const [from, to] of renamedSince(seen, list)) carryRename(from, to);
+    seen = list.map((t) => ({ id: t.id, name: t.name }));
+    reconcileTerminals(list.map((t) => t.name));
+    for (const t of list) {
+      if (t.status) setTerminalStatus(t.name, t.status);
+    }
+    setLiveTerminals(
+      list.map((t) => ({
+        id: t.id,
+        name: t.name,
+        status: t.status ?? "idle",
+        tokens: t.tokens ?? null,
+        background: t.background ?? null,
+        memBytes: t.memBytes ?? 0,
+        chief: !!t.chief,
+      })),
+    );
+  } catch {
+    /* transient */
   }
 }
 
@@ -295,48 +394,11 @@ export function TerminalDock() {
     hydrateDock();
   }, []);
 
-  // Poll the live session list to drop windows whose tmux session vanished
-  // (e.g. killed from another tab or the CLI).
+  // Poll the live session list (refreshTerminals): renames followed, windows whose tmux session vanished dropped.
   useEffect(() => {
-    let active = true;
-    const tick = async () => {
-      try {
-        const res = await fetch(API, { cache: "no-store" });
-        const json = await res.json();
-        if (active && res.ok) {
-          const list: {
-            name: string;
-            status?: TermStatus;
-            background?: string | null;
-            tokens?: TokenMeter | null;
-            memBytes?: number;
-            chief?: boolean;
-          }[] = json.terminals ?? [];
-          reconcileTerminals(list.map((t) => t.name));
-          for (const t of list) {
-            if (t.status) setTerminalStatus(t.name, t.status);
-          }
-          setLiveTerminals(
-            list.map((t) => ({
-              name: t.name,
-              status: t.status ?? "idle",
-              tokens: t.tokens ?? null,
-              background: t.background ?? null,
-              memBytes: t.memBytes ?? 0,
-              chief: !!t.chief,
-            })),
-          );
-        }
-      } catch {
-        /* transient */
-      }
-    };
-    void tick();
-    const id = setInterval(tick, 5000);
-    return () => {
-      active = false;
-      clearInterval(id);
-    };
+    void refreshTerminals();
+    const id = setInterval(() => void refreshTerminals(), 5000);
+    return () => clearInterval(id);
   }, []);
 
   // The login screen renders without app chrome.
@@ -351,7 +413,7 @@ export function TerminalDock() {
     if (!active) return null;
     return (
       <MobileTerminalSheet
-        key={active}
+        key={windowKey(active)}
         name={active}
         openNames={visible}
         onClose={() => closeTerminal(active)}
@@ -368,7 +430,7 @@ export function TerminalDock() {
     <>
       {open.map((name, i) => (
         <TerminalWindow
-          key={name}
+          key={windowKey(name)}
           name={name}
           index={i}
           minimized={minimized.includes(name)}

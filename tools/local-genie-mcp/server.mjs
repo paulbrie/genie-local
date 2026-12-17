@@ -64,17 +64,20 @@ const STATUSES = ["open", "in_progress", "done"];
 /**
  * The admin terminal this MCP server runs in ("admin-Ramona" → "Ramona"), from
  * the tmux pane Claude was started in; null outside the admin's terminals.
- * Used to record who works a ticket the agent picked up by itself.
+ * Used to record who works a ticket the agent picked up by itself. Asked each
+ * time, not kept: a terminal can be renamed while it runs (made the Chief of
+ * Staff, it's renamed so), and its tickets are renamed with it; the last answer
+ * stands in should tmux not answer.
  */
-let terminalName;
+let lastName = null;
 function myTerminal() {
-  if (terminalName !== undefined) return Promise.resolve(terminalName);
   const pane = process.env.TMUX_PANE;
-  if (!pane) return Promise.resolve((terminalName = null));
+  if (!pane) return Promise.resolve(null);
   return new Promise((resolve) =>
     execFile("tmux", ["display", "-p", "-t", pane, "#{session_name}"], { timeout: 3000 }, (err, out) => {
-      const s = err ? "" : String(out).trim();
-      resolve((terminalName = s.startsWith("admin-") ? s.slice("admin-".length) : null));
+      if (err) return resolve(lastName);
+      const s = String(out).trim();
+      resolve((lastName = s.startsWith("admin-") ? s.slice("admin-".length) : null));
     }),
   );
 }

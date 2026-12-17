@@ -1,7 +1,8 @@
 // Pure (tested): how a delegated agent works, as picked in a task's right-click menu (task-board.tsx): its model and
 // how hard it thinks. A new agent starts with them (`claude --model … --effort …`, its session only); an agent already
 // running gets `/model` and `/effort` before its brief (task-delegate.ts), which Claude also saves as the default for
-// every new session, so the default the user's settings held is put back (restoreDefaults).
+// every new session, so the default the user's settings held is put back (restoreDefaults). And which live terminal
+// may take a ticket now (delegateRule): the Chief of Staff whatever it's doing.
 
 /** Claude Code's model families, by their aliases (the CLI resolves each to its latest). */
 export const MODELS = ["fable", "opus", "sonnet", "haiku"] as const;
@@ -34,6 +35,71 @@ export function delegationLine(
   return `Delegated to ${assignee}${how.length ? ` (${how.join(", ")})` : ""}${o.note ? `: ${o.note}` : ""}`;
 }
 
+/** A ticket as the delegation pickers mention it: what an agent is on, what it had last. */
+export type TicketRef = { id: number; title: string; status: string; project: string };
+
+/** What delegateRule says of a live terminal for some tickets. */
+export type DelegateVerdict = {
+  /** why it isn't offered, short (the menus); null: it is */
+  why: string | null;
+  /** the same as a sentence, which the server answers with */
+  reason: string | null;
+  /** a fact said beside one that is offered: the Chief of Staff's "on #955 · armata · takes more" */
+  note: string | null;
+  /** its /model and /effort go before the brief */
+  tune: boolean;
+  /** a model or an effort was asked for and it keeps its own (the Chief of Staff) */
+  kept: boolean;
+};
+
+/**
+ * Whether a live terminal can be given tickets `ids` now, and how: a ticket's Delegate to and Delegate with clear
+ * context, the drawer's list, Delegate N…, and the actions behind them, which refuse what this refuses (the typing
+ * itself checks again: task-delegate.ts). An agent on another ticket in progress isn't given more: one task in its
+ * context at a time, and its brief would land in the middle of that work. The Chief of Staff is: it delegates, so it
+ * holds several, and whatever it's doing (working, background work) its brief waits its turn in Claude's queue; only
+ * a /clear is refused while it holds another one (it would lose that work), and it keeps its own model and effort
+ * (typed into it at work they'd land mid-task, and its model is its, not one ticket's). Nobody's brief goes into a
+ * prompt (a permission, a choice): typed text could answer it.
+ */
+export function delegateRule(
+  target: { name: string; status: string; chief: boolean; holding: readonly TicketRef[] },
+  ids: readonly number[],
+  ask: { fresh?: boolean; tune?: boolean } = {},
+): DelegateVerdict {
+  const { name, status, chief } = target;
+  const others = target.holding.filter((t) => t.status === "in_progress" && !ids.includes(t.id));
+  const first = others[0];
+  const on = first ? `#${first.id}${others.length > 1 ? ` +${others.length - 1}` : ""} · ${first.project}` : null;
+  const onWords = first ? `#${first.id} (${first.project})${others.length > 1 ? ` and ${others.length - 1} more` : ""}` : "";
+  const no = (why: string, reason: string): DelegateVerdict => ({ why, reason, note: null, tune: false, kept: false });
+  if (!status.startsWith("claude-")) return no("not Claude", `"${name}" isn't running Claude`);
+  if (on && !chief) return no(`on ${on}`, `${name} is on ${onWords}, still in progress: pick a free agent`);
+  if (on && ask.fresh) {
+    return no(`on ${on} · keeps its context`, `${name} is on ${onWords}, still in progress: a /clear would lose that work. Send it without one`);
+  }
+  if (status === "claude-input") return no("at a prompt", `"${name}" is waiting on a prompt (permission or choice); answer it first`);
+  // (a /clear, and another agent's /model and /effort, go into an idle Claude only: at work it would take them mid-task)
+  if ((ask.fresh || (ask.tune && !chief)) && status !== "claude-idle") {
+    const what = ask.fresh ? "its context can only be cleared" : "its model and effort can only be set";
+    return status === "claude-working"
+      ? no("working", `"${name}" is working: ${what} when it's idle`)
+      : no("background work", `"${name}" has work running in the background: ${what} when it's idle`);
+  }
+  return { why: null, reason: null, note: chief && on ? `on ${on} · takes more` : null, tune: !!ask.tune && !chief, kept: !!ask.tune && chief };
+}
+
+/**
+ * What the brief adds for an agent that holds other tickets (the Chief of Staff): this one comes on top of them, and
+ * they stay its own. null when it holds none.
+ */
+export function alongsideLine(others: readonly TicketRef[]): string | null {
+  if (!others.length) return null;
+  const refs = others.map((t) => `#${t.id} ("${t.title.replace(/\s+/g, " ").trim()}", ${t.project})`);
+  const list = refs.length > 1 ? `${refs.slice(0, -1).join(", ")} and ${refs[refs.length - 1]}` : refs[0];
+  return `It comes on top of what you're on, ${list}, not in its place: keep ${others.length > 1 ? "those" : "that one"} going, don't release or close ${others.length > 1 ? "them" : "it"} for this.`;
+}
+
 /** "#10, #12 and #15". */
 const idList = (ids: number[]) => {
   const refs = ids.map((id) => `#${id}`);
@@ -45,13 +111,21 @@ const idList = (ids: number[]) => {
  * order given (the board's "Delegate N…" on a selection, one agent for all). One line, as delegateBrief: tmux
  * submits at every newline. Each ticket is read through the local-genie MCP, as for one.
  */
-export function delegateManyBrief(slug: string, tasks: { id: number; title: string }[], note: string | null): string {
+export function delegateManyBrief(
+  slug: string,
+  tasks: { id: number; title: string }[],
+  note: string | null,
+  /** the tickets it's on already (the Chief of Staff): alongsideLine */
+  others: readonly TicketRef[] = [],
+): string {
   const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
   const order = tasks.map((t, i) => `${i + 1}) #${t.id} "${oneLine(t.title)}"`).join(", ");
   const parts = [
     `Tickets ${idList(tasks.map((t) => t.id))} of project "${slug}" are assigned to you, to do one after the other, in this order: ${order}.`,
     `For each in turn: read it with the local-genie MCP (list_tasks (project "${slug}"), list_task_comments and list_task_attachments (its id)), move it to in_progress when you start it (set_task_status), comment on the ticket with questions and progress (add_task_comment), and when it's finished set it to done with the commit sha; then go on to the next.`,
   ];
+  const along = alongsideLine(others);
+  if (along) parts.push(along.replace("It comes", "They come"));
   if (note) parts.push(`Note: ${oneLine(note)}`);
   return parts.join(" ");
 }

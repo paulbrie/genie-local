@@ -267,7 +267,7 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
 
 /** The real cockpit: reads the box every 2 s (the slower parts less often) and draws. */
 export async function runCockpit(terminal: string) {
-  const session = `admin-${terminal}`;
+  let session = `admin-${terminal}`;
   const sampler = createSampler();
   let data = emptyCockpit(terminal);
   let slow = { at: 0, ticket: null as Ticket | null, more: 0, delegation: null as string | null, review: "", tokens: null as number | null };
@@ -284,6 +284,14 @@ export async function runCockpit(terminal: string) {
 
   async function refresh() {
     const all = await panes();
+    // Its terminal renamed since it started (made the Chief of Staff, say): its own pane says what it's called now.
+    const own = all.find((p) => p.id === process.env.TMUX_PANE);
+    if (own && own.session !== session) {
+      session = own.session;
+      terminal = own.terminal;
+      slow.at = 0;
+      pane.at = 0;
+    }
     const main = all.find((p) => p.session === session && p.main);
     const snap = sampler.sample(paneRoots(all));
     const now = Date.now();

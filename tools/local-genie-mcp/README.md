@@ -57,6 +57,7 @@ may claim it. Where the project is set to one ticket at a time (`projects.one_at
 `claim_task` and `set_task_status in_progress` are also refused while another of its tickets is in progress and held, by
 anyone, the caller included (`lockingTask`): the answer names that ticket. Claims are taken with a conditional update (the assignee must still be the one read), so of two agents
 racing for a task one gets it. The admin's Tasks tab shows a running lease on the card; delegating a task there
-drops a former agent's lease.
+drops a former agent's lease. The terminal's name is asked of tmux at each call, not kept: a terminal renamed
+(made the Chief of Staff, say) has its tickets renamed by the admin, and goes on claiming under its new name.
 
 Reinstall deps if `node_modules` is missing: `cd /opt/project/tools/local-genie-mcp && npm install`.

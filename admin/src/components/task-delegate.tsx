@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Task } from "@/db/schema";
+import { delegateRule } from "@/lib/delegate-options";
 import { formatRelativeTime } from "@/lib/format";
 import type { DelegateTarget } from "@/lib/task-delegate";
 import { liveTerminals, openTerminal } from "@/store/terminals";
@@ -132,13 +133,16 @@ export function TaskDelegate({ slug, task }: { slug: string; task: Task }) {
             {targets.map((t) => {
               const state = STATE[t.status] ?? { label: t.status, color: "bg-muted-foreground" };
               const selected = picked === t.name;
+              // (one on another ticket isn't offered, the Chief of Staff is: delegateRule)
+              const { why, reason, note } = delegateRule(t, [task.id]);
               return (
                 <li key={t.name}>
                   <button
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    disabled={!t.canSend || (!!t.busyWith && t.busyWith.id !== task.id)}
+                    disabled={!!why}
+                    title={reason ?? undefined}
                     onClick={() => setPicked(t.name)}
                     className={`flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                       selected ? "bg-primary/10" : "hover:bg-muted/60"
@@ -161,9 +165,9 @@ export function TaskDelegate({ slug, task }: { slug: string; task: Task }) {
                         )}
                       </span>
                       <span className="block truncate text-[11px] text-muted-foreground">
-                        {t.busyWith && t.busyWith.id !== task.id
-                          ? `on #${t.busyWith.id} · ${t.busyWith.project} (in progress): not offered`
-                          : `${state.label} · ${t.cwd.replace(/^\/opt\/project\/projects\//, "")}`}
+                        {why
+                          ? `${why}: not offered`
+                          : `${note ? `${note} · ` : ""}${state.label} · ${t.cwd.replace(/^\/opt\/project\/projects\//, "")}`}
                       </span>
                       <span className="block">
                         <LastTicket last={t.last} />

@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import type { Task } from "@/db/schema";
 import { CHIEF_TITLE } from "@/lib/chief-of-staff";
-import { EFFORT_LABEL, EFFORTS, isEffort, isModel, MODEL_LABEL, MODELS, type Effort, type Model } from "@/lib/delegate-options";
+import { delegateRule, EFFORT_LABEL, EFFORTS, isEffort, isModel, MODEL_LABEL, MODELS, type Effort, type Model } from "@/lib/delegate-options";
 import type { DelegateTarget } from "@/lib/task-delegate";
 
 /** The model and effort picked for a delegation (a ticket's menu, this dialog): kept for the next one; null leaves the agent's own. */
@@ -110,24 +110,11 @@ export function DelegateManyDialog({
       return next;
     });
 
-  // An agent on another in-progress ticket, or at a prompt (or, with a /clear, a /model or an /effort first, not idle), isn't offered.
-  const idleOnly = fresh || model !== null || effort !== null;
-  const why = (t: DelegateTarget): string | null =>
-    t.busyWith && !order.includes(t.busyWith.id)
-      ? `on #${t.busyWith.id} · ${t.busyWith.project}`
-      : idleOnly
-        ? t.status === "claude-working"
-          ? "working"
-          : t.status === "claude-input"
-            ? "at a prompt"
-            : t.status === "claude-background"
-              ? "background work"
-              : null
-        : t.canSend
-          ? null
-          : "at a prompt";
+  // An agent on another in-progress ticket, or at a prompt (or, with a /clear, a /model or an /effort first, not idle),
+  // isn't offered; the Chief of Staff is, whatever it's doing (delegateRule).
+  const verdict = (t: DelegateTarget) => delegateRule(t, order, { fresh, tune: model !== null || effort !== null });
   const chosen = agent === "new" ? null : (targets?.find((t) => t.name === agent) ?? null);
-  const blocked = mode === "one" && (agent === "new" ? newExists : !chosen || !!why(chosen));
+  const blocked = mode === "one" && (agent === "new" ? newExists : !chosen || !!verdict(chosen).why);
 
   async function start() {
     if (!ordered.length) return;
@@ -144,8 +131,8 @@ export function DelegateManyDialog({
           agent === "new"
             ? `${res.name} started on ${ordered.length} tickets, #${first.id} first: it's in Terminals`
             : res.queued
-              ? `Brief queued in ${res.name}: it starts on #${first.id} after its current turn`
-              : `${ordered.length} tickets delegated to ${res.name}, #${first.id} first`,
+              ? `Brief queued in ${res.name}: it starts on #${first.id} after its current turn${res.kept ? ", its own model and effort kept" : ""}`
+              : `${ordered.length} tickets delegated to ${res.name}, #${first.id} first${res.kept ? ", its own model and effort kept" : ""}`,
         );
         onDone();
         return;
@@ -243,13 +230,13 @@ export function DelegateManyDialog({
                   {newExists ? " (exists)" : ""}
                 </option>
                 {targets?.map((t) => {
-                  const reason = why(t);
+                  const { why, note } = verdict(t);
                   return (
-                    <option key={t.name} value={t.name} disabled={!!reason}>
+                    <option key={t.name} value={t.name} disabled={!!why}>
                       {t.name}
-                      {t.chief ? ` · ${CHIEF_TITLE}` : ""}
+                      {t.chief && t.name !== CHIEF_TITLE ? ` · ${CHIEF_TITLE}` : ""}
                       {t.inProject ? " · this project" : ""}
-                      {reason ? ` · ${reason}` : ""}
+                      {why || note ? ` · ${why ?? note}` : ""}
                     </option>
                   );
                 })}
@@ -258,6 +245,12 @@ export function DelegateManyDialog({
                 <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   {claudeGlyphState(chosen.status) && <ClaudeGlyph state={claudeGlyphState(chosen.status)!} />}
                   {chosen.last ? `last on #${chosen.last.id} · ${chosen.last.title}` : "no ticket yet"}
+                </span>
+              )}
+              {/* (why the one picked can't take them now, or what the Chief of Staff keeps) */}
+              {chosen && (verdict(chosen).reason || verdict(chosen).kept) && (
+                <span className="text-xs text-muted-foreground" data-testid="delegate-many-why">
+                  {verdict(chosen).reason ?? `The ${CHIEF_TITLE} keeps its own model and effort.`}
                 </span>
               )}
             </label>

@@ -53,7 +53,6 @@ import {
   commentFileCount,
   commentFilePaths,
   taskInProject,
-  delegatedTickets,
   getTask,
   assignTask,
   getAppRunTarget,
@@ -117,12 +116,24 @@ import {
   clearContext,
   commentBrief,
   delegateBrief,
+  delegateTarget,
   delegateTargets,
+  inTurn,
   sendBrief,
   tuneAgent,
+  typeBrief,
   type DelegateTarget,
 } from "@/lib/task-delegate";
-import { batchNote, delegateManyBrief, EFFORTS, MODELS, type Effort, type Model } from "@/lib/delegate-options";
+import {
+  batchNote,
+  delegateManyBrief,
+  delegateRule,
+  EFFORTS,
+  MODELS,
+  type Effort,
+  type Model,
+  type TicketRef,
+} from "@/lib/delegate-options";
 import {
   removeAttachmentFile,
   removeTaskAttachmentDir,
@@ -365,7 +376,7 @@ export async function delegateTaskAction(
   effort: Effort | null = null,
   /** the model it works with (`/model`, before the brief); null: as it is */
   model: Model | null = null,
-): Promise<{ ok: true; queued: boolean } | { ok: false; error: string }> {
+): Promise<{ ok: true; queued: boolean; kept: boolean } | { ok: false; error: string }> {
   await requireAdmin();
   const id = await requireProjectId(slug);
   const task = await getTask(id, z.number().int().positive().parse(taskId));
@@ -374,28 +385,33 @@ export async function delegateTaskAction(
   const trimmedNote = z.string().max(2000).parse(note ?? "").trim() || null;
   const level = z.enum(EFFORTS).nullable().parse(effort);
   const family = z.enum(MODELS).nullable().parse(model);
-  // One in-progress ticket per agent: one already on another isn't given this one.
-  const busy = (await delegatedTickets()).find(
-    (x) => x.assignee === name && x.status === "in_progress" && x.id !== task.id,
-  );
-  if (busy) {
-    return { ok: false, error: `${name} is on #${busy.id} (${busy.project}), still in progress: pick a free agent` };
-  }
+  const fresh = z.boolean().parse(freshContext);
+  // Who takes it now (delegateRule): an agent already on another ticket isn't given this one, the Chief of Staff is,
+  // whatever it's doing; nobody at a prompt.
+  const target = await delegateTarget(name);
+  if (!target) return { ok: false, error: `Terminal "${name}" is gone` };
+  const { terminal: term, holding } = target;
+  const verdict = delegateRule({ name, status: term.status, chief: term.chief, holding }, [task.id], { fresh, tune: !!(family || level) });
+  if (verdict.reason) return { ok: false, error: verdict.reason };
   // One ticket at a time, where the project says so (its Access tab): another one under way is the answer.
   const locked = task.status === "in_progress" ? null : await projectLockReason(id, task.id);
   if (locked) return { ok: false, error: locked };
   // A request from the portal still being planned, or its plan not yet approved (src/lib/portal/discovery.ts).
   const planned = task.status === "in_progress" ? null : await discoveryBlockReason(task.id);
   if (planned) return { ok: false, error: planned };
+  const how = verdict.tune ? { model: family, effort: level } : {};
   // Returned, not thrown: in production a thrown action error reaches the page redacted.
   try {
-    if (z.boolean().parse(freshContext)) await clearContext(name);
-    await tuneAgent(name, { model: family, effort: level });
-    const status = await sendBrief(name, delegateBrief(slug, task, trimmedNote));
-    await assignTask(id, task.id, name, trimmedNote, freshContext, { model: family, effort: level });
+    // (in its turn: nothing else typed into it between the /clear, /model, /effort and the brief)
+    const status = await inTurn(name, async () => {
+      if (fresh) await clearContext(name);
+      await tuneAgent(name, how);
+      return typeBrief(name, delegateBrief(slug, task, trimmedNote, holding.filter((x) => x.id !== task.id)));
+    });
+    await assignTask(id, task.id, name, trimmedNote, fresh, how);
     revalidateProject();
     // A working terminal holds the brief until its current turn ends.
-    return { ok: true, queued: status === "claude-working" };
+    return { ok: true, queued: status === "claude-working", kept: verdict.kept };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -451,7 +467,7 @@ export async function delegateManyToOneAction(
   freshContext = false,
   effort: Effort | null = null,
   model: Model | null = null,
-): Promise<{ ok: true; name: string; queued: boolean } | { ok: false; error: string }> {
+): Promise<{ ok: true; name: string; queued: boolean; kept: boolean } | { ok: false; error: string }> {
   await requireAdmin();
   const id = await requireProjectId(slug);
   const ids = [...new Set(z.array(z.number().int().positive()).min(1).max(30).parse(taskIds))];
@@ -464,11 +480,18 @@ export async function delegateManyToOneAction(
   const trimmedNote = z.string().max(2000).parse(note ?? "").trim() || null;
   const level = z.enum(EFFORTS).nullable().parse(effort);
   const family = z.enum(MODELS).nullable().parse(model);
+  const fresh = z.boolean().parse(freshContext);
   const name = terminal === null ? newAgentName(slug, ids[0]) : z.string().trim().min(1).max(100).parse(terminal);
+  // A live agent as for one ticket (delegateRule): not one on another ticket, the Chief of Staff whatever it's doing.
+  let verdict = { tune: true, kept: false };
+  let others: TicketRef[] = [];
   if (terminal !== null) {
-    // One in-progress ticket per agent: one already on another isn't given these.
-    const busy = (await delegatedTickets()).find((x) => x.assignee === name && x.status === "in_progress" && !ids.includes(x.id));
-    if (busy) return { ok: false, error: `${name} is on #${busy.id} (${busy.project}), still in progress: pick a free agent` };
+    const target = await delegateTarget(name);
+    if (!target) return { ok: false, error: `Terminal "${name}" is gone` };
+    const v = delegateRule({ name, status: target.terminal.status, chief: target.terminal.chief, holding: target.holding }, ids, { fresh, tune: !!(family || level) });
+    if (v.reason) return { ok: false, error: v.reason };
+    verdict = v;
+    others = target.holding.filter((x) => !ids.includes(x.id));
   } else if ((await listTerminals()).some((t) => t.name === name)) {
     return { ok: false, error: `A terminal "${name}" already exists: pick it as the agent instead` };
   }
@@ -480,7 +503,13 @@ export async function delegateManyToOneAction(
     const planned = await discoveryBlockReason(task.id);
     if (planned) return { ok: false, error: `#${task.id}: ${planned}` };
   }
-  const brief = delegateManyBrief(slug, tasksInOrder, trimmedNote);
+  const brief = delegateManyBrief(slug, tasksInOrder, trimmedNote, others);
+  const how =
+    terminal === null
+      ? { model: family ?? NEW_AGENT.model, effort: level ?? NEW_AGENT.effort }
+      : verdict.tune
+        ? { model: family, effort: level }
+        : {};
   let queued = false;
   try {
     if (terminal === null) {
@@ -488,19 +517,21 @@ export async function delegateManyToOneAction(
       if (!detail) return { ok: false, error: `No project ${slug}` };
       await startAgent(name, detail.project.path, brief, { model: family ?? NEW_AGENT.model, effort: level ?? NEW_AGENT.effort });
     } else {
-      if (z.boolean().parse(freshContext)) await clearContext(name);
-      await tuneAgent(name, { model: family, effort: level });
-      queued = (await sendBrief(name, brief)) === "claude-working";
+      const status = await inTurn(name, async () => {
+        if (fresh) await clearContext(name);
+        await tuneAgent(name, how);
+        return typeBrief(name, brief);
+      });
+      queued = status === "claude-working";
     }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
-  const how = terminal === null ? { model: family ?? NEW_AGENT.model, effort: level ?? NEW_AGENT.effort } : { model: family, effort: level };
   for (const [i, task] of tasksInOrder.entries()) {
-    await assignTask(id, task.id, name, batchNote(i, ids, trimmedNote), terminal !== null && freshContext, how);
+    await assignTask(id, task.id, name, batchNote(i, ids, trimmedNote), terminal !== null && fresh, how);
   }
   revalidateProject();
-  return { ok: true, name, queued };
+  return { ok: true, name, queued, kept: verdict.kept };
 }
 
 export async function deleteTaskAction(slug: string, taskId: number) {

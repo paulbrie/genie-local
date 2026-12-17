@@ -46,7 +46,8 @@ import {
   type TaskComment,
   type TaskStatus,
 } from "@/db/schema";
-import { EFFORT_LABEL, EFFORTS, isEffort, isModel, MODEL_LABEL, MODELS, type Effort, type Model } from "@/lib/delegate-options";
+import { CHIEF_TITLE } from "@/lib/chief-of-staff";
+import { delegateRule, EFFORT_LABEL, EFFORTS, isEffort, isModel, MODEL_LABEL, MODELS, type Effort, type Model } from "@/lib/delegate-options";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
 import { PLANNING_STATE_LABELS, type PlanningState } from "@/lib/portal/discovery-core";
 import type { DelegateTarget } from "@/lib/task-delegate";
@@ -770,7 +771,7 @@ function OptionNote() {
   return (
     <p className="border-t px-2 pt-1.5 pb-1 text-[11px] leading-snug text-muted-foreground">
       A new agent starts with it. An idle agent gets /model or /effort before its brief, for its session only: your
-      default for new sessions stays.
+      default for new sessions stays. The {CHIEF_TITLE} keeps its own.
     </p>
   );
 }
@@ -805,13 +806,16 @@ function DelegateMenu({ slug, task, children }: { slug: string; task: Task; chil
     );
     const res = await delegateTaskAction(slug, task.id, name, null, fresh, effort, model);
     if (!res.ok) toast.error(res.error, { id: pending });
-    else
+    else {
+      // (the Chief of Staff keeps its own model and effort: delegateRule)
+      const how = res.kept ? ", its own model and effort kept" : atEffort;
       toast.success(
         res.queued
-          ? `Brief queued in ${name}: it starts after its current turn${atEffort}`
-          : `Delegated #${task.id} to ${name}${fresh ? " on a fresh context" : ""}${atEffort}`,
+          ? `Brief queued in ${name}: it starts after its current turn${how}`
+          : `Delegated #${task.id} to ${name}${fresh ? " on a fresh context" : ""}${how}`,
         { id: pending },
       );
+    }
   }
 
   // A new agent is named after the ticket: "<project>-<ticket id>".
@@ -825,32 +829,23 @@ function DelegateMenu({ slug, task, children }: { slug: string; task: Task; chil
   }
 
   const list = (fresh: boolean) => {
-    // (a /clear, a /model or an /effort first: only an idle agent takes it)
-    const idleOnly = fresh || effort !== null || model !== null;
     return !targets ? (
       <ContextMenuLabel>Loading…</ContextMenuLabel>
     ) : targets.length === 0 ? (
       <ContextMenuLabel>No Claude terminal is running</ContextMenuLabel>
     ) : (
       targets.map((t) => {
-        // An agent already on another in-progress ticket isn't offered this one.
-        const why =
-          t.busyWith && t.busyWith.id !== task.id
-            ? `on #${t.busyWith.id} · ${t.busyWith.project}`
-            : idleOnly
-              ? t.status === "claude-working"
-                ? "working"
-                : t.status === "claude-input"
-                  ? "at a prompt"
-                  : t.status === "claude-background"
-                    ? "background work"
-                    : null
-              : t.canSend
-                ? null
-                : "at a prompt";
+        // An agent already on another in-progress ticket isn't offered this one, the Chief of Staff is (it says what
+        // it's on); a /clear, a /model or an /effort first: only an idle agent takes it (delegateRule).
+        const { why, reason, note } = delegateRule(t, [task.id], { fresh, tune: effort !== null || model !== null });
         const glyph = claudeGlyphState(t.status);
         return (
-          <ContextMenuItem key={t.name} disabled={!!why} onClick={() => void delegate(t.name, fresh)}>
+          <ContextMenuItem
+            key={t.name}
+            disabled={!!why}
+            onClick={() => void delegate(t.name, fresh)}
+            title={reason ?? (t.chief ? `The ${CHIEF_TITLE}: it takes this whatever it's doing; its brief waits its turn. It keeps its own model and effort` : undefined)}
+          >
             <span className="flex w-4 shrink-0 justify-center self-start pt-0.5">{glyph && <ClaudeGlyph state={glyph} />}</span>
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="flex items-center gap-1.5">
@@ -861,8 +856,10 @@ function DelegateMenu({ slug, task, children }: { slug: string; task: Task; chil
                     this project
                   </span>
                 )}
-                {why && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{why}</span>}
+                {why && !t.chief && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{why}</span>}
               </span>
+              {/* (the Chief of Staff's, longer, go under its name, so the name keeps its room: what it's on, a fact) */}
+              {t.chief && (why ?? note) && <span className="text-xs text-muted-foreground">{why ?? note}</span>}
               <LastTicket last={t.last} />
             </span>
           </ContextMenuItem>

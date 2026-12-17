@@ -151,3 +151,17 @@
 .cos-agent-rest {
   @apply text-[10px] italic;
 }
+
+/* Its tooltips (the shared ui/tooltip.tsx, at the right of the sidebar): roomier than the default, lines one under the
+   other; an agent's task first, wrapped (long words and addresses broken) and cut at four lines, then quieter lines. */
+.cos-tip {
+  @apply flex max-w-sm flex-col items-start gap-0.5 text-left leading-snug;
+}
+
+.cos-tip-task {
+  @apply line-clamp-4 [overflow-wrap:anywhere];
+}
+
+.cos-tip-meta {
+  @apply opacity-70;
+}
