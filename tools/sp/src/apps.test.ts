@@ -10,6 +10,7 @@ import { cockpitApp, type CockpitData, emptyCockpit } from "./cockpit.ts";
 import { consoleApp, type ConsoleData, type ConsoleIO, emptyConsole } from "./console.ts";
 import type { Owner, Proc } from "./core.ts";
 import type { Action } from "./sys.ts";
+import { frame } from "./wisp.ts";
 
 const proc = (pid: number, ppid: number, o: Partial<Proc> = {}): Proc => ({
   pid,
@@ -296,6 +297,25 @@ describe("the console", () => {
     d.zone = { name: "America/New_York", source: "browser", viewer: true };
     t.press("tab");
     assert.match(screen(t), /2026-12-17T13:57:29-05:00 box nginx\[1\]: reloaded/);
+  });
+
+  it("has the wisp at the header's left where the tabs still fit, and moves nothing for it", () => {
+    const io: ConsoleIO = { act: async () => "", du: async () => [], follow: () => () => {}, showing: () => {} };
+    const at = (columns: number, rows: number, wisp: boolean) =>
+      createTestApp({ columns, rows, ...consoleApp(() => data(), io, () => {}, () => {}, "overview", wisp ? (n) => frame(0, "calm", n) : null) }).screen();
+    const blocks = (lines: string[], n: number) => lines.slice(0, n).some((l) => /[▀-▟]/.test(l.slice(0, 8)));
+    // 120 × 32: three rows (the header's two and the blank one), the tabs beside it, the body where it was
+    const wide = at(120, 32, true);
+    const plain = at(120, 32, false);
+    assert.ok(blocks(wide, 3), "the wisp");
+    assert.match(wide[0], /^ [ ▀-▟]{4} {2}sp · box +1 Overview .*9 Disk/);
+    assert.deepEqual(wide.slice(3), plain.slice(3));
+    // tall: four rows, and the body a row lower
+    const tall = at(200, 55, true);
+    assert.ok(blocks(tall, 4));
+    assert.equal(tall.findIndex((l) => /^ CPU/.test(l)), at(200, 55, false).findIndex((l) => /^ CPU/.test(l)) + 1);
+    // the tabs win: none at 80 or 45 columns, or under 20 rows
+    for (const [c, r] of [[80, 24], [45, 30], [140, 18]]) assert.deepEqual(at(c, r, true), at(c, r, false), `${c} × ${r}`);
   });
 
   it("switches tabs by number and by brackets", () => {

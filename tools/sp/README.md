@@ -34,6 +34,32 @@ would need its `AcceptEnv`), or put `export SP_TZ=Europe/Bucharest` in your prof
 ISO times with an offset are moved wherever they are in a line (journalctl's, Docker's, the deploy log's), and
 nginx's own at the start of its error log's lines; other text in a line is left as it is.
 
+## The wisp
+
+The Spiridush wisp sits at the left of the console's header, drawn from the mark's own outline and eyes (the
+admin's `src/brand/spiridus.ts`) in block elements: 3 rows (the header's two and the blank one under them), 4 on a
+window 40 rows tall or more (the body then starts a row lower). It shows only where all the tabs still fit beside
+it, from about 110 columns (112 here: it depends on the host's name) and 20 rows; narrower, the header is as it
+was. The cockpit has none: its 42 columns are all information.
+
+It moves as the mark does on the web (the blink, the tip's flicker and bob, the glance, the wink), and its mood is
+the box's, by sp's own thresholds:
+
+- **calm**: a blink every 7 s, a slow breath now and then, still in between;
+- **busy** (CPU at a fifth of the box, over 6 s; back to calm under 15 %): its tip flickers;
+- **strained** (CPU or memory at 75 %): it flickers faster, yellow;
+- **worried** (CPU, memory or the root disk at 90 %, a load over the cores, or a needed service down: one failed,
+  or admin, nginx, docker or postgres not running; admin-dev is off by design): it glances about, red.
+
+A new mood comes in over 0.75 s, its colour rising from the base; back to calm from trouble, it winks. It's drawn
+again only when its cells change (a few writes of about 40 bytes), 8 times a second at most and 4 while it
+flickers; once the box is pegged (CPU at 90 %, a load over the cores) it moves only with the data, every 2 s.
+`--no-motion`, `SP_NO_MOTION=1` or `NO_COLOR` keep it still (worried still looks aside); with no terminal (a pipe,
+`TERM=dumb`) there's none. `SP_WISP_MOOD=busy` (or strained, worried) holds a mood, to look at it.
+
+The art, the poses and the timing are `src/wisp.ts`, with no tui in it (`frame(time, mood, rows)` gives the cells),
+so another tool can draw the same wisp.
+
 ## The console
 
 Keys: `1`-`9` or `[` `]` switch tabs, `↑↓` pick a row, `q` quits. Each tab

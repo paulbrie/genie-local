@@ -25,6 +25,7 @@ import {
 
 import { squarify } from "./treemap.ts";
 import { clock, localizeLine, shortZone, type Zone } from "./tz.ts";
+import { createWisp, fit as wispFit, type Mood, MOODS, moodOf, pegged, type Reading, type WispArt } from "./wisp.ts";
 import {
   agentWork,
   bucketHistory,
@@ -94,6 +95,8 @@ export type ConsoleData = {
   /** The zone wall-clock times are shown in (the viewer's when known), and the server's own. */
   zone: Zone;
   serverZone: string;
+  /** How the box is, as the wisp shows it. */
+  mood: Mood;
 };
 
 export const emptyConsole = (): ConsoleData => ({
@@ -110,6 +113,7 @@ export const emptyConsole = (): ConsoleData => ({
   self: new Set([process.pid]),
   zone: { name: "UTC", source: "server", viewer: false },
   serverZone: "UTC",
+  mood: "calm",
 });
 
 /** What the console does to the box, besides reading it. */
@@ -145,6 +149,46 @@ const STATE_STYLE = (active: string): StyleInput => (active === "active" ? GREEN
 
 type Sel = { sel: number; offset: number };
 
+/** The services the box can't do without: one of them not running worries the wisp (admin-dev is off by design). */
+const NEEDED = /^(admin|nginx|docker)\.service$|^postgresql@/;
+
+/** What the wisp's mood is read from: the CPU over the last readings (6 s), memory, the root disk, the load, services. */
+export function boxReading(d: ConsoleData): Reading | null {
+  const s = d.snap;
+  if (!s) return null;
+  const last = d.cpuHist.slice(-3);
+  const root = d.mounts.find((m) => m.path === "/") ?? d.mounts[0];
+  return {
+    cpu: last.length ? last.reduce((n, c) => n + c, 0) / last.length : s.cpu,
+    mem: (100 * (s.mem.total - s.mem.available)) / s.mem.total,
+    disk: root ? (100 * root.used) / root.size : 0,
+    load: s.load[0],
+    cores: s.cores,
+    down: d.services.filter((x) => x.active === "failed" || (NEEDED.test(x.unit) && x.active !== "active" && x.active !== "reloading")).length,
+  };
+}
+
+/** What the header's tabs take, before anything else gets room. */
+const tabsWidth = (host: string) => widthOf(` sp · ${host} `) + TABS.reduce((n, t, i) => n + widthOf(` ${i + 1} ${t.label} `), 0);
+
+/**
+ * The rows of the wisp at the header's left, 0 for none: 4 on a tall window (a row more for the header), else 3 (its
+ * two rows and the blank one under them). Only where the tabs still fit beside it: they always win.
+ */
+export function wispRows(columns: number, rows: number, host: string): number {
+  if (rows < 20) return 0;
+  for (const size of rows >= 40 ? [4, 3] : [3]) if (columns >= tabsWidth(host) + wispFit(size).columns + 2) return size;
+  return 0;
+}
+
+/** The wisp, as the host draws it now (at its time, in its mood), on `rows` rows; null for none. */
+export type WispSource = (rows: number) => WispArt | null;
+
+/** A wisp's cells at x, y. */
+function drawWisp(frame: Frame, art: WispArt, x: number, y: number) {
+  art.cells.forEach((line, r) => line.forEach((c, i) => c.ch !== " " && text(frame, x + i, y + r, c.ch, { fg: c.fg, inverse: c.inverse })));
+}
+
 /** The console's own state, apart from the box's. */
 type View = {
   tab: TabId;
@@ -177,7 +221,7 @@ export const LOG_SOURCES: LogSource[] = [
 ];
 
 /** The console as a tui app over `get()` (the box as last read). */
-export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => void, redraw: () => void, start: TabId = "overview"): AppOptions {
+export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => void, redraw: () => void, start: TabId = "overview", wisp: WispSource | null = null): AppOptions {
   const v: View = {
     tab: start,
     at: {},
@@ -379,11 +423,19 @@ export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => vo
 
   // ── Drawing ──
 
+  /** The wisp's rows in the header now (0: none), and where the header's text starts beside it. */
+  const wispSize = (frame: Frame) => (wisp ? wispRows(frame.rect.columns, frame.rect.rows, get().host) : 0);
+
   function header(frame: Frame) {
     const r = frame.rect;
     const d = get();
-    paint(frame, { x: r.x, y: r.y, columns: r.columns, rows: 1 }, { inverse: true });
-    let x = text(frame, r.x, r.y, ` sp · ${d.host} `, { inverse: true, bold: true });
+    const size = wispSize(frame);
+    const art = size ? wisp?.(size) : null;
+    if (art) drawWisp(frame, art, r.x + 1, r.y);
+    // the header's text beside it, the bar from there: the same at every moment, so nothing moves
+    const left = r.x + (size ? wispFit(size).columns + 2 : 0);
+    paint(frame, { x: left, y: r.y, columns: r.x + r.columns - left, rows: 1 }, { inverse: true });
+    let x = text(frame, left, r.y, ` sp · ${d.host} `, { inverse: true, bold: true });
     TABS.forEach((t, i) => {
       const label = ` ${i + 1} ${t.label} `;
       x = text(frame, x, r.y, label, t.id === v.tab ? { bold: true } : { inverse: true }, r);
@@ -396,8 +448,8 @@ export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => vo
     const now = Date.now();
     const time = clock(now, d.zone.name);
     const named = d.zone.viewer ? time : `${time} ${shortZone(now, d.zone.name)}`;
-    const shown = widthOf(line) + 2 + widthOf(named) <= r.columns - 2 ? named : time;
-    text(frame, r.x + 1, r.y + 1, truncate(line, Math.max(1, r.columns - 3 - widthOf(shown)), "…"), s.load[0] > s.cores ? RED : DIM);
+    const shown = widthOf(line) + 2 + widthOf(named) <= r.x + r.columns - left - 2 ? named : time;
+    text(frame, left + 1, r.y + 1, truncate(line, Math.max(1, r.x + r.columns - left - 3 - widthOf(shown)), "…"), s.load[0] > s.cores ? RED : DIM);
     text(frame, r.x + r.columns - widthOf(shown) - 1, r.y + 1, shown, DIM);
   }
 
@@ -748,7 +800,9 @@ export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => vo
   function view(frame: Frame) {
     const r = frame.rect;
     header(frame);
-    const body = { x: r.x + 1, y: r.y + 3, columns: r.columns - 2, rows: Math.max(1, r.rows - 5) };
+    // a 4-row wisp takes a row more
+    const tall = wispSize(frame) === 4 ? 1 : 0;
+    const body = { x: r.x + 1, y: r.y + 3 + tall, columns: r.columns - 2, rows: Math.max(1, r.rows - 5 - tall) };
     const d = get();
     switch (v.tab) {
       case "overview": {
@@ -965,7 +1019,7 @@ function selfAndParents(procs: ReadonlyMap<number, { ppid: number }>): Set<numbe
   return out;
 }
 
-export async function runConsole(start: TabId = "overview", sp: string, tz: string | null = null) {
+export async function runConsole(start: TabId = "overview", sp: string, tz: string | null = null, motion = true) {
   const sampler = createSampler();
   const history = createHistory();
   const zones = createZoneKeeper(tz);
@@ -983,26 +1037,63 @@ export async function runConsole(start: TabId = "overview", sp: string, tz: stri
       .finally(() => (busy = false));
   }
 
+  // The wisp: drawn at the host's clock in the box's mood, and drawn again only when its cells change (wisp.ts
+  // nextChange), a few times a second at most, less as the box gets busy, and only with the data once it's pegged.
+  // A plain output (a pipe, TERM=dumb) has none; no motion (--no-motion, SP_NO_MOTION, NO_COLOR), a still one.
+  const t0 = performance.now();
+  const wispNow = () => performance.now() - t0;
+  const plain = !process.stdout.isTTY || (process.env.TERM ?? "").toLowerCase() === "dumb";
+  const still = !motion || !!process.env.NO_COLOR;
+  const wisp = createWisp(3, { still });
+  // SP_WISP_MOOD=busy (strained, worried) holds a mood, to look at it
+  const pinned = MOODS.find((m) => m === process.env.SP_WISP_MOOD) ?? null;
+  /** The wisp's sizes drawn in the last frame (the header's, the first moment's), and how long that frame took. */
+  const drawn = new Set<number>();
+  let took = 0;
+  let wispTimer: ReturnType<typeof setTimeout> | null = null;
+  function scheduleWisp() {
+    if (wispTimer) clearTimeout(wispTimer);
+    wispTimer = null;
+    if (still || !drawn.size) return;
+    const reading = boxReading(data);
+    if (reading && pegged(reading)) return;
+    const t = wispNow();
+    const at = Math.min(...[...drawn].map((rows) => wisp.next(t, rows)));
+    if (!Number.isFinite(at)) return;
+    // 8 frames a second at most (a blink, a glance), 4 while it flickers (busy, strained), and never more than a
+    // tenth of the time drawing
+    const gap = Math.max(wisp.mood === "busy" || wisp.mood === "strained" ? 250 : 125, took * 10);
+    wispTimer = setTimeout(() => ((wispTimer = null), app.redraw()), Math.max(at - t, gap));
+  }
+  const parts = consoleApp(
+    () => data,
+    {
+      act: (a) => act(a, sp),
+      du,
+      follow,
+      showing: (tab) => {
+        showing = tab;
+        if (tab === "load" || tab === "memory") want.history = true;
+        if (tab === "docker") want.stats = true;
+        if (tab === "disk") want.df = true;
+        tick(true);
+      },
+    },
+    () => app.stop(),
+    () => app.redraw(),
+    start,
+    plain ? null : (rows) => (drawn.add(rows), wisp.art(wispNow(), rows)),
+  );
   const app = runApp({
     mouse: false,
-    ...consoleApp(
-      () => data,
-      {
-        act: (a) => act(a, sp),
-        du,
-        follow,
-        showing: (tab) => {
-          showing = tab;
-          if (tab === "load" || tab === "memory") want.history = true;
-          if (tab === "docker") want.stats = true;
-          if (tab === "disk") want.df = true;
-          tick(true);
-        },
-      },
-      () => app.stop(),
-      () => app.redraw(),
-      start,
-    ),
+    ...parts,
+    view: (frame) => {
+      const began = performance.now();
+      drawn.clear();
+      parts.view(frame);
+      took = performance.now() - began;
+      scheduleWisp();
+    },
   });
 
   async function refresh(now: number, eager: boolean) {
@@ -1031,6 +1122,9 @@ export async function runConsole(start: TabId = "overview", sp: string, tz: stri
       last.history = now;
       data.history = history();
     }
+    // the wisp's mood, by sp's thresholds
+    const reading = boxReading(data);
+    if (reading) wisp.set((data.mood = pinned ?? moodOf(reading, data.mood)), wispNow());
     if (want.df && !data.df && !last.df) {
       last.df = now;
       void dockerDf().then((df) => ((data.df = df), app.redraw()));
@@ -1042,5 +1136,6 @@ export async function runConsole(start: TabId = "overview", sp: string, tz: stri
   const timer = setInterval(() => tick(), 2000);
   const code = await app.done();
   clearInterval(timer);
+  if (wispTimer) clearTimeout(wispTimer);
   return code;
 }

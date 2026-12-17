@@ -13,6 +13,7 @@ const HELP = `sp: the box from a terminal
   sp cockpit <terminal>   an agent's cockpit: its ticket, model, tokens, review, and what it runs
   sp help                 this
 
+  --no-motion             the wisp at the header's left holds still (also SP_NO_MOTION=1, or NO_COLOR)
   --tz <zone>             show times in this zone (an IANA name: Europe/Bucharest); also SP_TZ. In an admin
                           terminal it's the browser's; over SSH, TZ or LC_TZ if the client sends one
 
@@ -21,6 +22,9 @@ Keys: 1-9 or [ ] for tabs, ↑↓ to pick, q to quit; each tab lists its own at 
 
 // --tz <zone> or --tz=<zone>, anywhere
 const argv = process.argv.slice(2);
+// --no-motion, anywhere
+const still = argv.includes("--no-motion") || !!process.env.SP_NO_MOTION;
+if (argv.includes("--no-motion")) argv.splice(argv.indexOf("--no-motion"), 1);
 let tz: string | null = null;
 for (let i = 0; i < argv.length; i++) {
   const m = /^--tz(?:=(.*))?$/.exec(argv[i]);
@@ -52,5 +56,5 @@ if (cmd === "help" || cmd === "--help" || cmd === "-h") {
     console.error(`sp: no tab "${tab}"\n\n${HELP}`);
     process.exit(2);
   }
-  process.exitCode = await runConsole(tab as TabId, SP, tz);
+  process.exitCode = await runConsole(tab as TabId, SP, tz, !still);
 }
