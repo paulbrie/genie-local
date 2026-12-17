@@ -43,7 +43,24 @@ const THEME = {
   brightWhite: "#a6adc8",
 };
 
-export type ConnState = "connecting" | "open" | "closed";
+/**
+ * The socket's state. "slow": a handshake still unanswered after SLOW_MS. The browser opens WebSockets to one address
+ * one at a time while a handshake is pending, and every server of the owner's shares one public address, so another
+ * tab's socket that nobody answers (a project's dev page, on this server or a sibling) holds this one in the queue.
+ */
+export type ConnState = "connecting" | "slow" | "open" | "closed";
+
+/** A handshake pending this long is "slow" (the dock says why it may be). */
+export const SLOW_MS = 5000;
+
+/**
+ * The wait before the next try after the `failures`-th failure in a row: 1.5 s, doubling to 8 s, ±20% so the
+ * terminals of a tab (an admin restart closes them all at once) don't all knock at the same moment.
+ */
+export function retryDelay(failures: number, random = Math.random()): number {
+  const base = Math.min(1500 * 2 ** Math.max(0, failures - 1), 8000);
+  return Math.round(base * (0.8 + 0.4 * random));
+}
 
 interface Instance {
   terminal: Terminal;
@@ -55,6 +72,10 @@ interface Instance {
   onConn?: (s: ConnState) => void;
   disposed: boolean;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
+  /** Fires SLOW_MS into a handshake. */
+  slowTimer: ReturnType<typeof setTimeout> | null;
+  /** Tries that failed since the socket was last open. */
+  failures: number;
 }
 
 const instances = new Map<string, Instance>();
@@ -164,19 +185,32 @@ function sendResize(inst: Instance) {
   }
 }
 
+/**
+ * One socket per terminal, never two: a new one only once the last has closed. A handshake that takes long is left
+ * to finish (closing it and trying again would only put it at the back of the browser's queue): past SLOW_MS the
+ * state says "slow", and it opens as soon as whatever holds the queue lets go.
+ */
 function connect(inst: Instance) {
-  if (inst.disposed) return;
+  if (inst.disposed || inst.ws) return;
   inst.onConn?.("connecting");
   let ws: WebSocket;
   try {
     ws = new WebSocket(wsUrl());
   } catch {
+    inst.failures++;
     scheduleReconnect(inst);
     return;
   }
   inst.ws = ws;
+  if (inst.slowTimer) clearTimeout(inst.slowTimer);
+  inst.slowTimer = setTimeout(() => {
+    inst.slowTimer = null;
+    if (inst.ws === ws && ws.readyState === WebSocket.CONNECTING) inst.onConn?.("slow");
+  }, SLOW_MS);
 
   ws.onopen = () => {
+    if (inst.slowTimer) { clearTimeout(inst.slowTimer); inst.slowTimer = null; }
+    inst.failures = 0;
     inst.onConn?.("open");
     inst.terminal.options.cursorBlink = true;
     try {
@@ -201,8 +235,12 @@ function connect(inst: Instance) {
   };
 
   ws.onclose = () => {
+    if (inst.ws !== ws) return;
     inst.ws = null;
+    if (inst.slowTimer) { clearTimeout(inst.slowTimer); inst.slowTimer = null; }
+    inst.failures++;
     inst.terminal.options.cursorBlink = false; // steady cursor = not live
+    if (inst.disposed) return;
     inst.onConn?.("closed");
     scheduleReconnect(inst);
   };
@@ -214,12 +252,13 @@ function openLinkInNewTab(_event: MouseEvent, uri: string) {
   window.open(uri, "_blank", "noopener,noreferrer");
 }
 
+/** The next try, once: never a second timer, never while a socket is still there. */
 function scheduleReconnect(inst: Instance) {
-  if (inst.disposed || inst.reconnectTimer) return;
+  if (inst.disposed || inst.reconnectTimer || inst.ws) return;
   inst.reconnectTimer = setTimeout(() => {
     inst.reconnectTimer = null;
     if (!inst.disposed) connect(inst);
-  }, 1500);
+  }, retryDelay(inst.failures));
 }
 
 export function createTerminal(
@@ -294,7 +333,7 @@ export function createTerminal(
   });
 
   const inst: Instance = {
-    terminal, fit, ws: null, name, onConn, disposed: false, reconnectTimer: null,
+    terminal, fit, ws: null, name, onConn, disposed: false, reconnectTimer: null, slowTimer: null, failures: 0,
     resizeObserver: { disconnect() {} },
   };
 
@@ -383,6 +422,7 @@ export function disposeTerminal(name: string): void {
   if (!inst) return;
   inst.disposed = true;
   if (inst.reconnectTimer) { clearTimeout(inst.reconnectTimer); inst.reconnectTimer = null; }
+  if (inst.slowTimer) { clearTimeout(inst.slowTimer); inst.slowTimer = null; }
   inst.resizeObserver?.disconnect();
   try { inst.ws?.close(); } catch { /* ignore */ }
   instances.delete(name);

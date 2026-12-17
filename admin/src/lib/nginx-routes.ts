@@ -215,6 +215,8 @@ export function extractRoutes(top: Directive[], isGenerated: (file: string) => b
       for (const d of dirs) {
         if (d.name !== "location" || !d.block) continue;
         const [a, b] = d.args;
+        // (an app's WebSocket fallback, the twin of its own route: not a route of its own)
+        if (b === undefined && a?.startsWith(`${WS_FALLBACK_PREFIX}/`)) continue;
         const modifier = b !== undefined ? a : a?.startsWith("@") ? "@" : "";
         const p = b !== undefined ? b : a ?? "";
         routes.push({ id: `${id}:${d.file}:${d.line}`, serverId: id, modifier, path: p, upstream: upstreamOf(d.block), file: d.file, line: d.line, generated: isGenerated(d.file) });
@@ -446,6 +448,70 @@ function validAuth(auth: AppAuth | undefined): AppAuth | null {
 }
 
 /**
+ * How the include treats WebSocket handshakes (AGENTS.md, "WebSocket handshakes"): `guard`, the port of the
+ * handshake guard (server/ws-guard.mjs) when it answers, else null; `hosts`, the admin's public hosts
+ * (APP_PUBLIC_HOSTS), whose pages are this server's own.
+ */
+export type WsRoutes = { guard: number | null; hosts: string[] };
+
+/** The Origin a request goes on with (wsServerBlock): the browser's, but for a project's dev resources from here. */
+const WS_ORIGIN_VAR = "$spiridus_ws_origin";
+/**
+ * The app a handshake is for, for the guard (X-Spiridus-Upstream): "" (so not sent, and never the browser's) but in
+ * a project's handshake. An npm app's, at the server's level; a gated app's has its own, set in its location: an
+ * auth_request's subrequest shares the request's variables and runs the server's `set`s again, which would empty it.
+ * (proxy_set_header isn't allowed in an `if`, so a variable carries it there.)
+ */
+const WS_UPSTREAM_VAR = "$spiridus_ws_upstream";
+const WS_GATED_VAR = "$spiridus_ws_gated";
+/** The named location a project's handshakes fall back to when the guard can't be reached. */
+export const WS_FALLBACK_PREFIX = "@spiridus_ws";
+
+/**
+ * Once, at the server's level (the include sits in its server block): a WebSocket handshake to a project's own dev
+ * resources (a path with /_next or /__nextjs, as Next's blockCrossSite tells them) from a page of this server's own
+ * origin (the Origin's host is the request's Host, or one of the admin's public hosts) goes to the app without its
+ * Origin, which Next takes as same-site. Next 16 refuses an Origin not in the app's allowedDevOrigins, which every app
+ * started without PUBLIC_HOST lacks, and its refusal isn't an HTTP answer. Another site's Origin, and every other
+ * request, keep theirs: `$spiridus_ws_origin` is the Origin sent, unchanged. proxy_set_header here adds to the server's
+ * list, so the locations that inherit it (all but those with their own, which set Origin themselves) send the same
+ * headers as before, the Origin through this; and X-Spiridus-Upstream, empty but in an npm app's handshake.
+ */
+function wsServerBlock(ws: WsRoutes): string[] {
+  const hosts = ws.hosts.filter((h) => SAFE_HOST.test(h)).map((h) => h.replace(/\./g, "\\."));
+  const origin = `https?://(([^ /]+) \\2${hosts.length ? `|(${hosts.join("|")}) [^ ]+` : ""})`;
+  return [
+    "# WebSocket handshakes (the admin's AGENTS.md, \"WebSocket handshakes\"): to a project's dev resources from this",
+    "# server's own pages, without the Origin Next would refuse; with the guard up, each project's go through it.",
+    `set ${WS_ORIGIN_VAR} $http_origin;`,
+    `set ${WS_UPSTREAM_VAR} "";`,
+    'set $spiridus_ws_check "$http_upgrade $http_origin $http_host $request_uri";',
+    `if ($spiridus_ws_check ~* "^websocket ${origin} /projects/[^ ]*/(_next|__nextjs)") { set ${WS_ORIGIN_VAR} ""; }`,
+    `proxy_set_header Origin ${WS_ORIGIN_VAR};`,
+    `proxy_set_header X-Spiridus-Upstream ${WS_UPSTREAM_VAR};`,
+    "",
+  ];
+}
+
+/**
+ * The lines that send a location's WebSocket handshakes to the guard (one `if` on `Upgrade: websocket`, so another
+ * upgrade, h2c, goes on as before; a proxy_pass with no URI, as nginx allows there): `variable` set to the app it's
+ * for ("<port>", or "<port> <prefix>" for a stripped one), and, when the guard can't be reached (nginx's own 502), the
+ * app's fallback location, straight to the app as before. `keep`: the location's own error_page lines, which one in
+ * the `if` would replace.
+ */
+function wsGuardLines(guard: number, variable: string, upstream: string, mount: string, keep: string[] = []): string[] {
+  return [
+    '    if ($http_upgrade ~* "^websocket$") {',
+    `        set ${variable} "${upstream}";`,
+    `        proxy_pass http://127.0.0.1:${guard};`,
+    ...keep.map((l) => `        ${l.trim()}`),
+    `        error_page 502 = ${WS_FALLBACK_PREFIX}${mount};`,
+    "    }",
+  ];
+}
+
+/**
  * An app run by a command, behind the admin's login. It was written to be opened at http://127.0.0.1:<port>/ by the
  * person at the machine (rts' serve.mjs refuses any other Host or Origin, the only guard on APIs that start a coding
  * agent with the box's login), so here:
@@ -458,18 +524,15 @@ function validAuth(auth: AppAuth | undefined): AppAuth | null {
  * - and only then Host and Origin are the app's loopback address, so its "local only" checks pass. Its CLI-only
  *   routes (those that want no Origin) are thereby closed from here.
  * proxy_set_header here replaces the server's, so the forwarding and WebSocket headers are set again.
+ * With the guard (`guard`), its WebSocket handshakes go there once signed in (auth_request and its error_page hold in
+ * the `if` too), the prefix stripped by the guard; the fallback strips it with a rewrite.
  */
-function gatedAppBlock(r: ConfRow & { port: number }, auth: AppAuth): string[] {
+function gatedAppBlock(r: ConfRow & { port: number }, auth: AppAuth, guard: number | null = null): string[] {
   const local = `127.0.0.1:${r.port}`;
   const hosts = auth.hosts.map((h) => h.replace(/\./g, "\\."));
   const origins = `^( [^ ]+|https?://([^ ]+) \\2${hosts.length ? `|https?://(${hosts.join("|")}) [^ ]+` : ""})$`;
-  return [
-    `location = ${r.mount} { return 302 ${r.mount}/$is_args$args; }`,
-    `location ${r.mount}/ {`,
-    `    set $spiridus_origin "$http_origin $http_host";`,
-    `    if ($spiridus_origin !~* "${origins}") { return 403; }`,
-    `    auth_request ${APP_AUTH_LOCATION};`,
-    `    error_page 401 = ${APP_LOGIN_LOCATION};`,
+  const login = `    error_page 401 = ${APP_LOGIN_LOCATION};`;
+  const headers = [
     `    proxy_set_header Host ${local};`,
     `    proxy_set_header Origin http://${local};`,
     "    proxy_set_header X-Real-IP $remote_addr;",
@@ -477,12 +540,49 @@ function gatedAppBlock(r: ConfRow & { port: number }, auth: AppAuth): string[] {
     `    proxy_set_header X-Forwarded-Prefix ${r.mount};`,
     "    proxy_set_header Upgrade $http_upgrade;",
     "    proxy_set_header Connection $connection_upgrade;",
+  ];
+  return [
+    `location = ${r.mount} { return 302 ${r.mount}/$is_args$args; }`,
+    `location ${r.mount}/ {`,
+    `    set $spiridus_origin "$http_origin $http_host";`,
+    ...(guard ? [`    set ${WS_GATED_VAR} "";`] : []),
+    `    if ($spiridus_origin !~* "${origins}") { return 403; }`,
+    ...(guard ? wsGuardLines(guard, WS_GATED_VAR, `${r.port} ${r.mount}`, r.mount, [login]) : []),
+    `    auth_request ${APP_AUTH_LOCATION};`,
+    login,
+    ...headers,
+    ...(guard ? [`    proxy_set_header X-Spiridus-Upstream ${WS_GATED_VAR};`] : []),
     `    proxy_pass http://${local}/;`,
     // (after proxy_pass: `default` is made from it)
     "    proxy_redirect default;",
     `    proxy_redirect / ${r.mount}/;`,
     `    proxy_cookie_path / ${r.mount}/;`,
     "}",
+    ...(guard
+      ? [
+          `location ${WS_FALLBACK_PREFIX}${r.mount} {`,
+          `    rewrite ^${r.mount.replace(/\./g, "\\.")}(/.*)$ $1 break;`,
+          ...headers,
+          '    proxy_set_header X-Spiridus-Upstream "";',
+          `    proxy_pass http://${local};`,
+          "}",
+        ]
+      : []),
+  ];
+}
+
+/** An app of its own (npm): the prefix kept; with the guard, its handshakes through it, and the fallback. */
+function appBlock(r: ConfRow & { port: number }, guard: number | null): string[] {
+  const target = `http://127.0.0.1:${r.port}`;
+  // No trailing slash on proxy_pass -> the full request URI is preserved.
+  if (!guard) return [`location ${r.mount} { proxy_pass ${target}; }`];
+  return [
+    `location ${r.mount} {`,
+    ...wsGuardLines(guard, WS_UPSTREAM_VAR, String(r.port), r.mount),
+    `    proxy_pass ${target};`,
+    "}",
+    // (the server's X-Spiridus-Upstream, emptied: the app never sees it)
+    `location ${WS_FALLBACK_PREFIX}${r.mount} { set ${WS_UPSTREAM_VAR} ""; proxy_pass ${target}; }`,
   ];
 }
 
@@ -514,9 +614,11 @@ function isValidPort(p: number | null): p is number {
  * The generated projects.conf for these apps (sorted as given). A port two apps
  * share is written once per app, as before, but flagged in a comment above each
  * (T242): the admin refuses new duplicates; old ones show on the Nginx page.
+ * `ws`: the WebSocket handshakes' rules (wsServerBlock), and their guard when it's up; none without it.
  */
-export function renderProjectsConfText(rows: ConfRow[], appAuth?: AppAuth): string {
+export function renderProjectsConfText(rows: ConfRow[], appAuth?: AppAuth, ws?: WsRoutes): string {
   const auth = validAuth(appAuth);
+  const guard = ws?.guard && isValidPort(ws.guard) ? ws.guard : null;
   const count = new Map<number, string[]>();
   for (const r of rows) if (isValidPort(r.port)) count.set(r.port, [...(count.get(r.port) ?? []), `${r.project}/${r.app || "(root)"}`]);
   const head = [
@@ -543,17 +645,12 @@ export function renderProjectsConfText(rows: ConfRow[], appAuth?: AppAuth): stri
         continue;
       }
       gated = true;
-      blocks.push(`# ${r.project}/${r.app || "(root)"} — run by a command: prefix stripped, for those signed in to the admin`, ...gatedAppBlock({ ...r, port: r.port }, auth), "");
+      blocks.push(`# ${r.project}/${r.app || "(root)"} — run by a command: prefix stripped, for those signed in to the admin`, ...gatedAppBlock({ ...r, port: r.port }, auth, guard), "");
       continue;
     }
-    blocks.push(
-      `# ${r.project}/${r.app || "(root)"} — app basePath must be '${r.mount}'`,
-      // No trailing slash on proxy_pass -> the full request URI is preserved.
-      `location ${r.mount} { proxy_pass http://127.0.0.1:${r.port}; }`,
-      "",
-    );
+    blocks.push(`# ${r.project}/${r.app || "(root)"} — app basePath must be '${r.mount}'`, ...appBlock({ ...r, port: r.port }, guard), "");
   }
-  return [...head, ...(gated && auth ? appAuthBlock(auth) : []), ...blocks].join("\n");
+  return [...head, ...(ws && blocks.length ? wsServerBlock(ws) : []), ...(gated && auth ? appAuthBlock(auth) : []), ...blocks].join("\n");
 }
 
 export type DiffLine = { op: " " | "+" | "-"; text: string };

@@ -32,6 +32,7 @@ import { flushBoards, handleBoardConnection } from "./server/boards.mjs";
 import { handleBrowserConnection } from "./server/browser-bridge.mjs";
 import { startOllamaGateway } from "./server/ollama-gateway.mjs";
 import { clientIpOf } from "./src/lib/activity-core.mjs";
+import { publicHostOf } from "./src/lib/clean-env.mjs";
 
 // Browser terminals of a previous run of this server are still attached to
 // their tmux sessions (see reapOrphanedAttaches): detach them.
@@ -47,6 +48,10 @@ const dev = process.env.NODE_ENV !== "production";
 // and before the PTY cookie auth needs APP_ENC_KEY. That verify runs outside Next,
 // so it can't rely on Next having injected the env itself.
 require("@next/env").loadEnvConfig(process.cwd(), dev);
+// The box's public host for everything the admin starts (projects' next.config reads PUBLIC_HOST): .env.local's, else
+// the unit's APP_PUBLIC_HOSTS, the only one install.sh writes (src/lib/clean-env.mjs, publicHostOf).
+const publicHost = publicHostOf(process.env);
+if (publicHost) process.env.PUBLIC_HOST = publicHost;
 
 const basePath = process.env.APP_BASE_PATH || "/admin";
 const PTY_PATH = `${basePath}/pty`;

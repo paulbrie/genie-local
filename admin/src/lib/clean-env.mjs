@@ -29,11 +29,34 @@ export function keepEnvKey(key) {
   return KEEP.has(key) || key.startsWith("LC_");
 }
 
-/** The kept part of `env` (the admin's own by default), plus `extra`. */
+/**
+ * The box's public host(s), as the projects read PUBLIC_HOST (comma-separated): the admin's PUBLIC_HOST, else its
+ * APP_PUBLIC_HOSTS. install.sh puts only the latter in the units and never PUBLIC_HOST in .env.local, so on most
+ * servers the admin had no PUBLIC_HOST to pass on, and every app it started lacked it (Next then refuses the public
+ * host's dev resources and HMR socket: allowedDevOrigins). Undefined when it has neither.
+ */
+export function publicHostOf(env = process.env) {
+  return env.PUBLIC_HOST?.trim() || env.APP_PUBLIC_HOSTS?.trim() || undefined;
+}
+
+/** The kept part of `env` (the admin's own by default), PUBLIC_HOST as publicHostOf says, plus `extra`. */
 export function cleanEnv(env = process.env, extra = {}) {
   const out = {};
   for (const [key, value] of Object.entries(env)) if (value !== undefined && keepEnvKey(key)) out[key] = value;
+  const host = publicHostOf(env);
+  if (host) out.PUBLIC_HOST = host;
   return Object.assign(out, extra);
+}
+
+/**
+ * What a tmux server's global environment (`present`: name → value) lacks that every shell in a terminal should have:
+ * PUBLIC_HOST, when the admin knows it. A server the admin didn't start (one started over SSH, or by Genie's chat
+ * runner, which the admin's terminals then use) has none, so a project started by hand or by an agent in a terminal
+ * ran without it. Only that one: the server's PATH, HOME… are its own, often better than a systemd unit's.
+ */
+export function tmuxEnvToAdd(present, adminEnv = process.env) {
+  const host = publicHostOf(adminEnv);
+  return host && !present.PUBLIC_HOST ? { PUBLIC_HOST: host } : {};
 }
 
 // What an admin had that isn't in its env any more on this side of a restart: the other instance's (admin-dev runs

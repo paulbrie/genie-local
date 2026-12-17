@@ -56,6 +56,36 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `/admin-dev`→:3003 (longest-prefix, so they never collide). It also proxies each
   project at `/projects/<name>/` → a per-port app (generated in `nginx/projects.conf`): public, the prefix kept,
   except an app run by a command (below), which is behind the admin's login with the prefix stripped.
+- **WebSocket handshakes** to the projects always get an answer within seconds. Chrome opens WebSockets to one
+  IP:port one at a time while a handshake is pending, and all of the owner's servers share one public address (the
+  edge, then this box's nginx on :3000): one handshake left unanswered, in any tab, on any of them, held every admin
+  terminal at "Connecting…" (and every other socket) for up to nginx's 300 s. Next dev leaves a WebSocket path it
+  doesn't know unanswered, and refuses an Origin missing from `allowedDevOrigins` by writing a bare "Unauthorized"
+  that isn't HTTP (nginx passed it on as HTTP/0.9; the edge waited for a header that never came). nginx can't cut
+  that wait alone: `proxy_read_timeout` is also the idle limit of an open socket. So, in the generated include
+  (`renderProjectsConfText`, its `ws` argument, tested): (1) at the server's level, a handshake to a project's
+  `/_next` or `/__nextjs` (Next's dev resources) whose Origin is the request's own host or one of APP_PUBLIC_HOSTS
+  goes on without its Origin (Next lets a request with none through; another site's Origin is kept, and refused as
+  before); (2) each project's `Upgrade: websocket` requests go to the **handshake guard** (`server/ws-guard.mjs`, its
+  core `src/lib/ws-guard-core.mjs`, tested; one `if` per location with a proxy_pass, the app named in
+  `X-Spiridus-Upstream`, which a client can't send through), which hands the app's answer back as soon as it is HTTP
+  and from then on only copies bytes (nginx's 300 s idle limit stays the only one), and otherwise answers 502 (not
+  HTTP, closed, refused) or 504 (nothing within 3 s; the same port and path then get 300 ms for 20 s, so a page
+  retrying a dead path holds the queue 0.3 s a try, not 3); its log says which app and why. The guard is a process
+  of its own (127.0.0.1:2999, `WS_GUARD_PORT`; `WS_GUARD=off` for none), kept up by the live admin
+  (`src/lib/ws-guard.ts`, `startWsGuardKeeper` in instrumentation.ts; `WS_GUARD_ON_DEV=1` for a test instance) in a
+  user scope (`spiridus-ws-guard-<id>.scope`, 256 MB) so an admin restart doesn't cut the sockets; one of another
+  version (a hash of its two files) is replaced without cutting them (SO_REUSEPORT: the new one listens, then tells
+  the old to stop taking connections; it leaves once its sockets have closed). Log:
+  `/tmp/projects/spiridus-ws-guard.log`. The include routes through it only while it answers its health check
+  (`GET /__spiridus/ws-guard`, asked at most every 10 s), and where it can't be reached nginx's own 502 sends the
+  handshake to the app as before (`location @spiridus_ws/projects/<name>`, not a route of its own on the Nginx page).
+  The live admin writes the include again at its start and whenever the guard comes or goes, if it differs from what
+  the DB and the guard say (`syncProjectsConf`; nginx -t refusing it puts the old one back), so a deploy brings it
+  with no port to change. An app run by a command keeps its login, Origin check and stripped prefix (its own
+  variable: an `auth_request`'s subrequest runs the server's `set`s again). The terminal window, its handshake pending
+  5 s, says in plain words what may be holding it (`slow` in `terminal-bridge.ts`: the socket is left to finish, as a
+  new one would queue behind it; retries after a close are spaced 1.5 s doubling to 8 s, ±20%).
 - **Auth is enforced in-app by `src/proxy.ts`** — Next 16's "Proxy" (the renamed
   Middleware; `middleware.ts` is deprecated). It gates every route behind a signed
   session cookie (`admin_session`, HMAC-SHA256 via `src/lib/session.ts`, key =
@@ -166,7 +196,11 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `.env` (Next never overrides a variable that's already set). The tmux server
   behind every terminal gets the same allowlist, and since it keeps the env it
   started with, `terminals.ts` unsets an admin's variables from its global env
-  once per admin process (`staleTmuxEnvKeys`). **How it runs is
+  once per admin process (`staleTmuxEnvKeys`). `PUBLIC_HOST` is the admin's, else its APP_PUBLIC_HOSTS
+  (`publicHostOf`: install.sh puts only that in the units, never PUBLIC_HOST in .env.local, so most servers' apps had
+  none and Next refused the public host's HMR socket); server.mjs sets it for the whole admin, and a tmux server that
+  lacks it (one the admin didn't start: over SSH, or Genie's chat runner, which then serves the admin's terminals)
+  gets it in its global env (`tmuxEnvToAdd`), for the shells opened after. **How it runs is
   per app** (`apps.run_*`, the app card's Runs row, `src/lib/run-isolation.ts`,
   pure and tested): on the box, in a systemd user scope per run
   (`systemd-run --user --scope`, `spiridus-<slug>-<id>.scope`, named in

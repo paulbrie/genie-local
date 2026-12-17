@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 import { CHIEF_OPTION, CHIEF_WAS_OPTION, chiefFirst, chiefOf, type ChiefSession } from "@/lib/chief-of-staff";
-import { cleanEnv, staleTmuxEnvKeys } from "@/lib/clean-env.mjs";
+import { cleanEnv, staleTmuxEnvKeys, tmuxEnvToAdd } from "@/lib/clean-env.mjs";
 import { unshielded } from "@/lib/oom-shield.mjs";
 import { PASTE_DIR as PASTES } from "@/lib/terminal-pastes";
 import { memBytesByProcessTree } from "@/lib/runner";
@@ -350,7 +350,10 @@ function execTmux(args: string[], opts: { env: NodeJS.ProcessEnv; timeout: numbe
 // A server started before that (by an older admin) keeps what it was given for
 // as long as it runs. Once per admin process, take the admin's variables out of
 // its global environment: shells already open keep theirs, every new terminal
-// and pane gets the clean one. No server: the next one starts clean.
+// and pane gets the clean one. No server: the next one starts clean. And a server
+// the admin didn't start (over SSH, Genie's chat runner) gets the box's
+// PUBLIC_HOST, which it lacked (`tmuxEnvToAdd`): a project started by hand or by
+// an agent in a terminal then had none, and Next refused the public host.
 let scrubbed: Promise<void> | null = null;
 function scrubTmuxEnv(): Promise<void> {
   return (scrubbed ??= (async () => {
@@ -362,9 +365,13 @@ function scrubTmuxEnv(): Promise<void> {
       return;
     }
     // "KEY=value", or "-KEY" for one already unset
-    const keys = out.split("\n").filter((l) => l.includes("=") && !l.startsWith("-")).map((l) => l.slice(0, l.indexOf("=")));
-    for (const key of staleTmuxEnvKeys(keys)) {
+    const set = out.split("\n").filter((l) => l.includes("=") && !l.startsWith("-"));
+    const present = Object.fromEntries(set.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+    for (const key of staleTmuxEnvKeys(Object.keys(present))) {
       await execTmux(["set-environment", "-g", "-u", key], opts).catch(() => {});
+    }
+    for (const [key, value] of Object.entries(tmuxEnvToAdd(present))) {
+      await execTmux(["set-environment", "-g", key, value], opts).catch(() => {});
     }
   })());
 }

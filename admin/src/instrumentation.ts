@@ -33,6 +33,12 @@ export async function register() {
     const { startRailwayCollector } = await import("./lib/railway-collector");
     startRailwayCollector();
   }
+  // The WebSocket handshake guard in front of the projects' apps (src/lib/ws-guard.ts), kept up by the live admin
+  // only, and the nginx include in line with it and with this build (WS_GUARD_ON_DEV=1 for a test instance).
+  if (process.env.NODE_ENV === "production" || process.env.WS_GUARD_ON_DEV === "1") {
+    const [{ startWsGuardKeeper }, { syncProjectsConf }] = await Promise.all([import("./lib/ws-guard"), import("./lib/nginx")]);
+    startWsGuardKeeper(syncProjectsConf);
+  }
   // The progress note on the requests that came from the portal, from the screens of the agents on them, every half
   // minute (src/lib/portal/progress.ts): the live admin's, the one whose terminals the agents run in.
   if (process.env.NODE_ENV === "production" || process.env.PORTAL_PROGRESS_ON_DEV === "1") {

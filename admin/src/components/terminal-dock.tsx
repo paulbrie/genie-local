@@ -1245,6 +1245,8 @@ function TerminalView({
   const [live] = useSubject(liveTerminals);
   const memBytes = live.find((t) => t.name === name)?.memBytes ?? 0;
   const [conn, setConn] = useState<ConnState>("connecting");
+  // (once open, a later try is a reconnection, whatever the bridge says of it)
+  const [wasOpen, setWasOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const base = `${API}/${encodeURIComponent(name)}`;
 
@@ -1261,7 +1263,11 @@ function TerminalView({
     const el = containerRef.current;
     if (!el) return;
     if (hasTerminal(name)) reattachTerminal(name, el);
-    else createTerminal(el, name, FONT_PX[fontSize], setConn);
+    else
+      createTerminal(el, name, FONT_PX[fontSize], (c) => {
+        setConn(c);
+        if (c === "open") setWasOpen(true);
+      });
     return () => {
       disposeTerminal(name);
     };
@@ -1581,10 +1587,28 @@ function TerminalView({
         style={mobile && hiddenRow ? { marginBottom: -hiddenRow } : undefined}
       />
       {conn !== "open" && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
-          <span className="rounded-full bg-background/85 px-3 py-1 text-xs text-muted-foreground shadow ring-1 ring-foreground/10 backdrop-blur">
-            {conn === "connecting" ? "Connecting…" : "Reconnecting…"}
-          </span>
+        // (the pill low in the window, as before; the longer notice in its middle, over the pane, not the footer)
+        <div
+          className={`pointer-events-none absolute flex justify-center px-4 ${conn === "slow" ? "inset-0 items-center" : "inset-x-0 bottom-4"}`}
+          role="status"
+          aria-live="polite"
+        >
+          {conn === "slow" ? (
+            // The browser opens one WebSocket at a time to an address while one is pending, and the owner's servers
+            // share one: another tab's socket nobody answers holds this one (terminal-bridge.ts, ConnState).
+            <div className="w-full max-w-sm rounded-lg bg-background/90 px-3 py-2 text-xs text-muted-foreground shadow ring-1 ring-foreground/10 backdrop-blur">
+              <p className="font-medium text-foreground">{wasOpen ? "Still reconnecting…" : "Still connecting…"}</p>
+              <p className="mt-1 leading-relaxed">
+                Another tab may be holding the connection: a project&apos;s page in development, on this server or
+                another of yours (they share one address). Closing or reloading those tabs lets this one through; it
+                connects by itself.
+              </p>
+            </div>
+          ) : (
+            <span className="rounded-full bg-background/85 px-3 py-1 text-xs text-muted-foreground shadow ring-1 ring-foreground/10 backdrop-blur">
+              {wasOpen ? "Reconnecting…" : "Connecting…"}
+            </span>
+          )}
         </div>
       )}
       {!mobile && (

@@ -243,6 +243,115 @@ describe("the nginx routes (T242)", () => {
     assert.ok(!renderProjectsConfText([{ project: "garden", app: "", port: 4000, mount: "/projects/garden" }], { check: "http://127.0.0.1:3002/admin/api/authcheck", login: "/admin/login", hosts: [] }).includes("app-auth"));
   });
 
+  describe("WebSocket handshakes", () => {
+    const auth = { check: "http://127.0.0.1:3002/admin/api/authcheck", login: "/admin/login", hosts: ["paul.cloud.example"] };
+    const rows = [
+      { project: "garden", app: "", port: 4000, mount: "/projects/garden" },
+      { project: "rts", app: "", port: 4173, mount: "/projects/rts", gated: true },
+    ];
+    const blockOf = (text: string, head: string) => {
+      const from = text.slice(text.indexOf(head));
+      return from.slice(0, from.indexOf("\n}") + 2).split("\n").map((l) => l.trim());
+    };
+    const originRule = (text: string) => {
+      const m = /^if \(\$spiridus_ws_check ~\* "(.+)"\) \{ set \$spiridus_ws_origin ""; \}$/m.exec(text);
+      assert.ok(m, "the Origin rule");
+      return new RegExp(m[1], "i");
+    };
+
+    it("drops the Origin of a project's dev-resource handshake from this server's own pages, and of nothing else", () => {
+      const text = renderProjectsConfText(rows, auth, { guard: null, hosts: ["paul.cloud.example", "bad host;"] });
+      // once, at the server's level, before the locations
+      const at = text.indexOf("set $spiridus_ws_origin $http_origin;");
+      assert.ok(at > 0 && at < text.indexOf("location"));
+      assert.equal(text.split("proxy_set_header Origin $spiridus_ws_origin;").length, 2);
+      assert.match(text, /^set \$spiridus_ws_upstream "";$/m);
+      assert.match(text, /^proxy_set_header X-Spiridus-Upstream \$spiridus_ws_upstream;$/m);
+      assert.ok(!text.includes("bad host"));
+      const re = originRule(text);
+      const drops = [
+        "websocket https://paul.cloud.example paul.cloud.example /projects/garden/_next/webpack-hmr",
+        "websocket https://paul.cloud.example paul.cloud.example /projects/garden/_next/hmr?id=1",
+        "WebSocket http://box.test:18443 box.test:18443 /projects/a/b/__nextjs_original-stack-frame",
+        // the box's own other name
+        "websocket https://paul.cloud.example 10.0.0.5:3000 /projects/garden/_next/hmr",
+      ];
+      for (const s of drops) assert.ok(re.test(s), s);
+      const keeps = [
+        // another site, or one that only starts like this one
+        "websocket https://evil.example paul.cloud.example /projects/garden/_next/hmr",
+        "websocket https://paul.cloud.example.evil.example paul.cloud.example /projects/garden/_next/hmr",
+        "websocket https://box.test box.test.evil.example /projects/garden/_next/hmr",
+        "websocket null paul.cloud.example /projects/garden/_next/hmr",
+        // no upgrade, another upgrade, no Origin
+        " https://paul.cloud.example paul.cloud.example /projects/garden/_next/hmr",
+        "h2c https://paul.cloud.example paul.cloud.example /projects/garden/_next/hmr",
+        "websocket  paul.cloud.example /projects/garden/_next/hmr",
+        // an app's own socket, or the admin's
+        "websocket https://paul.cloud.example paul.cloud.example /projects/garden/socket",
+        "websocket https://paul.cloud.example paul.cloud.example /admin/_next/webpack-hmr",
+        "websocket https://paul.cloud.example paul.cloud.example /admin/pty",
+      ];
+      for (const s of keeps) assert.ok(!re.test(s), s);
+      // no guard: the locations as before
+      assert.match(text, /^location \/projects\/garden \{ proxy_pass http:\/\/127\.0\.0\.1:4000; \}$/m);
+      assert.ok(!text.includes("if ($http_upgrade") && !text.includes("@spiridus_ws"));
+    });
+
+    it("with the guard, sends each project's handshakes to it, and to the app when it can't be reached", () => {
+      const text = renderProjectsConfText(rows, auth, { guard: 2999, hosts: ["paul.cloud.example"] });
+      assert.deepEqual(blockOf(text, "location /projects/garden {"), [
+        "location /projects/garden {",
+        'if ($http_upgrade ~* "^websocket$") {',
+        'set $spiridus_ws_upstream "4000";',
+        "proxy_pass http://127.0.0.1:2999;",
+        "error_page 502 = @spiridus_ws/projects/garden;",
+        "}",
+        "proxy_pass http://127.0.0.1:4000;",
+        "}",
+      ]);
+      assert.match(text, /^location @spiridus_ws\/projects\/garden \{ set \$spiridus_ws_upstream ""; proxy_pass http:\/\/127\.0\.0\.1:4000; \}$/m);
+      // the gated one: its own variable (an auth_request's subrequest runs the server's `set`s again), signed in first
+      const gated = blockOf(text, "location /projects/rts/ {");
+      assert.deepEqual(gated.slice(0, 11), [
+        "location /projects/rts/ {",
+        'set $spiridus_origin "$http_origin $http_host";',
+        'set $spiridus_ws_gated "";',
+        'if ($spiridus_origin !~* "^( [^ ]+|https?://([^ ]+) \\2|https?://(paul\\.cloud\\.example) [^ ]+)$") { return 403; }',
+        'if ($http_upgrade ~* "^websocket$") {',
+        'set $spiridus_ws_gated "4173 /projects/rts";',
+        "proxy_pass http://127.0.0.1:2999;",
+        "error_page 401 = @spiridus_app_login;",
+        "error_page 502 = @spiridus_ws/projects/rts;",
+        "}",
+        "auth_request /__spiridus/app-auth;",
+      ]);
+      assert.ok(gated.includes("proxy_set_header X-Spiridus-Upstream $spiridus_ws_gated;"));
+      assert.ok(gated.includes("proxy_set_header Origin http://127.0.0.1:4173;"));
+      const fallback = blockOf(text, "location @spiridus_ws/projects/rts {");
+      assert.equal(fallback[1], "rewrite ^/projects/rts(/.*)$ $1 break;");
+      assert.ok(fallback.includes('proxy_set_header X-Spiridus-Upstream "";'));
+      assert.ok(fallback.includes("proxy_set_header Host 127.0.0.1:4173;"));
+      assert.equal(fallback.at(-2), "proxy_pass http://127.0.0.1:4173;");
+      // no `proxy_set_header` in an `if` (nginx refuses it there)
+      for (const block of text.split('if ($http_upgrade ~* "^websocket$") {').slice(1)) assert.ok(!block.slice(0, block.indexOf("}")).includes("proxy_set_header"));
+    });
+
+    it("never routes to a guard port that isn't one", () => {
+      for (const guard of [0, -1, 70000, 3.5]) {
+        assert.ok(!renderProjectsConfText(rows, auth, { guard, hosts: [] }).includes("if ($http_upgrade"), String(guard));
+      }
+    });
+
+    it("lists an app once on the routes page, its fallback and the guard aside", () => {
+      const text = renderProjectsConfText(rows.slice(0, 1), auth, { guard: 2999, hosts: [] });
+      const { routes } = extractRoutes(parseNginx(`server { listen 3000; ${text} }`, "/opt/project/admin/nginx/projects.conf"), () => true);
+      assert.deepEqual(routes.map((r) => `${r.modifier}${r.path} ${r.upstream.kind === "proxy" ? r.upstream.port : r.upstream.kind}`), ["/projects/garden 4000"]);
+      const dead = findProblems({ routes, servers: [], listeners: [], apps: [{ appId: 1, project: "garden", app: "", port: 4000, mount: "/projects/garden", running: false }] });
+      assert.equal(dead.filter((p) => p.kind === "dead-route").length, 1);
+    });
+  });
+
   it("knows a stopped gated app's route by its mount with a slash", () => {
     const top = parseNginx(`server { listen 3000; location /projects/rts/ { auth_request /__spiridus/app-auth; proxy_pass http://127.0.0.1:4173/; } }`, "/opt/project/admin/nginx/projects.conf");
     const { servers, routes } = extractRoutes(top, () => true);

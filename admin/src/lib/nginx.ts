@@ -12,11 +12,12 @@ import { apps, projects } from "@/db/schema";
 import {
   DEFAULT_PORT_POLICY, applyWithRollback, diffLines, expandIncludes, extractRoutes, findProblems, parseNginx,
   portChangeConflicts, renderProjectsConfText, type AppAuth, type AppRow, type ConfRow, type Conflict, type DiffLine, type ListenerInfo,
-  type PortPolicy, type Problem, type Route, type ServerInfo,
+  type PortPolicy, type Problem, type Route, type ServerInfo, type WsRoutes,
 } from "@/lib/nginx-routes";
 import { readListeners } from "@/lib/listeners";
 import { isAppServerRunning } from "@/lib/run-slug";
 import { listRunningSlugs } from "@/lib/runner";
+import { wsGuardPort } from "@/lib/ws-guard";
 
 const execFileAsync = promisify(execFile);
 
@@ -42,6 +43,9 @@ export function mountPath(
     : `/projects/${proj}/${app}`;
 }
 
+/** The admin's public hosts (APP_PUBLIC_HOSTS): its pages' origins, and so every project's. */
+const publicHosts = () => (process.env.APP_PUBLIC_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
+
 /**
  * The admin nginx asks whether a request to an app run by a command is signed in: the live one, on the loopback with
  * its base path (as /vscode/ in the site's config), whichever instance writes the include; `NGINX_APP_AUTH_ADMIN`
@@ -53,8 +57,13 @@ function appAuth(): AppAuth {
   return {
     check: `${base.origin}${prefix}/api/authcheck`,
     login: `${prefix}/login`,
-    hosts: (process.env.APP_PUBLIC_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean),
+    hosts: publicHosts(),
   };
+}
+
+/** The WebSocket handshakes' rules: the guard while it answers (src/lib/ws-guard.ts), whichever instance writes. */
+async function wsRoutes(): Promise<WsRoutes> {
+  return { guard: await wsGuardPort(), hosts: publicHosts() };
 }
 
 /** Every app with its port and mount path (and an id), in the include's order; `gated` when it runs by a set command. */
@@ -86,7 +95,8 @@ export async function appPorts(): Promise<number[]> {
 }
 
 export async function renderProjectsConf(): Promise<string> {
-  return renderProjectsConfText(await appConfRows(), appAuth());
+  const [rows, ws] = await Promise.all([appConfRows(), wsRoutes()]);
+  return renderProjectsConfText(rows, appAuth(), ws);
 }
 
 export type NginxApplyResult = {
@@ -124,6 +134,18 @@ async function applyConf(conf: string): Promise<NginxApplyResult> {
  */
 export async function applyNginx(): Promise<NginxApplyResult> {
   return applyConf(await renderProjectsConf());
+}
+
+/**
+ * The include brought in line with the DB and the guard when it isn't (the live admin's, at its start and when the
+ * WebSocket guard comes or goes: src/lib/ws-guard.ts), so a deploy's change to what's generated reaches nginx with no
+ * port to change. nginx -t refusing it puts the previous one back, routes untouched. What it did, or null for nothing.
+ */
+export async function syncProjectsConf(why: string): Promise<string | null> {
+  const [rendered, onDisk] = await Promise.all([renderProjectsConf(), fs.readFile(PROJECTS_CONF_PATH, "utf8").catch(() => null)]);
+  if (rendered === onDisk) return null;
+  const r = await applyConf(rendered);
+  return `${why}: ${r.ok ? "written and reloaded" : r.message}`;
 }
 
 // ---- the routes page (T242) ----------------------------------------------------
@@ -194,10 +216,10 @@ export type PortChangePreview = { conflicts: Conflict[]; diff: DiffLine[]; chang
 
 /** What giving `appId` the port `port` would do: the conflicts, and the generated include's diff. */
 export async function previewPortChange(appId: number, port: number | null): Promise<PortChangePreview> {
-  const [rows, ls, appList] = await Promise.all([appConfRows(), readListeners(), appRows()]);
+  const [rows, ls, appList, ws] = await Promise.all([appConfRows(), readListeners(), appRows(), wsRoutes()]);
   const conflicts = portChangeConflicts(appId, port, appList, ls);
-  const before = renderProjectsConfText(rows, appAuth());
-  const after = renderProjectsConfText(rows.map((r) => (r.appId === appId ? { ...r, port } : r)), appAuth());
+  const before = renderProjectsConfText(rows, appAuth(), ws);
+  const after = renderProjectsConfText(rows.map((r) => (r.appId === appId ? { ...r, port } : r)), appAuth(), ws);
   return { conflicts, diff: diffLines(before, after), changed: before !== after };
 }
 
