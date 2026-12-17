@@ -43,3 +43,5 @@ Thumbs.db
 /.genie-instance.json
 # the Slack bot's threads (message → terminal) and muted terminals (admin/src/lib/slack)
 /.slack/
+# codex-box's login, jobs (patches, logs) and work copies (tools/codex-box)
+/.codex-box/

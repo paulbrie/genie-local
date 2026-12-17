@@ -1,0 +1,19 @@
+# The projects codex-box may copy into a box. Anything not listed here is refused.
+#
+# repo          the project's git checkout (read only: the launcher clones a commit of it)
+# node_modules  optional: mounted read-only into the box at node_modules/ (installed
+#               outside: the box has no npm registry)
+# hide          optional: folders inside node_modules that the box must not see
+#               (caches of other work); each is covered by an empty, writable tmpfs
+# checks        optional: commands `codex-box check --project NAME` runs in the box,
+#               to show the box is useful (each through bash -c, in the work copy)
+
+[armata]
+repo = "/opt/project/projects/armata"
+node_modules = "/opt/project/projects/armata/node_modules"
+hide = [".vitest-cache", ".vite", ".vite-temp"]
+checks = [
+  "npm run typecheck",
+  "npm run lint",
+  "npx vitest run src/lib/lite",
+]

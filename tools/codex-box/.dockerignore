@@ -1,0 +1,4 @@
+# only the files the image needs
+*
+!box/entry.sh
+!box/forward.mjs

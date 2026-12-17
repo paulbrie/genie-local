@@ -1,0 +1,6 @@
+# codex-box's egress allowlist: the only host names the box can reach, through
+# the host's filter (egress-proxy.py), on port 443 only. Exact names, no
+# wildcards; one per line, then its reason. Found by running Codex in the box
+# with nothing allowed and reading the filter's refusals (README.md).
+auth.openai.com  # Codex sign-in: the device code, its polling, the token exchange and renewal
+chatgpt.com  # Codex with a ChatGPT login: the model (backend-api/codex/responses), its model list and account checks
