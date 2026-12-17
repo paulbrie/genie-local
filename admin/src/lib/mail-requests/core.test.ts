@@ -19,8 +19,11 @@ import {
   parseInboxPage,
   portalMailRight,
   projectAddress,
+  projectNamed,
+  requestTitle,
   senderOf,
   splitBody,
+  subjectProject,
   type DecideContext,
   type InboxMessage,
   type LogRowView,
@@ -331,10 +334,11 @@ function view(o: Partial<LogRowView>): LogRowView {
 describe("words", () => {
   it("say would while it's a trial", () => {
     assert.equal(describeRow(view({})), "Would create a request on shop");
-    assert.equal(describeRow(view({ reason: "start_code", who: "Owner" })), "Would create a request on shop and send Owner a code to start work");
-    assert.equal(describeRow(view({ reason: "ticket_forwarded" })), "Would create a request on shop, and not start work: it has forwarded text");
+    // no code yet (step 5): someone who may start work gets a request as anyone else
+    assert.equal(describeRow(view({ reason: "start_code", who: "Owner" })), "Would create a request on shop");
+    assert.equal(describeRow(view({ reason: "ticket_forwarded" })), "Would create a request on shop");
     assert.equal(describeRow(view({ state: "commented", reason: "comment", taskId: 12 })), "Would add a comment to #12 on shop");
-    assert.equal(describeRow(view({ trial: false, taskId: 12 })), "Created a request on shop (#12)");
+    assert.equal(describeRow(view({ trial: false, taskId: 12 })), "Created #12 on shop");
   });
   it("say why not", () => {
     assert.equal(describeRow(view({ state: "held", reason: "no_project", project: null, note: { projects: 3 } })), "Held: no project. Sent to the plain address, and Ana may ask on 3 projects");
@@ -356,5 +360,77 @@ describe("words", () => {
     assert.equal(errorWords("http", "HTTP 502"), "Genie answered with an error (HTTP 502).");
     assert.deepEqual([1, 2, 3, 4, 5, 10].map(backoffMs), [120_000, 240_000, 480_000, 900_000, 900_000, 900_000]);
     assert.equal(backoffMs(0), 60_000);
+  });
+});
+
+const pick = (d: { state: string; reason: string; projectId: number | null }) => ({ state: d.state, reason: d.reason, projectId: d.projectId });
+
+describe("the project a subject names (step 4)", () => {
+  const named = [
+    { id: 1, slug: "shop", name: "The Shop" },
+    { id: 2, slug: "Web", name: null },
+    { id: 3, slug: "tools", name: "shop" },
+  ];
+  it("is one project's slug or name before a colon, any case, after Re:/Fwd:", () => {
+    assert.equal(subjectProject("web: the header is cut", named)?.id, 2);
+    assert.equal(subjectProject("Re: Fwd: WEB : the header", named)?.id, 2);
+    assert.equal(subjectProject("the shop: blurry logo", named)?.id, 1);
+    assert.equal(subjectProject("shop: two projects answer to it", named), null, "a slug of one and the name of another: none");
+    assert.equal(subjectProject("Re: the header is cut", named), null);
+    assert.equal(subjectProject("the header: it's cut", named), null);
+    assert.equal(projectNamed("  The   Shop ", named)?.id, 1);
+  });
+  it("is taken only when they may ask on it, else the next rule decides", () => {
+    // Ana may ask on shop (1) and Web (2), not tools (3)
+    assert.deepEqual(pick(decide(msg({ subject: "Web: the header is cut" }), ctx())), { state: "filed", reason: "ticket", projectId: 2 });
+    assert.deepEqual(pick(decide(msg({ subject: "tools: the header is cut" }), ctx())), { state: "held", reason: "no_project", projectId: null });
+    // an agreed +tag wins over the subject
+    assert.deepEqual(pick(decide(msg({ subject: "Web: x", ...tagged("shop") }), ctx())), { state: "filed", reason: "ticket", projectId: 1 });
+  });
+  it("comes off the request's title, and a title is never empty", () => {
+    assert.equal(requestTitle("Re: web: the header is cut", { id: 2, slug: "Web" }, "Ana"), "the header is cut");
+    assert.equal(requestTitle("shop: the header", { id: 2, slug: "Web" }, "Ana"), "shop: the header");
+    assert.equal(requestTitle("web:", { id: 2, slug: "Web" }, "Ana"), "A request by email from Ana");
+  });
+});
+
+describe("an answer to our question in its thread (step 4)", () => {
+  const ask = { requestId: 77, fromAddress: "ana@corp.example" };
+  it("is about the mail asked on, never a request of its own", () => {
+    const d = decide(msg({ subject: "Re: The logo is blurry", text: "web\n\nOn Thu, Lumen wrote:\n> Which project?" }), ctx({ threadAsk: ask }));
+    assert.deepEqual([d.state, d.reason, d.askId], ["working", "answer_to_ask", 77]);
+  });
+  it("only from the person asked, only with words of their own, within the limits", () => {
+    assert.equal(decide(msg({ from: { address: "owner@own.example", name: "" }, verdict: verified("owner@own.example") }), ctx({ threadAsk: ask })).reason, "no_project");
+    assert.equal(decide(msg({ subject: "Re: x", text: "> Which project?" }), ctx({ threadAsk: ask })).reason, "empty");
+    assert.equal(decide(msg(), ctx({ threadAsk: ask, counts: { requestsHour: 0, requestsDay: 0, commentsHour: 20, serverHour: 0 } })).reason, "over_limit");
+  });
+  it("a thread with a ticket stays the ticket's", () => {
+    const d = decide(msg(), ctx({ threadAsk: ask, threadTicket: { taskId: 5, projectId: 1 } }));
+    assert.deepEqual([d.state, d.taskId], ["commented", 5]);
+  });
+});
+
+describe("the log's words for acting (step 4)", () => {
+  const row = (over: Partial<LogRowView>): LogRowView => ({ kind: "person", state: "filed", reason: "ticket", trial: false, fromAddress: "ana@corp.example", who: "Ana", project: "shop", taskId: 123, verdictReason: null, verdictVerified: true, note: null, receivedAt: NOW, ...over });
+  it("say what was done, plainly", () => {
+    assert.equal(describeRow(row({})), "Created #123 on shop");
+    assert.equal(describeRow(row({ reason: "ticket_sorted" })), "Created #123 on shop (Claude read which project)");
+    assert.equal(describeRow(row({ reason: "ticket_answer" })), "Created #123 on shop, once they named the project");
+    assert.equal(describeRow(row({ reason: "ticket_chosen" })), "Created #123 on shop (the project chosen here)");
+    assert.equal(describeRow(row({ state: "asking", reason: "unclear", taskId: null, project: null })), "Asked which project");
+    assert.equal(describeRow(row({ state: "asking", reason: "unclear", note: { asks: 2 } })), "Asked again which project");
+    assert.equal(describeRow(row({ state: "held", reason: "unclear", taskId: null })), "Held: still not clear which project, after asking twice");
+    assert.equal(describeRow(row({ state: "answered", reason: "question", taskId: null, project: null })), "Answered a question");
+    assert.equal(describeRow(row({ state: "resolved", reason: "project", note: { project: "web" } })), "Their answer: web");
+    assert.equal(describeRow(row({ state: "closed", reason: "never_mind" })), "Closed: they said never mind");
+    assert.equal(describeRow(row({ state: "moved", reason: "correction", project: "web" })), "Moved #123 to web, as their reply asked");
+    assert.equal(describeRow(row({ state: "commented", reason: "comment_not_moved", note: { project: "web" } })), "Added a comment to #123 on shop; not moved to web: someone was already working on it");
+    assert.equal(describeRow(row({ state: "working", reason: "sort", taskId: null, project: null })), "Reading it: a request, a question, or not clear?");
+    assert.equal(describeRow(row({ state: "refused", reason: "right_off" })), "Refused: Ana's email right is off");
+  });
+  it("count the acting states as did something", () => {
+    for (const state of ["filed", "commented", "moved", "asking", "answered", "resolved", "closed"]) assert.ok(filterMatches("did", { kind: "person", state }), state);
+    assert.ok(!filterMatches("did", { kind: "person", state: "working" }));
   });
 });

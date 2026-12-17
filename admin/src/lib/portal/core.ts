@@ -104,7 +104,10 @@ export function inviteLink(origin: string, basePath: string, token: string): str
   return `${origin.replace(/\/$/, "")}${basePath}/portal#${token}`;
 }
 
-/** The comment author of an outside user (task_comments.author: 'user' | 'claude' | 'portal:<name>'). */
+/**
+ * The comment author of an outside user (task_comments.author: 'user' | 'claude' | 'portal:<name>', and from a reply
+ * by email of a user of this server 'mail:<name>', src/lib/mail-requests).
+ */
 export const portalAuthor = (name: string) => `portal:${name}`;
 
 /**
@@ -120,6 +123,7 @@ export function authorLabel(author: string, owner = "You"): string {
   // (the planning conversation's turns, discovery-core.ts: Claude, planning the request with the person)
   if (author === "discovery") return "Claude";
   if (author.startsWith("portal:")) return author.slice(7) || "Outside user";
+  if (author.startsWith("mail:")) return author.slice(5) || "By email";
   return owner;
 }
 

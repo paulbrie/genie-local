@@ -1,5 +1,6 @@
 import { MailPanel, type MailPanelData } from "@/components/mail-requests/mail-panel";
 import { mailOverview } from "@/lib/mail-requests";
+import { replyWords, zoneWords } from "@/lib/mail-requests/act-core";
 import { describeRow, fileWords, parseLogFilter, projectAddress, type DecisionNote } from "@/lib/mail-requests/core";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +35,7 @@ export default async function EmailSettingsPage({ searchParams }: { searchParams
   const now = new Date();
   const s = o.settings;
   const today = now.toISOString().slice(0, 10);
+  const zone = o.mode.zone ?? o.serverZone;
   const data: MailPanelData = {
     enabled: s.enabled,
     address: s.address,
@@ -45,6 +47,8 @@ export default async function EmailSettingsPage({ searchParams }: { searchParams
     stale: !!s.polledAt && now.getTime() - s.polledAt.getTime() > 5 * 60_000,
     readHere: o.here,
     envOff: process.env.MAIL_REQUESTS === "off",
+    mode: { ready: o.mode.ready, act: o.mode.act, actFrom: o.mode.actFrom?.toISOString() ?? null },
+    zone: { name: zone, words: zoneWords(zone), kept: o.mode.zone !== null },
     today: o.today,
     rights: o.rights.map((r) => ({
       ...r,
@@ -53,6 +57,8 @@ export default async function EmailSettingsPage({ searchParams }: { searchParams
     log: o.log.map((r) => {
       const verdict = (r.verdict ?? null) as { reason?: string; verified?: boolean } | null;
       const details = (r.details ?? {}) as Details;
+      const work = o.acts.work.get(r.id);
+      const replies = o.acts.replies.get(r.id) ?? [];
       return {
         id: r.id,
         at: r.receivedAt.toISOString(),
@@ -86,6 +92,17 @@ export default async function EmailSettingsPage({ searchParams }: { searchParams
         files: (details.attachments ?? []).map((a) => ({ words: fileWords(a), lost: !a.stored })),
         fileCount: details.files ?? 0,
         verdict: verdict?.reason ?? null,
+        replies: replies.map((x) => ({ id: x.id, words: replyWords(x), state: x.state, text: x.text, at: x.updatedAt.toISOString() })),
+        retry:
+          work && work.step !== "done"
+            ? !o.mode.act
+              ? { error: "Waiting: it goes on once “Create requests and answer” is chosen again (within 48 hours of its last step).", at: null }
+              : work.error && work.tries > 0
+                ? { error: work.error, at: work.nextAt > o.at ? work.nextAt.toISOString() : null }
+                : null
+            : null,
+        // only while acting: choosing files the request and sends the reply
+        choices: o.mode.act ? (o.choices.get(r.id) ?? null) : null,
       };
     }),
     audit: o.audit.map((a) => ({ id: a.id, at: a.at.toISOString(), by: a.by, action: a.action, detail: a.detail })),

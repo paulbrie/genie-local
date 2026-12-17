@@ -815,6 +815,82 @@ export const mailAudit = pgTable(
   (t) => [index("mail_audit_at").on(t.at)],
 );
 
+/*
+ * Step 4, acting on mail (migration 0041): what's left to do for a mail acted on, and every reply sent. The choice
+ * between "only log" and "create requests and answer" is `mail_settings.act` (and `act_from`, since when; `zone`, the
+ * time zone a question's days are counted in), added by that migration but NOT declared in mailSettings above, for
+ * the reason given there for mail_role: `readSettings`
+ * selects every declared column, so a build live before 0041 would stop the trial. Read and written with SQL in
+ * src/lib/mail-requests/store.ts; these two tables only by the code that acts, which says "not ready" without them.
+ */
+
+/** A mail being acted on: its next step, and what it needs (one row per mail_requests row acted on). */
+export const mailWork = pgTable(
+  "mail_work",
+  {
+    requestId: integer("request_id")
+      .primaryKey()
+      .references(() => mailRequests.id, { onDelete: "cascade" }),
+    // 'file' | 'comment' | 'sort' | 'resolve' | 'answer' | 'reply' | 'done' (src/lib/mail-requests/work.ts)
+    step: text("step").notNull(),
+    // file: the project; comment: the ticket; resolve: the request whose question this mail answers
+    projectId: integer("project_id"),
+    taskId: integer("task_id"),
+    originalId: integer("original_id"),
+    // the reason the request gets once filed ('ticket' | 'ticket_sorted' | 'ticket_answer' | 'ticket_chosen')
+    reason: text("reason"),
+    // reply: which words, to which mail (the manager's message id; the request's own when null)
+    replyKind: text("reply_kind"),
+    replyTo: text("reply_to"),
+    // how many times we asked which project, and the projects listed the last time (slugs, in order)
+    asks: integer("asks").notNull().default(0),
+    listed: jsonb("listed"),
+    // what the model said, as checked (kind, project, period)
+    sort: jsonb("sort"),
+    tries: integer("tries").notNull().default(0),
+    nextAt: timestamp("next_at", { withTimezone: true }).notNull().defaultNow(),
+    claimedBy: text("claimed_by"),
+    claimedUntil: timestamp("claimed_until", { withTimezone: true }),
+    // the last failure, in words
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("mail_work_due").on(t.step, t.nextAt)],
+);
+
+/**
+ * Every reply to a mail, written before mail_respond is called, with the key that call carries (the manager sends
+ * one answer per key, whatever happens after), and kept after the mail's row is purged: the limits count them.
+ */
+export const mailReplies = pgTable(
+  "mail_replies",
+  {
+    id: serial("id").primaryKey(),
+    requestId: integer("request_id").references(() => mailRequests.id, { onDelete: "set null" }),
+    // the manager's id of the mail answered
+    messageId: text("message_id").notNull(),
+    // 'filed' | 'ask' | 'ask_again' | 'portal_only' | 'held' | 'answer' | 'failed' | 'moved' | 'not_moved'
+    kind: text("kind").notNull(),
+    idemKey: text("idem_key").notNull(),
+    toAddress: text("to_address").notNull(),
+    text: text("text").notNull(),
+    // 'ready' (written, not sent yet) | 'sending' (asked of the manager) | 'sent' | 'refused' | 'failed' | 'in_doubt'
+    // | 'skipped' (over our limits: never asked of the manager)
+    state: text("state").notNull(),
+    reason: text("reason"),
+    tries: integer("tries").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("mail_replies_idem_key").on(t.idemKey),
+    index("mail_replies_to_created").on(t.toAddress, t.createdAt),
+    index("mail_replies_created").on(t.createdAt),
+    index("mail_replies_request").on(t.requestId),
+  ],
+);
+
 export type Connection = typeof connections.$inferSelect;
 export type SavedQuery = typeof savedQueries.$inferSelect;
 export type Diagram = typeof diagrams.$inferSelect;

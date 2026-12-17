@@ -1,7 +1,8 @@
 // Requests to this server by email: the rules, pure (core.test.ts). The server's mailbox lives in the Genie manager
 // (genie-mail); the admin reads it with mail_inbox (poller.ts) and decides here, for each mail, who sent it, what
-// right they have by email, on which project, and what would happen. Step 3 of the design acts on nothing: every
-// decision is only logged ("would create a request on shop"), see AGENTS.md "Requests by email".
+// right they have by email, on which project, and what would happen. While Settings → Email says "only log", every
+// decision is only logged ("would create a request on shop"); once it says "create requests and answer", mail
+// received from then on is acted on (act-core.ts, work.ts). See AGENTS.md "Requests by email".
 //
 // Who sent a mail is only ever the manager's own sender check: `verdict.verified === true` with code "verified",
 // and the address it checked, `verdict.from`. Never the From header's address, its display name, Reply-To or Cc.
@@ -23,7 +24,8 @@ export const MAIL_ROLE_LABELS: Record<MailRole | "off", string> = {
 export const MAIL_ROLE_HELP: Record<MailRole | "off", string> = {
   off: "Their mail is ignored.",
   ticket: "Their mail becomes a request on the project. Nothing starts until you start it.",
-  delegate: "Also starts an agent, after they reply with a code we send them. An agent works on this server with wide access: give this only to people you'd let use the server.",
+  delegate:
+    "Will also start an agent, after they reply with a code we send them; not yet: for now it's the same as Can ask. An agent works on this server with wide access: give this only to people you'd let use the server.",
 };
 
 /** Why a portal person can't be given "Can ask and start work" yet (the owner's decision, 2026-12-17). */
@@ -314,8 +316,13 @@ export const MAIL_KINDS = ["person", "unproven", "stranger", "automatic", "unrea
 export type MailKind = (typeof MAIL_KINDS)[number];
 export const STRANGER_KINDS: readonly MailKind[] = ["stranger", "automatic", "unreadable"];
 
-/** What became of a mail (step 3 only logs it: `trial`, "would"). Later steps add waiting_code, starting, started… */
-export type MailState = "ignored" | "refused" | "held" | "filed" | "commented";
+/**
+ * What became of a mail (a trial row only says what would have: "would"). Acting adds: working (a step is under way,
+ * work.ts), asking (we asked which project, and wait), answered (a question answered), resolved (their answer to our
+ * question, which settles the mail it was about), closed (they said never mind), moved (their reply moved the ticket).
+ * Step 5 adds waiting_code, starting, started…
+ */
+export type MailState = "ignored" | "refused" | "held" | "filed" | "commented" | "working" | "asking" | "answered" | "resolved" | "closed" | "moved";
 
 export type MailReason =
   // ignored
@@ -343,7 +350,9 @@ export type MailReason =
   | "ticket_forwarded"
   | "ticket_html_only"
   | "start_code"
-  | "comment";
+  | "comment"
+  // working: an answer to the question we asked in its thread (work.ts resolves it against the mail asked about)
+  | "answer_to_ask";
 
 /** Limits per person and per server, counted from the log (the design's table). */
 export const MAIL_LIMITS = {
@@ -360,6 +369,8 @@ export const KEEP_DAYS = 180;
 /** Mail received longer ago than this is not acted on, even if read late (the manager's own window). */
 export const MAX_AGE_MS = 48 * 3_600_000;
 
+export type ProjectRef = { id: number; slug: string; name?: string | null };
+
 export type DecideContext = {
   mailbox: string;
   /** When reading was switched on: mail received before is never acted on. */
@@ -367,9 +378,11 @@ export type DecideContext = {
   now: Date;
   people: Person[];
   /** Projects not archived. */
-  projects: { id: number; slug: string }[];
+  projects: ProjectRef[];
   /** The ticket a thread already has (a request made from its first mail), if any. */
   threadTicket: { taskId: number; projectId: number } | null;
+  /** The question we asked in this thread ("which project?") and still wait on, if any: the mail it's about, its sender. */
+  threadAsk?: { requestId: number; fromAddress: string } | null;
   /** How many requests / comments this sender already has, and the server, in the windows of MAIL_LIMITS. */
   counts: { requestsHour: number; requestsDay: number; commentsHour: number; serverHour: number };
 };
@@ -385,13 +398,15 @@ export type Decision = {
   projectId: number | null;
   /** The ticket a comment would go to. */
   taskId: number | null;
+  /** The request whose question ("which project?") this mail answers. */
+  askId: number | null;
   /** Whether the mail's own words may be kept in the log (a known address only). */
   keepText: boolean;
   /** Extra for the words: the tag the address named, how many projects they may ask on, the limit, the files. */
   note: DecisionNote | null;
 };
 
-export type DecisionNote = { tag?: string; projects?: number; limit?: string; files?: number };
+export type DecisionNote = { tag?: string; projects?: number; limit?: string; files?: number; project?: string; asks?: number };
 
 /** Who the mail is from: proven only by the manager's check, on the address it checked. */
 export function senderOf(m: { verdict: Verdict | null }): { proven: true; address: string } | { proven: false; claimed: string | null } {
@@ -441,17 +456,52 @@ const decision = (d: Partial<Decision> & Pick<Decision, "kind" | "state" | "reas
   adminUserId: null,
   projectId: null,
   taskId: null,
+  askId: null,
   keepText: false,
   note: null,
   ...d,
 });
 
+const REPLY_PREFIXES = /^\s*(?:(?:re|aw|sv|fwd?|tr|wg)\s*:\s*)+/i;
+const SUBJECT_PROJECT = /^([^:\n]{1,80}?)\s*:/;
+
+/** A project's name as the person may write it: its slug, or its name, any case. */
+const namesOf = (p: ProjectRef) => [p.slug.toLowerCase(), (p.name ?? "").replace(/\s+/g, " ").trim().toLowerCase()].filter(Boolean);
+
+/** The one project a word names (a slug or a name, any case, around it spaces), or null when none or several do. */
+export function projectNamed(word: string, projects: ProjectRef[]): ProjectRef | null {
+  const w = word.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!w) return null;
+  const hits = projects.filter((p) => namesOf(p).includes(w));
+  return new Set(hits.map((h) => h.id)).size === 1 ? hits[0] : null;
+}
+
+/**
+ * The project a subject starts with, as "<slug>: …" or "<name>: …" (after any Re:/Fwd:): exactly one project's slug
+ * or name, else null. Whether the sender may ask on it is the caller's to check.
+ */
+export function subjectProject(subject: string, projects: ProjectRef[]): ProjectRef | null {
+  const s = cleanLine(subject, 300).replace(REPLY_PREFIXES, "");
+  const m = SUBJECT_PROJECT.exec(s);
+  return m ? projectNamed(m[1], projects) : null;
+}
+
+/** A request's title: the subject without the "<project>:" it may start with (that project's), or a few words. */
+export function requestTitle(subject: string, project: ProjectRef, who: string): string {
+  let s = cleanLine(subject, 300);
+  const m = SUBJECT_PROJECT.exec(s.replace(REPLY_PREFIXES, ""));
+  if (m && namesOf(project).includes(m[1].replace(/\s+/g, " ").trim().toLowerCase())) s = s.replace(REPLY_PREFIXES, "").slice(m[0].length);
+  return titleOf(s) || cleanLine(`A request by email from ${who}`, 120);
+}
+
 /**
  * What would become of one mail, in the order the design gives: automatic and our own domain's mail ignored; an
  * unproven sender refused (logged with their text only when the address claimed is someone's here), a stranger
  * ignored; mail from before switching on, or over 48 hours old, ignored; then the person's right, the project (a
- * reply in a ticket's thread, the address's +tag agreed by envelope and To, the only project they have; never
- * guessed), the limits, and what their right allows: forwarded text and HTML-only mail never start work.
+ * reply in a ticket's thread, their answer to our "which project?" in its thread, the address's +tag agreed by
+ * envelope and To, a subject starting "<project>:" they may ask on, the only project they have; no model here: when
+ * none says, "no project", which acting hands to the model, work.ts), the limits, and what their right allows:
+ * forwarded text and HTML-only mail never start work.
  */
 export function decide(m: InboxMessage, ctx: DecideContext): Decision {
   const sender = senderOf(m);
@@ -496,18 +546,28 @@ export function decide(m: InboxMessage, ctx: DecideContext): Decision {
   let projectId: number | null = null;
   let taskId: number | null = null;
   const t = ctx.threadTicket;
+  const ask = ctx.threadAsk ?? null;
   if (t && rights.has(t.projectId)) {
     projectId = t.projectId;
     taskId = t.taskId;
+  } else if (ask && ask.fromAddress === sender.address) {
+    // their answer to "which project?": about the mail we asked on (work.ts), never a request of its own
+    if (isEmptyRequest(splitBody(m.text, m.subject), m.subject)) return decision({ ...base, state: "held", reason: "empty", portalUserId: who(null), note: { files: m.attachments.length } });
+    if (ctx.counts.commentsHour >= MAIL_LIMITS.commentsPerHour) return decision({ ...base, state: "held", reason: "over_limit", portalUserId: who(null), note: { limit: `${MAIL_LIMITS.commentsPerHour} replies an hour` } });
+    return decision({ ...base, state: "working", reason: "answer_to_ask", askId: ask.requestId, portalUserId: who(null) });
   } else {
     const { tag, mismatch } = agreedTag(m, ctx.mailbox);
     if (mismatch) return decision({ ...base, state: "held", reason: "tag_mismatch", portalUserId: who(null) });
+    const bySubject = tag ? null : subjectProject(m.subject, ctx.projects);
     if (tag) {
       const named = ctx.projects.filter((p) => p.slug.toLowerCase() === tag);
       if (named.length !== 1) return decision({ ...base, state: "held", reason: "unknown_project", portalUserId: who(null), note: { tag: cleanLine(tag, 64) } });
       projectId = named[0].id;
       if (ambiguous.has(projectId)) return decision({ ...base, state: "refused", reason: "ambiguous", projectId });
       if (!rights.has(projectId)) return decision({ ...base, state: "refused", reason: "no_right_on_project", projectId, portalUserId: who(projectId) });
+    } else if (bySubject && rights.has(bySubject.id)) {
+      // "shop: the logo is blurry": a project they may ask on, named first in the subject
+      projectId = bySubject.id;
     } else if (rights.size === 1) {
       projectId = [...rights.keys()][0];
     } else {
@@ -603,23 +663,88 @@ const ago = (from: Date, now: Date) => {
   return h >= 48 ? `${Math.round(h / 24)} days` : `${h} hours`;
 };
 
+/** A row still being worked on (work.ts), in words. */
+function workingWords(r: LogRowView, on: string): string {
+  switch (r.reason) {
+    case "ticket":
+      return `Creating a request${on}…`;
+    case "comment":
+      return `Adding a comment${r.taskId ? ` to #${r.taskId}` : ""}${on}…`;
+    case "sort":
+      return "Reading it: a request, a question, or not clear?";
+    case "answer_to_ask":
+      return "Reading their answer to which project…";
+    case "answer":
+      return "Answering their question…";
+    default:
+      return "Working on it…";
+  }
+}
+
 /** What the log says a mail did, or why not, in plain words. Trial rows say "would". */
 export function describeRow(r: LogRowView): string {
   const who = r.who ?? r.fromAddress ?? "Someone";
   const on = r.project ? ` on ${r.project}` : "";
   const would = r.trial ? "Would " : "";
   const verb = (trial: string, done: string) => (r.trial ? `${would}${trial}` : done);
+  const ref = r.taskId ? `#${r.taskId}` : "a request";
+  if (r.state === "working") return workingWords(r, on);
   switch (r.reason) {
     case "ticket":
-      return verb(`create a request${on}`, `Created a request${on}${r.taskId ? ` (#${r.taskId})` : ""}`);
+      return verb(`create a request${on}`, `Created ${ref}${on}`);
+    case "ticket_sorted":
+      return `Created ${ref}${on} (Claude read which project)`;
+    case "ticket_answer":
+      return `Created ${ref}${on}, once they named the project`;
+    case "ticket_chosen":
+      return `Created ${ref}${on} (the project chosen here)`;
+    case "comment_not_moved":
+      return `Added a comment to ${ref}${on}; not moved${r.note?.project ? ` to ${r.note.project}` : ""}: someone was already working on it`;
+    case "correction":
+      return `Moved ${ref}${r.project ? ` to ${r.project}` : ""}, as their reply asked`;
+    case "unclear":
+      if (r.state === "asking") return (r.note?.asks ?? 1) > 1 ? "Asked again which project" : "Asked which project";
+      return "Held: still not clear which project, after asking twice";
+    case "portal_question":
+      return "Asked which project: by email they can only make requests";
+    case "question":
+      return r.state === "resolved" ? "Their answer: a general question" : "Answered a question";
+    case "project":
+      return `Their answer: ${r.note?.project ?? "a project"}`;
+    case "never_mind":
+      return r.state === "resolved" ? "Their answer: never mind" : "Closed: they said never mind";
+    case "unclear_again":
+      return "Their answer wasn't clear: asked again";
+    case "unclear_held":
+      return "Their answer wasn't clear either: held for you to choose";
+    case "still_held":
+      return "Their answer wasn't clear: still held for you to choose";
+    case "reply_limit":
+      return "Held: over the reply limits, so it couldn't ask which project";
+    case "reply_failed":
+      return "Held: the question back couldn't be sent";
+    case "answer_failed":
+      return "Held: Claude couldn't put an answer together";
+    case "answer_limit":
+      return "Held: over the reply limits, so its answer wasn't sent";
+    case "answer_unsent":
+      return "Held: its answer couldn't be sent";
+    case "ticket_gone":
+      return `Held: its ticket${r.taskId ? ` #${r.taskId}` : ""} is gone`;
+    case "stale":
+      return "Held: it waited over 48 hours";
+    case "ask_closed":
+      return "Not used: the question it answered was settled already";
     case "start_code":
-      return verb(`create a request${on} and send ${who} a code to start work`, `Created a request${on} and sent a code to start work`);
     case "ticket_forwarded":
-      return verb(`create a request${on}, and not start work: it has forwarded text`, `Created a request${on}; not started: it has forwarded text`);
     case "ticket_html_only":
-      return verb(`create a request${on}, and not start work: its words are only in HTML`, `Created a request${on}; not started: its words are only in HTML`);
+      // a right to start work gets a request like any other until codes come (step 5): no line speaks of a code or a
+      // start, nor of why one wouldn't start
+      return verb(`create a request${on}`, `Created ${ref}${on}`);
     case "comment":
       return verb(`add a comment to #${r.taskId}${on}`, `Added a comment to #${r.taskId}${on}`);
+    case "answer_to_ask":
+      return verb("take it as the answer to the question asked in its thread", "Their answer to which project");
     case "no_project":
       return `Held: no project. Sent to the plain address, and ${who} may ask on ${r.note?.projects ?? "several"} projects`;
     case "unknown_project":
@@ -684,9 +809,12 @@ export function parseLogFilter(v: unknown): LogFilter {
   return typeof v === "string" && (LOG_FILTERS as readonly string[]).includes(v) ? (v as LogFilter) : "all";
 }
 
-/** Which rows a filter shows: did = filed or commented (would, in a trial); refused = refused or held. */
+/** The states that did something (or would have, in a trial): the log's "Did something". */
+export const DID_STATES = ["filed", "commented", "moved", "asking", "answered", "resolved", "closed"] as const;
+
+/** Which rows a filter shows: did = DID_STATES; refused = refused or held. */
 export function filterMatches(f: LogFilter, row: { kind: string; state: string }): boolean {
-  if (f === "did") return row.state === "filed" || row.state === "commented";
+  if (f === "did") return (DID_STATES as readonly string[]).includes(row.state);
   if (f === "refused") return row.state === "refused" || row.state === "held";
   if (f === "strangers") return (STRANGER_KINDS as readonly string[]).includes(row.kind);
   return true;

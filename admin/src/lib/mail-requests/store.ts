@@ -1,15 +1,18 @@
 // Requests by email, the database (store.test.ts runs it on a throwaway Postgres): the settings row and its lease, the
-// log, people's rights. No "server-only" import and the db handed in, so the tests can give their own; the app's
-// is in ./index.ts. The rights (`mail_role`) are read and written with SQL: schema.ts says why they aren't declared.
-// Every function throws MailNotReady while migration 0040 hasn't run (a build live before its migration), which the
-// pages show as "not ready" and the poller waits out.
+// log, people's rights, the switch between only logging and acting. No "server-only" import and the db handed in, so
+// the tests can give their own; the app's is in ./index.ts. The rights (`mail_role`), the switch (`act`,
+// `act_from`) and the zone (`zone`) are read and written with SQL: schema.ts says why they aren't declared. Every function throws
+// MailNotReady while migration 0040 hasn't run (a build live before its migration), which the pages show as "not
+// ready" and the poller waits out; without 0041, the switch reads "only log" (`ready: false`) and the trial goes on.
 
 import { and, desc, eq, inArray, isNotNull, lt, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 import * as schema from "../../db/schema";
-import { mailAudit, mailRequests, mailSettings, portalAudit } from "../../db/schema";
+import { mailAudit, mailReplies, mailRequests, mailSettings, mailWork, portalAudit } from "../../db/schema";
+import { ACT_OFF, type ActMode, type WorkPlan } from "./act-core";
 import {
+  DID_STATES,
   KEEP_DAYS,
   KEEP_STRANGERS_DAYS,
   MAIL_ROLE_LABELS,
@@ -22,7 +25,9 @@ import {
   type LogFilter,
   type MailRole,
   type Person,
+  type ProjectRef,
 } from "./core";
+import { knownZone } from "./digest-core";
 
 export type Db = NodePgDatabase<typeof schema>;
 export type MailSettings = typeof mailSettings.$inferSelect;
@@ -35,6 +40,13 @@ export const LEASE_MS = 90_000;
 export class MailNotReady extends Error {
   constructor() {
     super("Email requests aren't ready on this server: its database change (migration 0040) hasn't run yet.");
+  }
+}
+
+/** Migration 0041 hasn't run: reading works as a trial, but nothing can be acted on yet. */
+export class MailActNotReady extends Error {
+  constructor() {
+    super("Acting on mail isn't ready on this server: its database change (migration 0041) hasn't run yet.");
   }
 }
 
@@ -113,7 +125,7 @@ export async function startCursor(db: Db, holder: string, next: string, mailbox:
 export async function savePage(
   db: Db,
   holder: string,
-  page: { prev: string; next: string; mailbox: string; rows: NewMailRequest[]; strangersDropped: number; day: string },
+  page: { prev: string; next: string; mailbox: string; rows: NewMailRequest[]; strangersDropped: number; day: string; work?: { managerMessageId: string; plan: WorkPlan }[] },
 ): Promise<{ saved: boolean; inserted: number }> {
   return ready(() =>
     db.transaction(async (tx) => {
@@ -136,7 +148,14 @@ export async function savePage(
         .where(and(stillMine(holder), eq(mailSettings.cursor, page.prev)))
         .returning({ id: mailSettings.id });
       if (!moved.length) return { saved: false, inserted: 0 };
-      const inserted = page.rows.length ? await tx.insert(mailRequests).values(page.rows).onConflictDoNothing().returning({ id: mailRequests.id }) : [];
+      const inserted = page.rows.length ? await tx.insert(mailRequests).values(page.rows).onConflictDoNothing().returning({ id: mailRequests.id, managerMessageId: mailRequests.managerMessageId }) : [];
+      // the work of the mail acted on, for the rows this page added (a page read twice adds none twice)
+      const plans = new Map((page.work ?? []).map((w) => [w.managerMessageId, w.plan]));
+      const work = inserted.flatMap((r) => {
+        const p = plans.get(r.managerMessageId);
+        return p ? [{ requestId: r.id, step: p.step, projectId: p.projectId, taskId: p.taskId, originalId: p.originalId, reason: p.reason }] : [];
+      });
+      if (work.length) await tx.insert(mailWork).values(work).onConflictDoNothing();
       return { saved: true, inserted: inserted.length };
     }),
   );
@@ -180,6 +199,68 @@ export async function saveAddress(db: Db, mailbox: string, by: string): Promise<
   );
 }
 
+/**
+ * Only log, or create requests and answer (since when), and the time zone a question's days are counted in (null when
+ * none is kept, or Intl doesn't know it: the server's then); "only log", not ready, before migration 0041.
+ */
+export async function readMode(db: Db): Promise<ActMode> {
+  try {
+    const [row] = rowsOf<{ act: boolean; act_from: Date | string | null; zone: string | null }>(await db.execute(sql`select act, act_from, zone from mail_settings where id = 1`));
+    if (!row) return { ready: true, act: false, actFrom: null, zone: null };
+    return { ready: true, act: row.act === true, actFrom: row.act_from ? new Date(row.act_from) : null, zone: knownZone(row.zone) };
+  } catch (e) {
+    if (pgCode(e) === "42703") return ACT_OFF;
+    if (isNotReady(e)) throw new MailNotReady();
+    throw e;
+  }
+}
+
+/** What needs migration 0041: MailActNotReady without its columns, MailNotReady without the tables. */
+async function actReady<T>(f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (e) {
+    if (pgCode(e) === "42703") throw new MailActNotReady();
+    if (isNotReady(e)) throw new MailNotReady();
+    throw e;
+  }
+}
+
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/** Keep `zone` for a question's days (one Intl knows), noted in Changes; `onlyIfNone` leaves one already kept. True when it changed. */
+async function keepZone(tx: Tx, zone: string, by: string, onlyIfNone: boolean): Promise<boolean> {
+  const z = knownZone(zone);
+  if (!z) return false;
+  const [row] = rowsOf<{ zone: string | null }>(await tx.execute(sql`select zone from mail_settings where id = 1 for update`));
+  if (!row) return false;
+  const was = knownZone(row.zone);
+  if (was === z || (onlyIfNone && was)) return false;
+  await tx.execute(sql`update mail_settings set zone = ${z}, changed_by = ${by}, changed_at = now() where id = 1`);
+  await tx.insert(mailAudit).values({ by, action: "zone", detail: `${z}, was ${was ?? "none (this server's)"}` });
+  return true;
+}
+
+/**
+ * Choose between only logging and acting. Acting applies to mail received from now on (`act_from`): never to mail
+ * already in the log. Switching to acting keeps `zone` (the admin's browser's) when none is kept yet. Noted in the
+ * pane's Changes.
+ */
+export async function setActMode(db: Db, act: boolean, by: string, zone?: string | null): Promise<void> {
+  await actReady(() =>
+    db.transaction(async (tx) => {
+      await tx.execute(sql`update mail_settings set act = ${act}, act_from = case when ${act} then now() else act_from end, changed_by = ${by}, changed_at = now() where id = 1`);
+      await tx.insert(mailAudit).values({ by, action: "mode", detail: act ? "create requests and answer, for mail from now on" : "only log" });
+      if (act && zone) await keepZone(tx, zone, by, true);
+    }),
+  );
+}
+
+/** Count a question's days in `zone` from now on (the pane's "Use this browser's time zone"). True when it changed. */
+export async function setZone(db: Db, zone: string, by: string): Promise<boolean> {
+  return actReady(() => db.transaction((tx) => keepZone(tx, zone, by, false)));
+}
+
 /** Strangers' rows after 30 days, the rest after 180. */
 export async function purgeLog(db: Db): Promise<number> {
   return ready(async () => {
@@ -191,6 +272,10 @@ export async function purgeLog(db: Db): Promise<number> {
       .delete(mailRequests)
       .where(and(notInArray(mailRequests.kind, [...STRANGER_KINDS]), lt(mailRequests.receivedAt, sql`now() - ${`${KEEP_DAYS} days`}::interval`)))
       .returning({ id: mailRequests.id });
+    // the replies, kept as long as the rest (the limits count only the last day's); none before migration 0041
+    await db.delete(mailReplies).where(lt(mailReplies.createdAt, sql`now() - ${`${KEEP_DAYS} days`}::interval`)).catch((e) => {
+      if (!isNotReady(e)) throw e;
+    });
     await db.update(mailSettings).set({ purgedAt: sql`now()` }).where(eq(mailSettings.id, 1));
     return strangers.length + rest.length;
   });
@@ -217,22 +302,51 @@ export async function loadPeople(db: Db): Promise<Person[]> {
   });
 }
 
-export async function loadProjects(db: Db): Promise<{ id: number; slug: string }[]> {
-  return ready(() => db.select({ id: schema.projects.id, slug: schema.projects.slug }).from(schema.projects).where(eq(schema.projects.archived, false)));
+export async function loadProjects(db: Db): Promise<ProjectRef[]> {
+  return ready(() => db.select({ id: schema.projects.id, slug: schema.projects.slug, name: schema.projects.name }).from(schema.projects).where(eq(schema.projects.archived, false)));
 }
 
-/** The tickets these threads already have: a request (not a trial's) made from an earlier mail of the thread. */
+/**
+ * The tickets these threads already have: a request (not a trial's) made from an earlier mail of the thread, with the
+ * project the ticket is on now (a reply may have moved it). A ticket deleted since is none.
+ */
 export async function threadTickets(db: Db, threadIds: string[]): Promise<Map<string, { taskId: number; projectId: number }>> {
   const out = new Map<string, { taskId: number; projectId: number }>();
   if (!threadIds.length) return out;
   const rows = await ready(() =>
     db
-      .select({ threadId: mailRequests.threadId, taskId: mailRequests.taskId, projectId: mailRequests.projectId })
+      .select({ threadId: mailRequests.threadId, taskId: schema.tasks.id, projectId: schema.tasks.projectId })
       .from(mailRequests)
-      .where(and(inArray(mailRequests.threadId, threadIds), isNotNull(mailRequests.taskId), isNotNull(mailRequests.projectId), eq(mailRequests.trial, false)))
+      .innerJoin(schema.tasks, eq(schema.tasks.id, mailRequests.taskId))
+      .where(and(inArray(mailRequests.threadId, threadIds), isNotNull(mailRequests.taskId), eq(mailRequests.trial, false)))
       .orderBy(desc(mailRequests.id)),
   );
-  for (const r of rows) if (r.threadId && r.taskId && r.projectId && !out.has(r.threadId)) out.set(r.threadId, { taskId: r.taskId, projectId: r.projectId });
+  for (const r of rows) if (r.threadId && !out.has(r.threadId)) out.set(r.threadId, { taskId: r.taskId, projectId: r.projectId });
+  return out;
+}
+
+/**
+ * The questions we asked in these threads ("which project?") and still wait on, or that ended held for the owner (a
+ * late answer still settles it): the mail asked about, its sender.
+ */
+export async function threadAsks(db: Db, threadIds: string[]): Promise<Map<string, { requestId: number; fromAddress: string }>> {
+  const out = new Map<string, { requestId: number; fromAddress: string }>();
+  if (!threadIds.length) return out;
+  const rows = await ready(() =>
+    db
+      .select({ threadId: mailRequests.threadId, id: mailRequests.id, from: mailRequests.fromAddress })
+      .from(mailRequests)
+      .where(
+        and(
+          inArray(mailRequests.threadId, threadIds),
+          or(eq(mailRequests.state, "asking"), and(eq(mailRequests.state, "held"), eq(mailRequests.reason, "unclear"))),
+          eq(mailRequests.trial, false),
+          eq(mailRequests.kind, "person"),
+        ),
+      )
+      .orderBy(desc(mailRequests.id)),
+  );
+  for (const r of rows) if (r.threadId && r.from && !out.has(r.threadId)) out.set(r.threadId, { requestId: r.id, fromAddress: r.from });
   return out;
 }
 
@@ -241,6 +355,9 @@ export async function threadTickets(db: Db, threadIds: string[]): Promise<Map<st
  * address, requests in the last hour and day and comments in the last hour; the server's requests in the last hour;
  * strangers' rows today (UTC).
  */
+/** What counts as a request against the limits: filed, and what acting does instead (sorting, asking, answering). */
+const IS_REQUEST = sql`(${mailRequests.state} in ('filed', 'asking', 'answered', 'closed') or (${mailRequests.state} = 'working' and ${mailRequests.reason} in ('ticket', 'sort', 'answer')))`;
+
 export async function recentCounts(db: Db, addresses: string[], now: Date) {
   return ready(async () => {
     const hour = new Date(now.getTime() - 3_600_000);
@@ -251,9 +368,9 @@ export async function recentCounts(db: Db, addresses: string[], now: Date) {
       const rows = await db
         .select({
           from: mailRequests.fromAddress,
-          requestsHour: sql<number>`count(*) filter (where ${mailRequests.state} = 'filed' and ${mailRequests.receivedAt} > ${hour})::int`,
-          requestsDay: sql<number>`count(*) filter (where ${mailRequests.state} = 'filed')::int`,
-          commentsHour: sql<number>`count(*) filter (where ${mailRequests.state} = 'commented' and ${mailRequests.receivedAt} > ${hour})::int`,
+          requestsHour: sql<number>`count(*) filter (where ${IS_REQUEST} and ${mailRequests.receivedAt} > ${hour})::int`,
+          requestsDay: sql<number>`count(*) filter (where ${IS_REQUEST})::int`,
+          commentsHour: sql<number>`count(*) filter (where (${mailRequests.state} in ('commented', 'moved', 'resolved') or (${mailRequests.state} = 'working' and ${mailRequests.reason} in ('comment', 'answer_to_ask'))) and ${mailRequests.receivedAt} > ${hour})::int`,
         })
         .from(mailRequests)
         .where(and(inArray(mailRequests.fromAddress, addresses), eq(mailRequests.kind, "person"), sql`${mailRequests.receivedAt} > ${day}`))
@@ -264,7 +381,7 @@ export async function recentCounts(db: Db, addresses: string[], now: Date) {
     const since = new Date(Math.min(midnight.getTime(), hour.getTime()));
     const [server] = await db
       .select({
-        hour: sql<number>`count(*) filter (where ${mailRequests.state} = 'filed' and ${mailRequests.receivedAt} > ${hour})::int`,
+        hour: sql<number>`count(*) filter (where ${IS_REQUEST} and ${mailRequests.receivedAt} > ${hour})::int`,
         strangersToday: sql<number>`count(*) filter (where ${inArray(mailRequests.kind, [...STRANGER_KINDS])} and ${mailRequests.createdAt} >= ${midnight})::int`,
       })
       .from(mailRequests)
@@ -404,7 +521,7 @@ export async function listRights(db: Db): Promise<RightRow[]> {
 
 const FILTER_SQL: Record<LogFilter, SQL | undefined> = {
   all: undefined,
-  did: inArray(mailRequests.state, ["filed", "commented"]),
+  did: inArray(mailRequests.state, [...DID_STATES]),
   refused: inArray(mailRequests.state, ["refused", "held"]),
   strangers: inArray(mailRequests.kind, [...STRANGER_KINDS]),
 };
@@ -450,12 +567,33 @@ export async function todayCounts(db: Db, now = new Date()) {
         all: sql<number>`count(*)::int`,
         refused: sql<number>`count(*) filter (where ${mailRequests.state} in ('refused', 'held'))::int`,
         strangers: sql<number>`count(*) filter (where ${inArray(mailRequests.kind, [...STRANGER_KINDS])})::int`,
-        did: sql<number>`count(*) filter (where ${mailRequests.state} in ('filed', 'commented'))::int`,
+        did: sql<number>`count(*) filter (where ${inArray(mailRequests.state, [...DID_STATES])})::int`,
       })
       .from(mailRequests)
       .where(sql`${mailRequests.receivedAt} >= ${midnight}`);
     return r ?? { all: 0, refused: 0, strangers: 0, did: 0 };
   });
+}
+
+/**
+ * What acting did for these rows of the log: each one's work (its step, what's waiting, the last failure) and the
+ * replies sent about it, newest last. Empty before migration 0041.
+ */
+export async function listActs(db: Db, requestIds: number[]) {
+  const work = new Map<number, typeof mailWork.$inferSelect>();
+  const replies = new Map<number, (typeof mailReplies.$inferSelect)[]>();
+  if (!requestIds.length) return { work, replies };
+  try {
+    const [w, r] = await Promise.all([
+      db.select().from(mailWork).where(inArray(mailWork.requestId, requestIds)),
+      db.select().from(mailReplies).where(inArray(mailReplies.requestId, requestIds)).orderBy(mailReplies.id),
+    ]);
+    for (const x of w) work.set(x.requestId, x);
+    for (const x of r) if (x.requestId !== null) replies.set(x.requestId, [...(replies.get(x.requestId) ?? []), x]);
+  } catch (e) {
+    if (!isNotReady(e)) throw e;
+  }
+  return { work, replies };
 }
 
 export async function listMailAudit(db: Db, limit = 20) {

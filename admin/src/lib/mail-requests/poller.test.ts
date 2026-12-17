@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { ACT_OFF, type ActMode, type WorkPlan } from "./act-core";
 import { MAIL_LIMITS, type Person } from "./core";
 import { InboxError, MailPoller, MAX_PAGES, PAGE_LIMIT, type InboxCaller, type PollerStore } from "./poller";
 import type { NewMailRequest } from "./store";
@@ -58,6 +59,9 @@ const people: Person[] = [{ kind: "portal", id: 1, projectId: 1, name: "Ana", em
 class MemoryStore implements PollerStore {
   s = { enabled: false, cursor: null as string | null, enabledAt: null as Date | null, leaseHolder: null as string | null, leaseUntil: 0, address: null as string | null, lastError: null as string | null };
   rows: NewMailRequest[] = [];
+  work: { managerMessageId: string; plan: WorkPlan }[] = [];
+  act: ActMode = ACT_OFF;
+  asks = new Map<string, { requestId: number; fromAddress: string }>();
   dropped = 0;
   clock = Date.now();
   crashSaves = 0;
@@ -68,6 +72,9 @@ class MemoryStore implements PollerStore {
   }
   async settings() {
     return { ...this.s };
+  }
+  async mode() {
+    return this.act;
   }
   async claimLease(holder: string) {
     if (!this.s.enabled) return null;
@@ -85,9 +92,20 @@ class MemoryStore implements PollerStore {
     return true;
   }
   async context() {
-    return { people, projects: [{ id: 1, slug: "shop" }], threadTickets: new Map(), per: new Map(), serverHour: 0, strangersToday: this.rows.filter((r) => r.kind !== "person" && r.kind !== "unproven").length };
+    return {
+      people,
+      projects: [
+        { id: 1, slug: "shop" },
+        { id: 2, slug: "web" },
+      ],
+      threadTickets: new Map(),
+      threadAsks: this.asks,
+      per: new Map(),
+      serverHour: 0,
+      strangersToday: this.rows.filter((r) => r.kind !== "person" && r.kind !== "unproven").length,
+    };
   }
-  async savePage(holder: string, page: { prev: string; next: string; mailbox: string; rows: NewMailRequest[]; strangersDropped: number }) {
+  async savePage(holder: string, page: { prev: string; next: string; mailbox: string; rows: NewMailRequest[]; strangersDropped: number; work?: { managerMessageId: string; plan: WorkPlan }[] }) {
     if (this.crashSaves > 0) {
       this.crashSaves--;
       throw new Error("the process died here");
@@ -99,6 +117,7 @@ class MemoryStore implements PollerStore {
       if (r.kind === "person" && r.messageId && this.rows.some((x) => x.kind === "person" && x.messageId === r.messageId)) continue;
       this.rows.push(r);
       inserted++;
+      this.work.push(...(page.work ?? []).filter((w) => w.managerMessageId === r.managerMessageId));
     }
     this.dropped += page.strangersDropped;
     Object.assign(this.s, { cursor: page.next, address: page.mailbox, lastError: null, leaseUntil: this.clock + 90_000 });
@@ -310,5 +329,67 @@ describe("the reader", () => {
     const [r1, r2] = await Promise.all([poller.tick(), poller.tick()]);
     assert.deepEqual([r1.status, r2.status], ["ok", "busy"]);
     assert.equal(manager.calls.length, 1);
+  });
+});
+
+describe("the reader, acting (step 4)", () => {
+  const people2: Person[] = [
+    ...people,
+    { kind: "portal", id: 2, projectId: 2, name: "Ana", email: "ana@corp.example", role: "ticket", mailRole: "ticket", revoked: false },
+    { kind: "portal", id: 3, projectId: 1, name: "Pat", email: "pat@corp.example", role: "ticket", mailRole: "ticket", revoked: false },
+  ];
+  it("acts on mail received since the switch, with its work saved alongside, then runs the worker under its lease", async () => {
+    const { manager, store } = setup();
+    store.switchOn("i1.0");
+    store.act = { ready: true, act: true, actFrom: new Date(store.clock - 500), zone: null };
+    const ctx = store.context.bind(store);
+    store.context = async () => ({ ...(await ctx()), people: people2 });
+    manager.add(1, mailFrom("pat@corp.example", { received_at: new Date(store.clock - 800).toISOString() }));
+    manager.add(1, mailFrom("pat@corp.example", { received_at: new Date(store.clock).toISOString() }));
+    manager.add(1, mailFrom("ana@corp.example", { received_at: new Date(store.clock).toISOString() }));
+    manager.add(1, mailFrom("ana@corp.example", { received_at: new Date(store.clock).toISOString(), thread_id: "t-asked" }));
+    store.asks.set("t-asked", { requestId: 41, fromAddress: "ana@corp.example" });
+    const worked: string[] = [];
+    const poller = new MailPoller({
+      store,
+      inbox: manager.inbox,
+      holder: "a",
+      now: () => new Date(store.clock),
+      work: async (renew) => {
+        worked.push(String(await renew()));
+        return 2;
+      },
+    });
+    const r = await poller.tick();
+    assert.deepEqual(r, { status: "ok", pages: 1, logged: 4, more: false, worked: 2 });
+    assert.deepEqual(worked, ["true"]);
+    assert.deepEqual(
+      store.rows.map((x) => [x.managerMessageId, x.state, x.reason, x.trial]),
+      [
+        ["m-1", "filed", "ticket", true],
+        ["m-2", "working", "ticket", false],
+        ["m-3", "working", "sort", false],
+        ["m-4", "working", "answer_to_ask", false],
+      ],
+      "the one received before the switch only logged",
+    );
+    assert.deepEqual(
+      store.work.map((w) => [w.managerMessageId, w.plan.step, w.plan.originalId]),
+      [
+        ["m-2", "file", null],
+        ["m-3", "sort", null],
+        ["m-4", "resolve", 41],
+      ],
+    );
+  });
+  it("only logging, a reply in an asked thread is just a mail, and no work runs", async () => {
+    const { manager, store } = setup();
+    store.switchOn("i1.0");
+    store.asks.set("t-asked", { requestId: 41, fromAddress: "ana@corp.example" });
+    manager.add(1, mailFrom("ana@corp.example", { thread_id: "t-asked" }));
+    const poller = new MailPoller({ store, inbox: manager.inbox, holder: "a", now: () => new Date(store.clock), work: async () => assert.fail("no work while only logging") });
+    assert.equal((await poller.tick()).status, "ok");
+    assert.deepEqual(store.rows.map((x) => [x.state, x.reason, x.trial]), [["filed", "ticket", true]]);
+    assert.equal(store.work.length, 0);
   });
 });

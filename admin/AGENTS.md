@@ -818,12 +818,15 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
     the address it was downloaded from; people install it with Load unpacked.
     Editing the extension means a re-download (or a reload of the unpacked folder).
 
-## Requests by email (step 3 of 5: a trial that only logs)
+## Requests by email (step 4 of 5: tickets, answers, questions back; no codes, no starts)
 
 - The design: `~/claude-memory/projects/-opt-project/memory/mail-requests-design.txt`; the manager's side:
-  projects/genie `knowledge/mail.md` ("mail_inbox and mail_respond"). **This step acts on nothing**: no tickets,
-  comments, agents, codes or replies; each mail gets a log row saying what it would do (`trial` true). A later step
-  must leave trial rows alone.
+  projects/genie `knowledge/mail.md` ("mail_inbox and mail_respond"). Settings → Email's **What it does**: "Only
+  log" (the default, and what a deploy leaves: each mail gets a log row saying what it would do, `trial` true) or
+  "Create requests and answer" (`mail_settings.act`, `act_from`). Acting applies only to mail received from the
+  switch on (`acting` in act-core.ts), never to a row already logged; trial rows are left alone. **Nothing starts
+  work and no code is sent** (step 5): a "start work" right gets what "can ask" gets, and no mail or log line says
+  otherwise. Back to "only log", unfinished work waits (it goes on when acting returns, held after 48 h).
 - Rights: `portal_users.mail_role`, `admin_users.mail_role` (null = off, `ticket`, `delegate`), migration 0040, **not
   declared in schema.ts** (Drizzle names every declared column, so a build live before its migration would break the
   portal and sign-in): read and written with SQL in `src/lib/mail-requests/store.ts`, which throws `MailNotReady`
@@ -831,21 +834,57 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   lower of it and their portal role, and at most `ticket` for now; only admin users may have `delegate`. Saving one
   needs a valid address, lowercase, nobody else live on the project with it (`portal_users_mail_email_uq` backs it).
   `revokePortalUser` clears it. Changes: an admin session's server actions only; `portal_audit` (`mail`) and
-  `mail_audit`.
+  `mail_audit`. `mail_settings.act`/`act_from`/`zone` (0041) aren't declared either: before 0041 the mode reads as
+  "only log, not ready" (`readMode`, zone null), and the reader works as in step 3.
 - Who sent a mail is only the manager's check (`verdict.verified` and code `verified`, on `verdict.from`); the rules
   are `core.ts` (pure, tested): strangers, automatic and own-domain mail ignored (no text, subject's digits masked);
-  unproven refused (text kept only when the address claimed is someone's here); then the project (a ticket's thread,
-  an agreed `+slug` tag, their only project, never guessed), limits, forwarded/HTML-only never start work, a reply
-  with only a quote is empty. Strangers kept 30 days, the rest 180; 200 strangers a day, then only a count.
+  unproven refused (text kept only when the address claimed is someone's here); then the project by rule, never a
+  model: a ticket's thread (a comment), an answer to our "which project?" in its thread (it settles that mail), an
+  agreed `+slug` tag, a subject starting `<slug or name>:` (one project they may ask on), their only project. Limits,
+  forwarded/HTML-only never start work, a reply with only a quote is empty. Strangers kept 30 days, the rest 180;
+  200 strangers a day, then only a count. Nobody but a verified person with a right ever gets a reply.
+- Acting (`act-core.ts` pure, `work.ts`, `digest-core.ts` pure; all tested): a mail acted on gets a `mail_work` row
+  in the reader's transaction (`planOf`), and the worker (`MailWorker`, after each good round, under the reader's
+  lease, each mail under a 5-minute claim) takes it step by step: `file` (the ticket and the row in one transaction;
+  a portal person's ticket carries the portal's note, a user's says "by email"; files listed, never fetched: the
+  admin's contract has no attachment tool), `comment` (a reply in a ticket's thread; one line naming another of
+  their projects moves an open, unassigned ticket there), `sort` (no rule found the project: the model, `runClaudeData`
+  with no tools and a JSON schema, reads subject and own text as fenced data and says request / question / unclear;
+  a project outside their rights, another shape, low certainty or a failure after 3 tries is unclear), `resolve`
+  (their answer: a name, a list number, "question", "never mind" by rule, else the model; unclear asks once more,
+  then holds it for "Choose project" in the pane; "question" takes the period from the mail asked about: the sorting
+  model on it with their answer, its period only (`periodOnly`), today on any failure or odd answer, one try, never
+  a second question), `answer` (a general question, users of this server only: a digest built by code from tickets,
+  comment counts, Claude's first lines, agents' tickets and `git log` of the projects' own repos, redacted, never
+  descriptions, terminals, files, env or mail; the model answers from it alone, `cleanAnswer` redacts it), `reply`.
+  Every step moves on only from its step while claimed (`move`), so a lost claim or a crash rolls back and is done
+  again whole. Rights are read again at each step.
+- A question's days ("today", "last week": `periodOf`, the sort prompt's date, the digest's times, the answer's footer
+  "…for today, Thursday 17 December, New York time (America/New_York)") are counted in `mail_settings.zone`: an
+  admin's browser's (`browserZone`), kept when one switches to "Create requests and answer" and none is kept yet, or
+  by "Use this browser's time zone" beside What it does (shown only when the browser's differs; `setZone`, audited
+  `zone`). Null, or one Intl doesn't know (`knownZone`), is the server's zone (UTC on this box), read at each step.
+- Replies: one `mail_replies` row per reply, its words written once (`ready`), then our limits counted under an
+  advisory lock (6 an hour and 20 a day a person, 12 and 60 for the server; `skipped` past them), then `mail_respond`
+  (genie-mcp, to the verified sender, in the thread of the mail answered) with the key `mr4.<manager id>.<kind>`: a
+  retry or a crash sends the same key, which the manager answers once. A question back or an answer that can't go
+  leaves the mail held. The words of every reply are `replyText` (act-core.ts) and `answerMail` (digest-core.ts).
+  `MAIL_REQUESTS_MODEL` picks the model (sonnet by default), one call at a time in the process.
 - The reader (`poller.ts`, wired in `index.ts`, started in instrumentation.ts on the live admin or with
-  `MAIL_REQUESTS_ON_DEV=1`; `MAIL_REQUESTS=off` stops it): every minute, only while switched on in Settings → Email
-  (`mail_settings`, one row, off); no call to the manager while off. A lease in the row (90 s) keeps it to one reader
-  across prod and dev; the page's rows and the cursor in one transaction, saved only from the cursor it read; rows
-  claimed by the manager id and a person's Message-ID. At most 4 pages of 25 a round; errors in words in the row,
-  backing off to 15 min. Switching on asks `mail_inbox {start_now}` (an older manager's "Unknown tool" keeps it off).
-- UI: Settings → Email (`mail-panel.tsx`), "By email" in a project's Access tab and in Settings → Users
-  (`mail-right.tsx`), look in `mail-requests.css`. Tests: `core.test.ts`, `poller.test.ts`; `store.test.ts` needs
-  `MAIL_TEST_DATABASE_URL` (and `MAIL_TEST_PRE_DATABASE_URL`, migrated to 0039) on a throwaway Postgres.
+  `MAIL_REQUESTS_ON_DEV=1`; `MAIL_REQUESTS=off` stops it, acting included): every minute, only while switched on in
+  Settings → Email (`mail_settings`, one row, off); no call to the manager while off. A lease in the row (90 s) keeps
+  it to one reader across prod and dev; the page's rows, their work and the cursor in one transaction, saved only
+  from the cursor it read; rows claimed by the manager id and a person's Message-ID. At most 4 pages of 25 a round;
+  errors in words in the row, backing off to 15 min. Switching on asks `mail_inbox {start_now}` (an older manager's
+  "Unknown tool" keeps it off).
+- UI: Settings → Email (`mail-panel.tsx`: the switch, What it does and the zone its days are counted in, the log with
+  each reply's words and fate, retries, Choose project), "By email" in a project's Access tab and in Settings →
+  Users (`mail-right.tsx`), look in `mail-requests.css`. A comment from a user of this server by email is
+  `mail:<name>` (`authorLabel`). Tests:
+  `core.test.ts`, `act-core.test.ts`, `digest-core.test.ts`, `poller.test.ts`; `store.test.ts` needs
+  `MAIL_TEST_DATABASE_URL` (and `MAIL_TEST_PRE_DATABASE_URL`, migrated to 0039), `work.test.ts`
+  `MAIL_TEST_ACT_DATABASE_URL` (and `MAIL_TEST_PRE41_DATABASE_URL`, migrated to 0040), each its own throwaway
+  database (the files run at once).
 
 ## Work servers (a project's Servers tab)
 

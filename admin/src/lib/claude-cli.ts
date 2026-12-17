@@ -87,17 +87,27 @@ export function runClaude(
   });
 }
 
-export type ClaudeDataAnswer = { text: string; model: string; tokensIn: number; tokensOut: number; costUsd: number; ms: number };
+export type ClaudeDataAnswer = {
+  text: string;
+  /** With `schema`: the answer in that shape, as the CLI checked it (null when it gave none). */
+  structured: unknown;
+  model: string;
+  tokensIn: number;
+  tokensOut: number;
+  costUsd: number;
+  ms: number;
+};
 
 /**
  * Run the same CLI on untrusted data (a transcript to summarise, for the Agents overlay's stories): no tools at all
  * (`--tools ""`), no MCP servers, no extended thinking, our own system prompt instead of Claude Code's, the data on
  * stdin (never in argv, where `ps` would show it), nothing kept on disk (`--no-session-persistence`). Its answer with
- * its tokens, its cost at list price and its time.
+ * its tokens, its cost at list price and its time; with `schema`, held to that JSON shape (--json-schema), which
+ * the mail's sorting uses (src/lib/mail-requests).
  */
 export function runClaudeData(
   prompt: string,
-  opts: { system: string; model?: string; timeoutMs?: number },
+  opts: { system: string; model?: string; timeoutMs?: number; schema?: object },
 ): Promise<ClaudeDataAnswer> {
   return new Promise((resolve, reject) => {
     const started = Date.now();
@@ -117,6 +127,7 @@ export function runClaudeData(
         "--no-session-persistence",
         "--system-prompt",
         opts.system,
+        ...(opts.schema ? ["--json-schema", JSON.stringify(opts.schema)] : []),
       ],
       {
         cwd: "/tmp",
@@ -151,6 +162,7 @@ export function runClaudeData(
         total_cost_usd?: number;
         usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
         modelUsage?: Record<string, unknown>;
+        structured_output?: unknown;
       } | null = null;
       try {
         env = JSON.parse(out);
@@ -165,6 +177,7 @@ export function runClaudeData(
       const u = env.usage ?? {};
       resolve({
         text: env.result,
+        structured: env.structured_output ?? null,
         model: Object.keys(env.modelUsage ?? {})[0] ?? opts.model ?? "claude-haiku-4-5",
         tokensIn: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
         tokensOut: u.output_tokens ?? 0,
