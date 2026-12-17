@@ -1,0 +1,324 @@
+/*
+ * A project's Servers tab (servers-panel.tsx imports it). Its look is here, as named classes built with @apply, not as
+ * utilities in globals.css's sheet: a deploy's build reuses the last build's webpack cache, which has handed back the
+ * client stylesheet of the build before (see agent-team-overlay.css), so utilities seen for the first time in a new
+ * component can be missing on the live admin. A stylesheet of its own is compiled when it is new or changed.
+ * @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ */
+@reference "../app/globals.css";
+
+.srv {
+  @apply min-w-0 space-y-4;
+}
+
+/* the one line at the top: "8 servers · 2 working · 6 free", when it was checked, Refresh */
+.srv-top {
+  @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-2;
+}
+
+.srv-summary {
+  @apply text-lg font-semibold tracking-tight;
+}
+
+.srv-top-right {
+  @apply ml-auto flex items-center gap-3 text-xs text-muted-foreground;
+}
+
+.srv-wide-only {
+  @apply hidden sm:inline;
+}
+
+.srv-error {
+  @apply rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive;
+}
+
+.srv-error-small {
+  @apply text-xs text-destructive;
+}
+
+.srv-tip {
+  @apply max-w-sm text-left leading-snug whitespace-normal;
+}
+
+/* a card a server: two side by side where there's room, one a row on a phone */
+.srv-grid {
+  @apply grid min-w-0 items-start gap-3 lg:grid-cols-2;
+}
+
+.srv-card {
+  @apply min-w-0 space-y-3 rounded-lg border bg-card p-3 text-sm text-card-foreground shadow-xs;
+}
+
+.srv-card[data-state="unreachable"] {
+  @apply border-destructive/50;
+}
+
+/* a full disk or a job gone quiet: the card stands out */
+.srv-card[data-alert] {
+  @apply border-amber-500/70 ring-1 ring-amber-500/30;
+}
+
+.srv-head {
+  @apply flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1;
+}
+
+.srv-name {
+  @apply font-mono text-base font-semibold;
+}
+
+.srv-state {
+  @apply inline-flex items-center gap-1.5 rounded-full px-2 py-px text-xs font-medium;
+}
+
+.srv-state[data-state="free"] {
+  @apply bg-muted text-muted-foreground;
+}
+
+.srv-state[data-state="working"] {
+  @apply bg-emerald-500/15 text-emerald-700 dark:text-emerald-300;
+}
+
+.srv-state[data-state="unreachable"] {
+  @apply bg-destructive/15 text-destructive;
+}
+
+.srv-state[data-state="asking"] {
+  @apply bg-muted text-muted-foreground italic;
+}
+
+.srv-pulse {
+  @apply inline-block size-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse;
+}
+
+.srv-host {
+  @apply ml-auto min-w-0 truncate font-mono text-xs text-muted-foreground;
+}
+
+.srv-why {
+  @apply rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive;
+}
+
+.srv-late {
+  @apply text-xs text-amber-700 dark:text-amber-300;
+}
+
+.srv-idle {
+  @apply text-xs text-muted-foreground;
+}
+
+/* CPU, memory, disk: a label, a bar, the figures */
+.srv-meters {
+  @apply grid gap-1.5;
+}
+
+.srv-meters[data-stale],
+.srv-jobs[data-stale] {
+  @apply opacity-60;
+}
+
+.srv-meter {
+  @apply grid min-w-0 grid-cols-[4.5rem_minmax(3rem,1fr)_auto] items-center gap-2 text-xs;
+}
+
+.srv-meter-label {
+  @apply text-muted-foreground;
+}
+
+.srv-meter-bar {
+  @apply relative block h-1.5 overflow-hidden rounded-full bg-foreground/10;
+}
+
+.srv-meter-bar > span {
+  @apply absolute inset-y-0 left-0 rounded-full bg-emerald-500 transition-[width] duration-500;
+}
+
+.srv-meter[data-level="mid"] .srv-meter-bar > span {
+  @apply bg-amber-500;
+}
+
+.srv-meter[data-level="high"] .srv-meter-bar > span,
+.srv-meter[data-level="full"] .srv-meter-bar > span {
+  @apply bg-red-500;
+}
+
+.srv-meter-text {
+  @apply flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 text-right tabular-nums;
+}
+
+.srv-alarm {
+  @apply inline-flex items-center gap-1 font-medium text-red-600 dark:text-red-400;
+}
+
+.srv-alarm svg,
+.srv-quiet svg {
+  @apply size-3.5 shrink-0;
+}
+
+.srv-muted {
+  @apply text-muted-foreground;
+}
+
+.srv-small {
+  @apply text-xs;
+}
+
+/* what runs: its purpose, its progress, since when, who and for which ticket, its last line */
+.srv-jobs {
+  @apply space-y-2;
+}
+
+.srv-job {
+  @apply min-w-0 space-y-1.5 rounded-md border bg-background/60 p-2.5 dark:bg-background/30;
+}
+
+.srv-job[data-quiet] {
+  @apply border-amber-500/70;
+}
+
+.srv-job-what {
+  @apply font-medium break-words;
+}
+
+.srv-progress {
+  @apply grid gap-1;
+}
+
+.srv-progress-bar {
+  @apply relative block h-2 overflow-hidden rounded-full bg-foreground/10;
+}
+
+.srv-progress-bar > span {
+  @apply absolute inset-y-0 left-0 rounded-full bg-sky-500 transition-[width] duration-500 dark:bg-sky-400;
+}
+
+.srv-progress-text {
+  @apply text-xs tabular-nums;
+}
+
+.srv-score {
+  @apply text-xs text-muted-foreground;
+}
+
+.srv-meta {
+  @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs;
+}
+
+.srv-quiet {
+  @apply flex items-center gap-1.5 rounded bg-amber-500/15 px-2 py-1 text-xs font-medium text-amber-800 dark:text-amber-200;
+}
+
+.srv-lines {
+  @apply min-w-0 space-y-1;
+}
+
+.srv-last {
+  @apply truncate font-mono text-[11px] text-muted-foreground;
+}
+
+.srv-pre {
+  @apply max-h-72 overflow-auto rounded bg-muted px-2 py-1.5 font-mono text-[11px] leading-relaxed break-all whitespace-pre-wrap text-foreground/90;
+}
+
+.srv-link {
+  @apply rounded text-xs text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60;
+}
+
+.srv-agent {
+  @apply inline-flex min-w-0 items-center gap-1.5 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.srv-agent-open {
+  @apply hover:underline;
+}
+
+.srv-agent-name {
+  @apply max-w-[12rem] truncate font-medium;
+}
+
+.srv-unknown {
+  @apply text-muted-foreground italic;
+}
+
+/* the model, coloured as the Agents overlay colours it */
+.srv-model {
+  @apply inline-flex items-center gap-1 rounded-full border px-1.5 text-[10px] leading-4 text-muted-foreground;
+}
+
+.srv-model::before {
+  content: "";
+  @apply inline-block size-1.5 rounded-full bg-slate-400;
+}
+
+.srv-model[data-family="fable"]::before {
+  @apply bg-violet-500;
+}
+
+.srv-model[data-family="opus"]::before {
+  @apply bg-orange-500;
+}
+
+.srv-model[data-family="sonnet"]::before {
+  @apply bg-sky-500;
+}
+
+.srv-model[data-family="haiku"]::before {
+  @apply bg-green-500;
+}
+
+.srv-model[data-family="codex"]::before {
+  @apply bg-foreground;
+}
+
+.srv-ticket {
+  @apply rounded font-mono font-medium text-sky-700 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring dark:text-sky-300;
+}
+
+/* recent jobs: folded under a button */
+.srv-recent {
+  @apply border-t pt-2;
+}
+
+.srv-recent-toggle {
+  @apply inline-flex items-center gap-1 rounded text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.srv-recent-toggle svg {
+  @apply size-3.5 transition-transform;
+}
+
+.srv-recent-list {
+  @apply mt-2 space-y-2;
+}
+
+.srv-ended {
+  @apply min-w-0 space-y-1 rounded-md bg-muted/40 p-2;
+}
+
+.srv-ended-head {
+  @apply flex min-w-0 items-baseline gap-2;
+}
+
+.srv-ended-mark {
+  @apply inline-flex shrink-0 items-center gap-1 text-xs font-medium;
+}
+
+.srv-ended-mark svg {
+  @apply size-3.5 self-center;
+}
+
+.srv-ended-mark[data-state="ok"] {
+  @apply text-emerald-700 dark:text-emerald-400;
+}
+
+.srv-ended-mark[data-state="failed"],
+.srv-ended-mark[data-state="lost"] {
+  @apply text-red-600 dark:text-red-400;
+}
+
+.srv-ended-mark[data-state="stopped"] {
+  @apply text-muted-foreground;
+}
+
+.srv-ended-what {
+  @apply min-w-0 break-words;
+}

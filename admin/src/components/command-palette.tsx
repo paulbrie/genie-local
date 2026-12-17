@@ -156,9 +156,9 @@ function Palette() {
         run: go(base),
         starred: starred(p),
       });
-      // (not Next.js: only some projects have it, and nothing here says which)
+      // (not Next.js: only some projects have it, and nothing here says which; Servers for those with servers)
       for (const tab of PROJECT_TABS) {
-        if (tab === "next") continue;
+        if (tab === "next" || (tab === "servers" && !p.servers)) continue;
         out.push({
           id: `tab:${p.slug}:${tab}`,
           kind: "tab",

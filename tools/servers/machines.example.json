@@ -1,0 +1,7 @@
+{
+  "ssh": { "user": "genie", "key": "~/.ssh/my_servers" },
+  "servers": [
+    { "name": "t1", "host": "192.0.2.11" },
+    { "name": "t2", "host": "192.0.2.12", "note": "AlmaLinux 9, SELinux" }
+  ]
+}

@@ -45,3 +45,5 @@ Thumbs.db
 /.slack/
 # codex-box's login, jobs (patches, logs) and work copies (tools/codex-box)
 /.codex-box/
+# each project's work servers (the admin's Servers tab, tools/servers): addresses and ssh keys' paths
+/.machines/

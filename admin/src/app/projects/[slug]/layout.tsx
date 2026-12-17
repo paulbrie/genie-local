@@ -12,11 +12,12 @@ import { nextDependency } from "@/lib/next-dir";
 import { getProject } from "@/lib/project-page";
 import { isProjectStarred, sessionSubject } from "@/lib/project-stars";
 import { appScripts } from "@/lib/app-command";
+import { hasServers } from "@/lib/servers";
 
 /**
  * A project: its header and the tab bar. Each tab is its own page
- * (/projects/<slug>/scripts, /production, /vercel, /tasks, /access, /notes, /memory, /files, /next, /git, /git/<hash>).
- * Next.js shows when an app depends on `next`. Git always shows: with no repository it offers to import or start one.
+ * (/projects/<slug>/scripts, /production, /vercel, /servers, /tasks, /access, /notes, /memory, /files, /next, /git, /git/<hash>).
+ * Next.js shows when an app depends on `next`; Servers when the project has work servers configured (servers.ts). Git always shows: with no repository it offers to import or start one.
  */
 export default async function ProjectLayout({
   children,
@@ -45,6 +46,7 @@ export default async function ProjectLayout({
     { id: "production", label: "Production" },
     { id: "vercel", label: "Vercel" },
     { id: "railway", label: "Railway" },
+    ...(hasServers(project.slug) ? [{ id: "servers", label: "Servers" }] : []),
     { id: "tasks", label: `Tasks (${tasks.length})` },
     { id: "access", label: "Access" },
     { id: "notes", label: `Notes (${notes.length})` },

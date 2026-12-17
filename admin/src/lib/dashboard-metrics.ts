@@ -7,6 +7,7 @@ import { apps, projects, tasks, type TaskStatus } from "@/db/schema";
 import { getRunningInfo } from "@/lib/app-run-status";
 import { starredProjectIds } from "@/lib/project-stars";
 import { runSlug } from "@/lib/run-slug";
+import { projectsWithServers } from "@/lib/servers";
 
 /** A source's answer, or null when it failed. */
 const settle = <T,>(p: Promise<T>): Promise<T | null> => p.then((v) => v, () => null);
@@ -22,6 +23,8 @@ export type ProjectNavItem = {
   inProgress: number;
   /** Starred by the person asking (project-stars.ts); the lists put these first. */
   starred: boolean;
+  /** Has work servers configured (servers.ts): its Servers tab. */
+  servers: boolean;
 };
 
 /**
@@ -50,6 +53,7 @@ export async function getProjectNav(subject?: string | null): Promise<ProjectNav
     subject ? settle(starredProjectIds(subject)) : null,
   ]);
   const running = new Set((runs ?? []).map((r) => r.slug));
+  const withServers = projectsWithServers();
   return rows.map((p) => {
     const mine = counts.filter((c) => c.projectId === p.id);
     const n = (s: TaskStatus) => mine.find((c) => c.status === s)?.n ?? 0;
@@ -67,6 +71,7 @@ export async function getProjectNav(subject?: string | null): Promise<ProjectNav
       openTasks: n("open") + n("in_progress"),
       inProgress: n("in_progress"),
       starred: stars?.has(p.id) ?? false,
+      servers: withServers.has(p.slug),
     };
   });
 }

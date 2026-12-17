@@ -801,3 +801,46 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   · `GET /api/browsers/extension` zips `extension/` with `config.js` rewritten to
     the address it was downloaded from; people install it with Load unpacked.
     Editing the extension means a re-download (or a reload of the unpacked folder).
+
+## Work servers (a project's Servers tab)
+
+- **What's on a project's work servers, and for whom** (armata's training servers t1 to t8). The tab shows only on a
+  project with servers configured (`hasServers`: the layout's tabs, the redirect from `/projects/<slug>`, ⌘K through
+  `ProjectNavItem.servers`); nothing anywhere for the others. Configuration: `/opt/project/.machines/<project>.json`
+  (git-ignored, `MACHINES_DIR` for another folder; the release slots find it there, as it isn't derived from their
+  cwd): `{ "ssh": { "user", "key" }, "servers": [{ "name", "host", "port"?, "user"?, "key"?, "note"? }] }`, checked
+  as tools/servers checks it (`parseServersConfig`: anything ssh could take as an option refused); example in
+  `tools/servers/machines.example.json`.
+- **Jobs are started with `tools/servers/servers`** (its README): `servers run t3 --ticket 945 --what "plain words"
+  --folder ~/armata -- npm run lite:train -- …`. It records each job on the server itself
+  (`~/.spiridus/jobs/<id>/job.json`, `exit.json` when it ends, the log), runs it under a keeper that outlives ssh,
+  refuses a busy server unless `--force`, and takes the agent from the terminal: tmux's session name (`admin-<name>`),
+  id and creation time, and the kind and model from the processes above it (`claude --model …`, `codex -m …`). A
+  renamed terminal is found again by id and creation time (`currentTerminal`), so its jobs show its new name and link
+  to it; a closed one shows its old name, "(closed)". Work found running without the command shows as "agent unknown",
+  with how it was started (systemd unit, tmux, ssh, detached) in its tooltip.
+- **Reading** (`src/lib/servers.ts`, the rules in `servers-core.ts` and `servers-words.ts`, pure and tested): the
+  admin runs `ssh -T -o BatchMode=yes -o ConnectTimeout=4 … -- <host> "python3 -I -"` with
+  `/opt/project/tools/servers/remote.py` on stdin (`SERVERS_REMOTE` for another; the release slots have only admin/,
+  so it's read from the checkout) and the request as a JSON string literal in its last line, `{action: "probe"}`:
+  read only, `/proc` and the job folders. Each server in parallel, asked only when a request comes and its last answer
+  is over 15 s old (so only while someone has the tab open: the panel polls every 15 s, 3 s while a server is still
+  answering, and not while the tab is hidden); a request waits 2.5 s for them (6 s on the first look), then shows
+  what it has, a slower server its last answer marked late. 15 s timeout, 2 MB answer cap, `cleanEnv()`. Nothing from
+  a server is trusted: one JSON line parsed with zod, each job and found process alone (a bad one dropped, counted),
+  every string bounded, log lines cleaned (ANSI and control characters out, a JSON log line's `msg`) and redacted
+  (`redactTerminal`), never rendered as HTML; ssh's stderr is never shown, only its gist in plain words
+  (`sshFailure`). When each server last answered is kept in `.machines/.last-seen.json`, for "not seen since".
+  `GET /api/projects/[slug]/servers` and `…/servers/log?server&job&lines` (a finished job's last lines, on demand):
+  an admin session only (the proxy lets no API key or portal token reach them, and they check the session
+  themselves). No table, no migration; the ticket titles come from `tasks`.
+- **What it shows** (`servers-panel.tsx`, its look in `servers-panel.css`'s `srv-` classes): a summary ("8 servers ·
+  2 working · 6 free"); per server free, working, unreachable (when last seen) or still answering, CPU, memory and
+  disk (a disk with 10% or less free, or under 5 GB, says "almost full"); each running job's purpose, progress and
+  time left only when its log says them (`progressOf`: lite:final's "Map … done (k/N battles)", lite:train's
+  generations against its header's count, lite:duel's battle lines against its `--maps`, or any `progress a/b unit`
+  line), since when, the agent (its live dot, model mark, a click opens its terminal), the ticket (linked), CPU and
+  memory, its last log line; a log silent for 3 of its steps (20 min at least, `quietAfterSeconds`) says "may be
+  stuck" and the card turns amber. Recent jobs (the last 8 finished) fold under each server: ok, failed (with the
+  exit code and the log's verdict), stopped (by whom), lost, how long, by whom, and their last lines on demand. Read
+  only: no stop button (stopping is `servers stop`).

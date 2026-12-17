@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { ProjectTabRedirect } from "@/components/project-tab-nav";
 import { nextDependency } from "@/lib/next-dir";
 import { getProject, PROJECT_TABS } from "@/lib/project-page";
+import { hasServers } from "@/lib/servers";
 
 export const dynamic = "force-dynamic";
 
@@ -36,5 +37,6 @@ export default async function ProjectPage({
 
   const detail = await getProject(slug);
   const hasNext = (await Promise.all((detail?.apps ?? []).map(({ app }) => nextDependency(app.path)))).some((v) => v !== null);
-  return <ProjectTabRedirect slug={slug} tabs={PROJECT_TABS.filter((t) => t !== "next" || hasNext)} />;
+  const servers = hasServers(slug);
+  return <ProjectTabRedirect slug={slug} tabs={PROJECT_TABS.filter((t) => (t !== "next" || hasNext) && (t !== "servers" || servers))} />;
 }
