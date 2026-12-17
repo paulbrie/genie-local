@@ -64,6 +64,24 @@ export function retryDelay(failures: number, random = Math.random()): number {
   return Math.round(base * (0.8 + 0.4 * random));
 }
 
+/**
+ * The rows (1-based, a link provider's `y`) of the logical line around row `y`: back to where its wrapping began,
+ * forward while it goes on, at most `max` rows each way. Never past the last row: xterm's getLine() doesn't answer
+ * undefined there but goes round its circular list, and while a pane is drawn wider than the terminal (narrowed, tmux
+ * not yet redrawn at the new size) every row is wrapped, so a hover there walked round the buffer for ever.
+ */
+export function wrappedRows(
+  buf: { length: number; getLine(i: number): { isWrapped: boolean } | undefined },
+  y: number,
+  max: number,
+): [number, number] {
+  let first = y;
+  while (first > 1 && y - first < max && buf.getLine(first - 1)?.isWrapped) first--;
+  let last = y;
+  while (last < buf.length && last - y < max && buf.getLine(last)?.isWrapped) last++;
+  return [first, last];
+}
+
 interface Instance {
   terminal: Terminal;
   fit: FitAddon;
@@ -322,12 +340,9 @@ export function createTerminal(
   terminal.registerLinkProvider({
     provideLinks(y, callback) {
       const buf = terminal.buffer.active;
-      // the logical line: back to where the wrapping began, forward while it goes on
-      let first = y;
-      while (first > 1 && buf.getLine(first - 1)?.isWrapped) first--;
-      let last = y;
-      while (buf.getLine(last)?.isWrapped) last++;
       const cols = terminal.cols;
+      // (2048 characters each way, as the web-links addon looks: a pasted path is about 100)
+      const [first, last] = wrappedRows(buf, y, Math.ceil(2048 / cols));
       let text = "";
       for (let i = first; i <= last; i++) text += (buf.getLine(i - 1)?.translateToString(i === last) ?? "").padEnd(i === last ? 0 : cols);
       const at = (offset: number) => ({ x: (offset % cols) + 1, y: first + Math.floor(offset / cols) });

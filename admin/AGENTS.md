@@ -27,7 +27,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   A screenshot pasted into a terminal is saved under `/tmp/admin-terminal-pastes` and its path typed into the
   pane (`saveTerminalImage`); the path is a link in the terminal (a link provider in `terminal-bridge.ts`, across
   wrapped lines) that opens the picture through `GET /api/terminals/pastes/[file]` (`src/lib/terminal-pastes.ts`,
-  pure and tested: the name checked, never a path).
+  pure and tested: the name checked, never a path). The walk over wrapped rows (`wrappedRows`, tested) stops at the
+  buffer's last row and 2048 characters each way: xterm's `getLine()` past the end goes round its circular list instead
+  of answering undefined, and while a terminal is narrower than tmux last drew it (being narrowed) every row is wrapped,
+  so a hover there looped for ever and froze the tab ("Page Unresponsive" on resizing, 2026-12-17).
 - **Two instances**, differing by per-unit env (`APP_BASE_PATH` / `NEXT_PUBLIC_BASE_PATH` /
   `APP_DIST_DIR`, see `next.config.ts`) and by where they run from:
   - **`admin.service`** — PROD at **`/admin`** on **:3002**: the live site, run from a **release** of a
