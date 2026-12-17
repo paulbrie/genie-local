@@ -16,6 +16,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { BASE_PATH } from "@/lib/config";
+import type { TermStat } from "@/lib/hang-watch-core";
 import { pastePaths, pasteUrl } from "@/lib/terminal-pastes";
 import { browserZone } from "@/lib/viewer-tz.mjs";
 
@@ -77,9 +78,33 @@ interface Instance {
   slowTimer: ReturnType<typeof setTimeout> | null;
   /** Tries that failed since the socket was last open. */
   failures: number;
+  /** The canvas renderer loaded (else xterm's DOM renderer). */
+  canvas: boolean;
+  /** Output since the hang watch last asked (takeTerminalStats): base64 characters, messages, the largest. */
+  rx: number;
+  msgs: number;
+  maxMsg: number;
 }
 
 const instances = new Map<string, Instance>();
+
+/** Each terminal as the hang watch notes it (hang-watch-core.ts), its counts since the last call, which resets them. */
+export function takeTerminalStats(): TermStat[] {
+  return [...instances.values()].map((inst) => {
+    const t: TermStat = {
+      name: inst.name,
+      size: `${inst.terminal.cols}x${inst.terminal.rows}`,
+      shown: isLaidOut(inst.terminal.element?.parentElement),
+      open: inst.ws?.readyState === WebSocket.OPEN,
+      renderer: inst.canvas ? "canvas" : "dom",
+      rx: inst.rx,
+      msgs: inst.msgs,
+      maxMsg: inst.maxMsg,
+    };
+    inst.rx = inst.msgs = inst.maxMsg = 0;
+    return t;
+  });
+}
 
 function wsUrl(): string {
   const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -224,6 +249,10 @@ function connect(inst: Instance) {
     let msg: { type?: string; payload?: { dataB64?: string; message?: string; exitCode?: number } };
     try { msg = JSON.parse(typeof ev.data === "string" ? ev.data : ""); } catch { return; }
     if (msg.type === "pty:output" && msg.payload?.dataB64) {
+      const n = msg.payload.dataB64.length;
+      inst.rx += n;
+      inst.msgs++;
+      if (n > inst.maxMsg) inst.maxMsg = n;
       try {
         const bytes = Uint8Array.from(atob(msg.payload.dataB64), (c) => c.charCodeAt(0));
         inst.terminal.write(bytes);
@@ -318,7 +347,7 @@ export function createTerminal(
   // the addon touches `self` at eval time, which crashes Next's SSR prerender if
   // imported statically. Falls back to the DOM renderer if it fails.
   void import("@xterm/addon-canvas")
-    .then(({ CanvasAddon }) => { try { terminal.loadAddon(new CanvasAddon()); } catch { /* DOM fallback */ } })
+    .then(({ CanvasAddon }) => { try { terminal.loadAddon(new CanvasAddon()); inst.canvas = true; } catch { /* DOM fallback */ } })
     .catch(() => { /* ignore */ });
 
   // OSC 52 → system clipboard (tmux/Claude can write selections).
@@ -336,6 +365,7 @@ export function createTerminal(
 
   const inst: Instance = {
     terminal, fit, ws: null, name, onConn, disposed: false, reconnectTimer: null, slowTimer: null, failures: 0,
+    canvas: false, rx: 0, msgs: 0, maxMsg: 0,
     resizeObserver: { disconnect() {} },
   };
 

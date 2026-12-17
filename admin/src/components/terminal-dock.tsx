@@ -32,6 +32,7 @@ import { Input } from "@/components/ui/input";
 import { StatusDot } from "@/components/ui/status-dot";
 import { chiefFirst } from "@/lib/chief-of-staff";
 import { BASE_PATH } from "@/lib/config";
+import { startHangWatch } from "@/lib/hang-watch";
 import {
   clampGeom,
   DEFAULT_SIZE,
@@ -389,9 +390,11 @@ export function TerminalDock() {
   const [activeName, setActiveName] = useState<string | null>(null);
   const activate = useCallback((name: string) => setActiveName(name), []);
 
-  // Restore persisted membership once, after mount.
+  // Restore persisted membership once, after mount; and note in the admin's log a tab that stops answering
+  // (hang-watch.ts: once a tab, as this dock is).
   useEffect(() => {
     hydrateDock();
+    startHangWatch();
   }, []);
 
   // Poll the live session list (refreshTerminals): renames followed, windows whose tmux session vanished dropped.

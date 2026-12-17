@@ -97,6 +97,7 @@ export const API_ROUTES = [
   "/api/claude/sessions",
   "/api/claude/sessions/transcript",
   "/api/claude/team",
+  "/api/client-hang",
   "/api/code-review",
   "/api/code-review/tickets",
   "/api/db/[id]/databases",
@@ -213,6 +214,7 @@ export const API_ROUTES = [
  */
 const NOT_ACTIONS = new Set([
   "/api/activity",
+  "/api/client-hang",
   "/api/auth/genie/callback",
   "/api/login",
   "/api/logout",

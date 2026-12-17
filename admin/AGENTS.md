@@ -86,6 +86,16 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   variable: an `auth_request`'s subrequest runs the server's `set`s again). The terminal window, its handshake pending
   5 s, says in plain words what may be holding it (`slow` in `terminal-bridge.ts`: the socket is left to finish, as a
   new one would queue behind it; retries after a close are spaced 1.5 s doubling to 8 s, ±20%).
+- **A tab that stops answering is noted in the admin's log** (`[client-hang]` lines in `journalctl -u admin`; the
+  owner's tab froze twice on 2026-12-17 with its terminals open and left no trace). The dock starts it once a tab
+  (`startHangWatch`, `src/lib/hang-watch.ts`): the page beats once a second to a worker of its own
+  (`hang-worker.ts`), with its page, uptime, DPR and each terminal's size, renderer, whether it's shown and open, and
+  the base64 characters, messages and largest message it received in the last 5 s (`takeTerminalStats` in
+  terminal-bridge.ts). The worker runs on its own thread, so it still runs while the page is stuck: no beat for 5 s,
+  the tab visible, it posts "stalled" to `POST /api/client-hang`, and "answered again after N s" when the beats
+  return; a hidden tab (throttled timers) and a sleeping computer are not judged. A long animation frame of 1 s or
+  more (at most one note in 30 s) is noted with its longest scripts (invoker, kind, chunk path and position). Never a
+  terminal's content. The rules and the line are `hang-watch-core.ts` (pure, tested); the route keeps nothing.
 - **Auth is enforced in-app by `src/proxy.ts`** — Next 16's "Proxy" (the renamed
   Middleware; `middleware.ts` is deprecated). It gates every route behind a signed
   session cookie (`admin_session`, HMAC-SHA256 via `src/lib/session.ts`, key =
