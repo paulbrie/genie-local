@@ -20,6 +20,7 @@ import {
   targetsOf,
   type Owner,
   paneState,
+  parseCoreTotals,
   parseCpuTotals,
   parseDockerSize,
   parseDu,
@@ -28,6 +29,7 @@ import {
   parseStat,
   parseSystemctlShow,
   pgEnv,
+  timeline,
   type Proc,
   processTree,
   projectMemory,
@@ -110,6 +112,15 @@ describe("/proc", () => {
     assert.equal(cpuShare(1000, 1200, 1000), 200);
     assert.equal(cpuShare(undefined, 1200, 1000), 0);
     assert.equal(cpuShare(1200, 100, 1000), 0, "a pid reused since");
+  });
+
+  it("reads each core's time, for the Overview's strip of cores", () => {
+    const text = "cpu  15 0 15 160 10 0 0 0 0 0\ncpu0 10 0 10 70 10 0 0 0 0 0\ncpu1 5 0 5 90 0 0 0 0 0 0\nintr 1 2 3\n";
+    assert.deepEqual(parseCoreTotals(text), [
+      { total: 100, idle: 80 },
+      { total: 100, idle: 90 },
+    ]);
+    assert.deepEqual(parseCoreTotals("cpu  1 2 3 4 5\n"), []);
   });
 
   it("reads the memory in bytes", () => {
@@ -293,6 +304,27 @@ describe("history", () => {
     assert.equal(b.cpu[3], 100);
     assert.equal(b.peak[0], 30);
     assert.equal(b.mem[0], 60);
+  });
+
+  it("lays samples out on whole stretches of time, sp's own readings over the history's minutes", () => {
+    // ten columns of 10 s, the last the one now is in
+    const now = 1_000_005;
+    const samples = [
+      { t: 960_000, v: 50, ms: 60_000 },
+      { t: 950_000, v: 10, ms: 2000 },
+      { t: 1_000_004, v: 80, ms: 2000 },
+      { t: 800_000, v: 99, ms: 60_000 },
+      { t: 990_000, v: Number.NaN, ms: 2000 },
+    ];
+    const line = timeline(samples, now, 100_000, 10);
+    assert.deepEqual(
+      line.map((v) => (Number.isNaN(v) ? null : v)),
+      [50, 50, 50, 10, 50, null, null, null, 80, 80],
+    );
+    // the columns move on only when a stretch has passed
+    assert.deepEqual(timeline(samples, now + 9000, 100_000, 10), line);
+    assert.notDeepEqual(timeline(samples, now + 10_000, 100_000, 10), line);
+    assert.deepEqual(timeline(samples, now, 100_000, 0), []);
   });
 
   it("gives each project's memory now and its peak", () => {

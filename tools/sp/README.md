@@ -62,12 +62,41 @@ so another tool can draw the same wisp.
 
 ## The console
 
-Keys: `1`-`9` or `[` `]` switch tabs, `↑↓` pick a row, `q` quits. Each tab
-lists its own keys at the bottom. Anything that stops something asks first
-(`y` or Enter does it, `n` or Escape cancels).
+Keys: `1`-`9` or `[` `]` switch tabs, `↑↓` pick a row, `q` quits. The line at
+the bottom lists the keys of the part that has the keyboard.
 
-- **Overview**: CPU, memory, swap and disk, the last 5 minutes of CPU, the
-  services as dots, and **who's using the box**: processes added up by who they
+**Where the keyboard is.** One part of the screen has it: a list, the log, the
+filter, a picker, or the tabs. Tab goes to the next in reading order (the tabs
+last) and round again, Shift+Tab back; nothing that isn't there to act on is in
+the way. The part with it has its title in the accent colour with a bar `▌` at
+its left, and its picked row lit (inverse, marked `▸`); another part's picked
+row stays marked `▸` and bold, quiet. On the tabs, `←→` changes tab and `↓` or
+Enter goes into it; the open tab is the one carved out of the bar, and `▸` and
+the accent mark it when the tabs have the keyboard. Each tab keeps where the
+keyboard was and the picked row, and a picked row stays on its item (a process,
+a group, a service) as the list is read again: when it's gone, the nearest one
+is picked. Marks, bars and weight say it without colour too (`NO_COLOR`, 256
+colours, light or dark). When the tabs don't fit, the others show by number
+and the open one in full.
+
+Anything that stops something asks first, in a box that takes the keyboard
+until it's answered and then gives it back. Its safe answer is first and has
+the keyboard to start with: `n`, Escape or Enter cancels; `y` does it at once,
+as does Enter after `→` or Tab.
+
+- **Overview**: the box at a glance, then who's using it. A row each for CPU,
+  memory, swap (only when there is some) and the root disk: the share, a bar
+  coloured by level (yellow from 75 %, red from 90 %, the wisp's thresholds),
+  and what that is (each core as a little bar, the gigabytes used and free, the
+  disk's space left). Beside them the last 10 minutes of CPU and of memory, as
+  graphs that start full from the stats history when it's fresh (read from its
+  end only) and are sp's own 2-s readings after that; until there's something
+  to draw they say `collecting…`. Their columns are quiet green while all's
+  well and take the level's colour when it isn't. Then the services on a line:
+  one down first and in red, one starting in yellow, the running ones as quiet
+  dots (counted when they don't fit), admin-dev `off` as it's meant to be.
+  Every part keeps its place whatever the numbers. Under it **who's using the
+  box**: processes added up by who they
   belong to. That is an admin terminal (everything under its pane), a service,
   one of the admin's runs (their `spiridus-*` scope), a container, a project
   (by working directory), or a user. `↵` lists that owner's processes. `n`
@@ -89,7 +118,8 @@ lists its own keys at the bottom. Anything that stops something asks first
   background). `r`, `s` and `l` work as on Services.
 - **Logs**: the services' journals, the admin's deploy log and nginx's error
   log, plus any unit or container opened with `l`. Tab moves between the list
-  and the log, and the log follows its end.
+  and the log; the log follows its end until you scroll up (End follows again),
+  and its title says which lines are in view.
 - **Load**: CPU and memory over 1h, 24h, 7d or 30d (`←→`, or `h d w m`), from
   the stats history (`.stats-history/history.jsonl`, one line a minute).
 - **Memory**: RAM and swap, each project's memory (its processes and its
@@ -111,13 +141,15 @@ right of a terminal from the gauge button in its title bar (the Agents tab's
   last said, else the ticket's "Delegated to …" line);
 - the tokens the admin has counted for the session;
 - how the review of the project's last push went, or one under way;
-- the CPU of everything it started (as a share of the box, with a sparkline),
-  memory, and how many processes are niced or paused;
+- the CPU of everything it started (as a share of the box, with its recent
+  history as a graph in the same colours), memory, and how many processes are
+  niced or paused;
 - the processes, busiest first.
 
 Keys: `n` nices the picked process and what's under it, `p` pauses or resumes
 them, and `k` stops them. `N` `P` `K` do the same to everything the agent
-started, and Claude itself is never touched. `q` closes the pane.
+started, and Claude itself is never touched. `q` closes the pane. The list and
+the question look and behave as in the console.
 
 The pane carries the tmux option `@spiridus-cockpit`. Everything the admin types
 into a terminal or reads from it goes to its top-left pane (`mainPane` in
@@ -151,7 +183,14 @@ $ ../../admin/node_modules/.bin/tsc -p .         # types, with the admin's TypeS
 
 The screens are plain functions over their data (`consoleApp`, `cockpitApp`),
 so the tests draw them on a screen of their own with made-up data and press
-keys. `src/core.ts` holds the parsing and the sums and is tested on its own.
+keys. `src/core.ts` holds the parsing and the sums and is tested on its own;
+`src/focus.ts` the picked row's rules and the tabs' labels, `src/stats.ts` the
+Overview's box block (its layout, the services' line), `src/ui.ts` the shared
+look (the focus, the tables, bars and graphs, the question).
+
+The focus is tui's: each part that takes keys is a focusable part drawn in
+reading order, and the question is a trap. tui has no call to move the focus,
+so `focusOn` sets `frame.focused` the way tui's own agent server does.
 
 A native build (`scriptc build sp.ts`, about 2 ms to start instead of Node's
 ~100 ms) needs clang and scriptc. scriptc's npm install script fetches its

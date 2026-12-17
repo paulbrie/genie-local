@@ -111,6 +111,25 @@ describe("the cockpit", () => {
     assert.deepEqual(did, [{ kind: "terminate", targets: tg(101, 102) }]);
   });
 
+  it("puts the question's focus on its safe answer, gives it back after, and keeps the pick on its process", async () => {
+    const d = data();
+    const { t, did } = setup(d);
+    assert.equal(t.focused(), "procs/body");
+    t.press("down");
+    t.press("k");
+    assert.equal(t.focused(), "ask/no");
+    t.press("enter");
+    await flush();
+    assert.deepEqual(did, []);
+    assert.equal(t.focused(), "procs/body");
+    // the picked process goes first: still the one picked
+    const picked = screen(t).split("\n").find((l) => l.startsWith("▸"))!;
+    d.work.reverse();
+    t.frame.redraw();
+    t.settle();
+    assert.equal(screen(t).split("\n").find((l) => l.startsWith("▸")), picked);
+  });
+
   it("pauses and resumes everything it started, never Claude", async () => {
     const d = data();
     const { t, did } = setup(d);
@@ -171,6 +190,7 @@ describe("the console", () => {
         at: 0,
         cores: 16,
         cpu: 62,
+        perCore: [],
         load: [17, 12, 8],
         mem: { total: 32 * 1024 ** 3, available: 8 * 1024 ** 3, swapTotal: 0, swapFree: 0 },
         uptime: 3600_000,
@@ -202,8 +222,9 @@ describe("the console", () => {
     const { t } = setup();
     const s = screen(t);
     assert.match(s, /load 17\.0 12\.0 8\.0 \/ 16 cores · CPU 62%/);
-    assert.match(s, /● admin {2}● nginx/);
-    const rows = t.screen().filter((l) => /^ (terminal|service|root)/.test(l));
+    // a service down stands out, first; the running ones are quiet
+    assert.match(s, /✗ nginx failed {2}● admin/);
+    const rows = t.screen().filter((l) => /^[ ▸](terminal|service|root)/.test(l));
     assert.match(rows[0], /terminal trafficsim-277\s+881\s+150M\s+3 node sim\.js/);
   });
 
@@ -260,6 +281,13 @@ describe("the console", () => {
     const { t, did } = setup("services");
     t.press("D");
     assert.match(screen(t), /Deploy the admin, with migrations\?/);
+    // the focus starts on the safe answer: Enter there deploys nothing
+    t.press("enter");
+    await flush();
+    assert.deepEqual(did, []);
+    assert.doesNotMatch(screen(t), /Deploy the admin/);
+    t.press("D");
+    t.press("right");
     t.press("enter");
     await flush();
     assert.deepEqual(did, [{ kind: "deploy", migrate: true }]);
@@ -316,6 +344,136 @@ describe("the console", () => {
     assert.equal(tall.findIndex((l) => /^ CPU/.test(l)), at(200, 55, false).findIndex((l) => /^ CPU/.test(l)) + 1);
     // the tabs win: none at 80 or 45 columns, or under 20 rows
     for (const [c, r] of [[80, 24], [45, 30], [140, 18]]) assert.deepEqual(at(c, r, true), at(c, r, false), `${c} × ${r}`);
+  });
+
+  describe("the focus", () => {
+    const LIST = "who/body";
+    const STRIP = "tabs/list";
+
+    it("goes round what takes keys with Tab, in reading order, the tabs last, and back with Shift+Tab", () => {
+      const { t } = setup();
+      assert.equal(t.focused(), LIST);
+      t.press("tab");
+      assert.equal(t.focused(), STRIP);
+      t.press("tab");
+      assert.equal(t.focused(), LIST);
+      t.press("shift+tab");
+      assert.equal(t.focused(), STRIP);
+      // Logs: the list of logs, the log, the tabs
+      const logs = setup("logs").t;
+      assert.equal(logs.focused(), "log-sources/content");
+      logs.press("tab");
+      assert.match(logs.focused(), /^log-.*\/viewport$/);
+      logs.press("tab");
+      assert.equal(logs.focused(), STRIP);
+      logs.press("tab");
+      assert.equal(logs.focused(), "log-sources/content");
+    });
+
+    it("shows where it is: the part's title with its edge and its row lit, the others' row marked and quiet", () => {
+      const { t } = setup();
+      const title = t.find("WHO'S USING THE BOX")!;
+      assert.equal(t.cell(title.x - 1, title.y).text, "▌");
+      const row = t.screen().findIndex((l) => l.startsWith("▸terminal trafficsim-277"));
+      assert.ok(row > 0);
+      assert.equal(t.cell(5, row).inverse, true);
+      t.press("tab");
+      // the tabs have it: the open tab marked, the list's row only marked and bold
+      assert.match(t.screen()[0], /▸1 Overview/);
+      assert.equal(t.cell(title.x - 1, title.y).text, " ");
+      assert.ok(t.screen()[row].startsWith("▸terminal"));
+      assert.notEqual(t.cell(5, row).inverse, true);
+      assert.equal(t.cell(5, row).bold, true);
+    });
+
+    it("says the keys of the part that has it", () => {
+      const { t } = setup();
+      assert.match(t.screen().at(-1)!, /↵ its processes .* tab next {2}1-9 tabs {2}q quit/);
+      t.press("tab");
+      assert.match(t.screen().at(-1)!, /←→ tab {2}↓ into it {2}tab next/);
+      t.press("down");
+      assert.equal(t.focused(), LIST);
+    });
+
+    it("is where it was on each tab when you come back", () => {
+      const { t } = setup("logs");
+      t.press("tab");
+      const log = t.focused();
+      t.press("1");
+      assert.equal(t.focused(), LIST);
+      t.press("6");
+      assert.equal(t.focused(), log);
+      // moving through the tabs from the tabs keeps it on them
+      t.press("tab");
+      t.press("right");
+      assert.equal(t.focused(), STRIP);
+      assert.match(t.screen()[0], /▸7 Load/);
+    });
+
+    it("keeps the picked row on its item as the list is read again", () => {
+      const d = data();
+      const { t } = setup("overview", d);
+      t.press("down");
+      assert.ok(t.screen().some((l) => l.startsWith("▸service admin")));
+      // admin gets busier than the terminal: it's first now, and still the one picked
+      d.snap!.procs.get(500)!.cpu = 2000;
+      t.frame.redraw();
+      t.settle();
+      const rows = t.screen().filter((l) => /^[ ▸](terminal|service|root)/.test(l));
+      assert.match(rows[0], /^▸service admin/);
+      assert.match(rows[1], /^ terminal trafficsim-277/);
+    });
+
+    it("goes to the question while it's open, on its safe answer, and back after", async () => {
+      const { t, did } = setup();
+      t.press("k");
+      assert.equal(t.focused(), "ask/no");
+      assert.match(screen(t), /▸n {2}Cancel +y {2}Stop all/);
+      // it holds the focus: Tab goes between its answers, nothing behind it gets a key
+      t.press("tab");
+      assert.equal(t.focused(), "ask/yes");
+      t.press("tab");
+      assert.equal(t.focused(), "ask/no");
+      t.press("2");
+      assert.match(screen(t), /Stop everything of terminal trafficsim-277\?/);
+      t.press("enter");
+      await flush();
+      assert.deepEqual(did, []);
+      assert.equal(t.focused(), LIST);
+      // y does it, from either answer
+      t.press("k");
+      t.press("y");
+      await flush();
+      assert.equal(did.length, 1);
+      assert.equal(t.focused(), LIST);
+    });
+
+    it("types in the filter, picks in the list under it, and Escape clears it", () => {
+      const { t } = setup("procs");
+      t.press("/");
+      assert.equal(t.focused(), "filter/field");
+      assert.match(t.screen().at(-1)!, /↵ done {2}esc clear {2}↑↓ pick/);
+      t.type("sim");
+      assert.ok(t.screen().some((l) => /node sim\.js/.test(l)));
+      assert.ok(!t.screen().some((l) => /server\.mjs/.test(l)));
+      t.press("enter");
+      assert.equal(t.focused(), "procs/body");
+      assert.match(screen(t), /matching "sim"/);
+      t.press("escape");
+      assert.ok(t.screen().some((l) => /server\.mjs/.test(l)));
+    });
+
+    it("keeps the open tab named in the header on a narrow screen", () => {
+      for (const columns of [80, 45]) {
+        const did: Action[] = [];
+        const io: ConsoleIO = { act: async (a) => (did.push(a), ""), du: async () => [], follow: () => () => {}, showing: () => {} };
+        const t = createTestApp({ columns, rows: 30, ...consoleApp(() => data(), io, () => {}, () => {}, "memory") });
+        const head = t.screen()[0];
+        assert.match(head, / 8 Memory /, `${columns} columns`);
+        assert.match(head, / 1 {2}2 {2}3 /);
+        assert.ok(head.length <= columns);
+      }
+    });
   });
 
   it("switches tabs by number and by brackets", () => {

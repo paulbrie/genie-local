@@ -2,7 +2,7 @@
 // window, or sp's Agents tab) that says what the agent is on and what it costs the box: its ticket and claim, model
 // and effort, tokens, the review of its last push, and everything it started, with the keys to calm that down.
 
-import { type AppOptions, drawSparkline, type Frame, type Key, matchesShortcut, runApp, text, truncate, widthOf, wrap } from "tui";
+import { type AppOptions, type Frame, type Key, matchesShortcut, runApp, text, truncate, widthOf, wrap } from "tui";
 
 import { agentWork, claimText, fmtBytes, fmtTokens, isClaude, modelEffort, paneState, type Proc, projectOf, reach, reviewText, shortCmd, targetsOf } from "./core.ts";
 import {
@@ -18,7 +18,8 @@ import {
   tickets,
   tokensOf,
 } from "./sys.ts";
-import { type Ask, coreStyle, drawAsk, drawTable, DIM, GREEN, hints, meter, note, type Note, RED, type Row, YELLOW } from "./ui.ts";
+import { focusOn, freshPick, listMove, moveTo, Pane, type RowPick, settle } from "./focus.ts";
+import { type Ask, ASK_NO, calm, coreStyle, drawAsk, drawTable, DIM, graph, GREEN, hints, meter, note, type Note, RED, type Row, THEME, YELLOW } from "./ui.ts";
 
 /** Everything the cockpit shows. */
 export type CockpitData = {
@@ -63,18 +64,38 @@ export const emptyCockpit = (terminal: string): CockpitData => ({
   cores: 1,
 });
 
-type View = { sel: number; offset: number; ask: Ask | null; note: Note | null };
+/** The picked process (on its process as the list is read again), a question and what had the focus before it. */
+type View = { pick: RowPick; ask: (Ask & { back: string }) | null; note: Note | null };
 
 const STATE_STYLE = { working: YELLOW, asking: RED, idle: GREEN } as const;
 const STATE_WORD = { working: "● working", asking: "● asking you", idle: "● idle" } as const;
 
 /** The cockpit as a tui app over `get()` (its data now), acting through `doIt`. */
 export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<string>, quit: () => void, redraw: () => void): AppOptions {
-  const v: View = { sel: 0, offset: 0, ask: null, note: null };
+  const v: View = { pick: freshPick(), ask: null, note: null };
+  let fr: Frame | null = null;
   const rows = () => {
     const d = get();
     return d.agent ? [d.agent, ...d.work] : d.work;
   };
+  /** The row picked now, on its process (or the nearest when it's gone). */
+  const sel = (list = rows()) => (v.pick = settle(v.pick, list.map((p) => `${p.pid}:${p.startTicks}`))).index;
+  /** Asks first: the question takes the focus, on its safe answer, and gives it back after. */
+  const ask = (a: Ask) => {
+    v.ask = { ...a, back: fr?.focused ?? "" };
+    if (fr) focusOn(fr, ASK_NO);
+    return true;
+  };
+  function answer(yes: boolean) {
+    const a = v.ask;
+    if (!a) return;
+    v.ask = null;
+    if (fr) focusOn(fr, a.back);
+    if (yes) {
+      v.note = note("…", 60_000);
+      sayLater(a.run());
+    }
+  }
   const sayLater = (p: Promise<string>) =>
     void p.then(
       (t) => ((v.note = note(t)), redraw()),
@@ -86,6 +107,7 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
   const all = () => get().work.map((p) => p.pid);
 
   function view(frame: Frame) {
+    fr = frame;
     const d = get();
     const r = frame.rect;
     const w = r.columns;
@@ -120,7 +142,9 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
     const rss = d.work.reduce((n, p) => n + p.rss, 0) + (d.agent?.rss ?? 0);
     const box = cpu / (d.cores * 100);
     meter(frame, r.x, y++, w, "CPU", box, `${Math.round(cpu)}% · ${Math.round(box * 100)}% of box`, coreStyle(box * 100 * 1.1));
-    drawSparkline(frame, { x: r.x + 4, y: y++, columns: w - 4, rows: 1 }, d.history, { min: 0, max: Math.max(100, ...d.history), style: coreStyle(box * 100 * 1.1) });
+    // its CPU over the last readings, each column in the meter's colour for what it was then (quiet while it's low)
+    const level = (c: number) => (c / Math.max(1, d.cores)) * 1.1;
+    graph(frame, { x: r.x + 4, y: y++, columns: w - 4, rows: 1 }, d.history, Math.max(100, ...d.history), (c) => (level(c) >= 30 ? coreStyle(level(c)) : calm(0)));
     const niced = d.work.filter((p) => p.nice > 0).length;
     const paused = d.work.filter((p) => p.state === "T").length;
     text(
@@ -133,7 +157,7 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
     text(frame, r.x, y++, "─".repeat(w), DIM);
     // the processes
     const list = rows();
-    if (v.sel >= list.length) v.sel = Math.max(0, list.length - 1);
+    const at = sel(list);
     const table: Row[] = list.map((p) => ({
       cells: [
         String(p.pid),
@@ -146,25 +170,46 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
       style: isAgent(p) ? DIM : undefined,
     }));
     const foot = 3;
-    v.offset = drawTable(
-      frame,
-      { x: r.x, y, columns: w, rows: Math.max(2, r.y + r.rows - y - foot) },
-      [
-        { label: "PID", width: 7, align: "right" },
-        { label: "CPU", width: 4, align: "right" },
-        { label: "MEM", width: 5, align: "right" },
-        { label: "NI", width: 3, align: "right" },
-        { label: "S", width: 1 },
-        { label: "COMMAND" },
-      ],
-      table,
-      list.length ? v.sel : -1,
-      v.offset,
+    // the list, the part with the keys: its header the title (the edge while it has the focus), its gutter the first
+    // column
+    const area = { x: r.x + 1, y, columns: w - 1, rows: Math.max(2, r.y + r.rows - y - foot) };
+    Pane.Root(frame, { id: "procs", label: "Processes", keys: listKeys }, (root) =>
+      Pane.Body(root, area, (b) => {
+        v.pick.offset = drawTable(
+          frame,
+          area,
+          [
+            { label: "PID", width: 6, align: "right" },
+            { label: "CPU", width: 4, align: "right" },
+            { label: "MEM", width: 5, align: "right" },
+            { label: "NI", width: 3, align: "right" },
+            { label: "S", width: 1 },
+            { label: "COMMAND" },
+          ],
+          table,
+          list.length ? at : -1,
+          v.pick.offset,
+          b.focused ? "focused" : "idle",
+        );
+      }),
     );
-    if (!list.length) text(frame, r.x, y + 1, d.open ? "nothing running" : "its terminal is closed", DIM);
+    if (!list.length) text(frame, area.x, y + 1, d.open ? "nothing running" : "its terminal is closed", DIM);
     const ny = r.y + r.rows - 3;
     if (v.note && v.note.until > Date.now()) text(frame, r.x, ny, truncate(v.note.text, w, "…"), v.note.bad ? RED : GREEN);
-    else if (list[v.sel] && !isAgent(list[v.sel])) text(frame, r.x, ny, truncate(list[v.sel].cmd, w, "…"), DIM);
+    else if (list[at] && !isAgent(list[at])) text(frame, r.x, ny, truncate(list[at].cmd, w, "…"), DIM);
+    if (v.ask) {
+      // the question's keys, while it holds the focus
+      hints(frame, r, r.y + r.rows - 2, [
+        ["y", v.ask.verb?.toLowerCase() ?? "do it"],
+        ["n", "cancel"],
+      ]);
+      hints(frame, r, r.y + r.rows - 1, [
+        ["←→", "choose"],
+        ["↵", "answer"],
+      ]);
+      drawAsk(frame, v.ask, answer);
+      return;
+    }
     hints(frame, r, r.y + r.rows - 2, [
       ["n", "nice"],
       ["p", "pause"],
@@ -175,28 +220,22 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
       ["N P K", "the same, all of it"],
       ["q", "close"],
     ]);
-    if (v.ask) drawAsk(frame, v.ask);
   }
 
-  function keys(key: Key): boolean {
-    if (v.ask) {
-      const ask = v.ask;
-      if ((matchesShortcut(key, "y") || key.name === "enter") && key.alone) {
-        v.ask = null;
-        v.note = note("…", 60_000);
-        sayLater(ask.run());
-      } else if (matchesShortcut(key, "n") || key.name === "escape") v.ask = null;
+  /** The list's keys, while it has the focus: the moves, then the actions. */
+  function listKeys(key: Key): boolean {
+    const list = rows();
+    const to = listMove(key, sel(list), list.length);
+    if (to !== null) {
+      v.pick = moveTo(v.pick, v.pick.keys, to);
       return true;
     }
-    const list = rows();
-    const p = list[v.sel];
-    const move = (to: number) => ((v.sel = Math.max(0, Math.min(list.length - 1, to))), true);
-    if (key.name === "up" || matchesShortcut(key, "ctrl+p")) return move(v.sel - 1);
-    if (key.name === "down" || matchesShortcut(key, "ctrl+n")) return move(v.sel + 1);
-    if (key.name === "home") return move(0);
-    if (key.name === "end") return move(list.length - 1);
-    if (key.name === "pageup") return move(v.sel - 10);
-    if (key.name === "pagedown") return move(v.sel + 10);
+    return act(key, list);
+  }
+
+  /** What isn't a move: on the picked process, or on all it started; q (or Escape) closes the pane. */
+  function act(key: Key, list = rows()): boolean {
+    const p = list[sel(list)];
     if (matchesShortcut(key, "q") || key.name === "escape") {
       quit();
       return true;
@@ -236,22 +275,22 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
         if (!p) return true;
         if (isAgent(p)) return say("To stop it, close its terminal in the admin.");
         const pids = tree(p);
-        v.ask = {
+        return ask({
           title: "Stop this?",
           lines: [truncate(p.cmd, 60, "…"), `${pids.length} process${pids.length === 1 ? "" : "es"}: SIGTERM, then SIGKILL after 3 s.`],
+          verb: "Stop",
           run: () => doIt({ kind: "terminate", targets: tg(pids) }),
-        };
-        return true;
+        });
       }
       case "K": {
         const pids = all();
         if (!pids.length) return say("It hasn't started anything.");
-        v.ask = {
+        return ask({
           title: "Stop everything it started?",
           lines: [`${pids.length} process${pids.length === 1 ? "" : "es"} under ${get().terminal}; ${get().claude ? "Claude" : "the terminal"} itself stays.`, "SIGTERM, then SIGKILL after 3 s."],
+          verb: "Stop all",
           run: () => doIt({ kind: "terminate", targets: tg(pids) }),
-        };
-        return true;
+        });
       }
     }
     return false;
@@ -262,7 +301,8 @@ export function cockpitApp(get: () => CockpitData, doIt: (a: Action) => Promise<
     return true;
   }
 
-  return { view, keys };
+  // what the list didn't take (with nothing in it, say): the same actions
+  return { view, keys: (key) => act(key), theme: THEME };
 }
 
 /** The real cockpit: reads the box every 2 s (the slower parts less often) and draws. */

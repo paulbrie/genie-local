@@ -15,6 +15,7 @@ import {
   envValue,
   type Moment,
   type Owner,
+  parseCoreTotals,
   parseCpuTotals,
   parseDockerSize,
   parseDu,
@@ -78,6 +79,8 @@ export type Snapshot = {
   cores: number;
   /** Share of all the cores busy, 0–100. */
   cpu: number;
+  /** Each core's, 0–100 (empty on the first reading). */
+  perCore: number[];
   load: [number, number, number];
   mem: { total: number; available: number; swapTotal: number; swapFree: number };
   uptime: number;
@@ -99,6 +102,7 @@ const PAGE = (() => {
 export function createSampler() {
   let users = parsePasswd(read("/etc/passwd") ?? "");
   let prevCpu: { total: number; idle: number } | null = null;
+  let prevCores: { total: number; idle: number }[] = [];
   let prevTicks = new Map<string, number>();
   let prevAt = 0;
   const meta = new Map<string, Meta>();
@@ -131,7 +135,9 @@ export function createSampler() {
   /** `panes`: each terminal pane's process, pid → the terminal's name. */
   function sample(panes: ReadonlyMap<number, string> = new Map()): Snapshot {
     const at = Date.now();
-    const cpuNow = parseCpuTotals(read("/proc/stat") ?? "");
+    const statText = read("/proc/stat") ?? "";
+    const cpuNow = parseCpuTotals(statText);
+    const coresNow = parseCoreTotals(statText);
     const stats: ProcStat[] = [];
     for (const name of readdirSync("/proc")) {
       const pid = Number(name);
@@ -159,13 +165,16 @@ export function createSampler() {
     // what's gone is forgotten
     for (const key of meta.keys()) if (!ticks.has(key)) meta.delete(key);
     const cpu = cpuNow ? cpuBusy(prevCpu, cpuNow) : 0;
+    const perCore = prevCores.length === coresNow.length ? coresNow.map((c, i) => cpuBusy(prevCores[i], c)) : [];
     prevCpu = cpuNow;
+    prevCores = coresNow;
     prevTicks = ticks;
     prevAt = at;
     return {
       at,
       cores: os.availableParallelism(),
       cpu,
+      perCore,
       load: parseLoadavg(read("/proc/loadavg") ?? ""),
       mem: parseMeminfo(read("/proc/meminfo") ?? ""),
       uptime: os.uptime() * 1000,
@@ -403,6 +412,30 @@ export function createHistory(path = HISTORY) {
     }
     return moments;
   };
+}
+
+/**
+ * The stats history's last minutes (the `spanMs` before now), read from its end only (a minute is a line of about
+ * 400 bytes): what the Overview's graphs start from, so they aren't empty for the first minutes. Nothing when the
+ * history is older than that (genie-stats stopped) or not there.
+ */
+export function recentHistory(spanMs: number, path = HISTORY, now = Date.now()): Moment[] {
+  let fd: number | null = null;
+  try {
+    const size = statSync(path).size;
+    const want = Math.min(size, Math.max(8192, Math.ceil(spanMs / 60_000) * 600 + 4096));
+    fd = openSync(path, "r");
+    const buf = Buffer.alloc(want);
+    readSync(fd, buf, 0, want, size - want);
+    const text = buf.toString("utf8");
+    // the first line is cut unless it's the file's start
+    const lines = want < size ? text.slice(text.indexOf("\n") + 1) : text;
+    return parseHistory(lines).filter((m) => m.t > now - spanMs && m.t <= now + 60_000);
+  } catch {
+    return [];
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
 }
 
 // ── Services ────────────────────────────────────────────────────────────────

@@ -85,6 +85,17 @@ export function parseCpuTotals(text: string): { total: number; idle: number } | 
   return { total: v.reduce((a, b) => a + b, 0), idle: v[3] + (v[4] ?? 0) };
 }
 
+/** /proc/stat's `cpuN` lines: each core's time and how much of it idle, in order. */
+export function parseCoreTotals(text: string): { total: number; idle: number }[] {
+  const out: { total: number; idle: number }[] = [];
+  for (const line of text.split("\n")) {
+    if (!/^cpu\d+ /.test(line)) continue;
+    const v = line.trim().split(/\s+/).slice(1, 9).map(Number);
+    if (v.length >= 5 && v.every(Number.isFinite)) out.push({ total: v.reduce((a, b) => a + b, 0), idle: v[3] + (v[4] ?? 0) });
+  }
+  return out;
+}
+
 /** The share of all the CPUs busy between two readings, 0–100. */
 export function cpuBusy(prev: { total: number; idle: number } | null, cur: { total: number; idle: number }): number {
   if (!prev) return 0;
@@ -359,6 +370,40 @@ export function bucketHistory(moments: readonly Moment[], now: number, spanMs: n
     mem: acc.map((a) => (a.k ? a.mem / a.k : Number.NaN)),
     peak: acc.map((a) => (a.k ? a.peak : Number.NaN)),
   };
+}
+
+/** A value over a stretch of time: `v` for the `ms` before `t` (one of sp's 2-s readings, a minute of the history). */
+export type Sample = { t: number; v: number; ms: number };
+
+/**
+ * A value over the `spanMs` before `now` in `columns` (oldest first; NaN where nothing was read), for a short graph.
+ * The columns are whole stretches of time, so they move on only when one has passed, not at every frame. Each is the
+ * average of the samples over it, only the finest of them where there are several kinds: sp's own readings take over
+ * from the history's minutes as they come.
+ */
+export function timeline(samples: readonly Sample[], now: number, spanMs: number, columns: number): number[] {
+  const n = Math.max(0, Math.floor(columns));
+  if (!n) return [];
+  const w = spanMs / n;
+  // the last column is the one `now` is in
+  const start = (Math.floor(now / w) + 1 - n) * w;
+  const acc = Array.from({ length: n }, () => ({ ms: Number.POSITIVE_INFINITY, sum: 0, k: 0 }));
+  for (const s of samples) {
+    if (!Number.isFinite(s.v)) continue;
+    const from = s.t - Math.max(1, s.ms);
+    if (s.t <= start || from >= start + n * w) continue;
+    const c0 = Math.max(0, Math.floor((from - start) / w));
+    const c1 = Math.min(n - 1, Math.ceil((s.t - start) / w) - 1);
+    for (let c = c0; c <= c1; c++) {
+      const a = acc[c];
+      if (s.ms < a.ms) Object.assign(a, { ms: s.ms, sum: 0, k: 0 });
+      if (s.ms === a.ms) {
+        a.sum += s.v;
+        a.k++;
+      }
+    }
+  }
+  return acc.map((a) => (a.k ? a.sum / a.k : Number.NaN));
 }
 
 /** Each project's memory now (its processes and its agents', MB) and its peak over the moments given, biggest first. */
