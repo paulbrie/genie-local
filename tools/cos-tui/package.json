@@ -1,0 +1,22 @@
+{
+  "name": "cos-tui",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The chief of staff's terminal: its conversation, its team at work and what waits for you, in one screen.",
+  "type": "module",
+  "bin": { "cos-tui": "bin/cos-tui" },
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "demo": "node --disable-warning=ExperimentalWarning cos-tui.ts --demo",
+    "live": "node --disable-warning=ExperimentalWarning cos-tui.ts --live",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=spec 'src/**/*.test.ts'",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "tui": "0.5.2"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "5.9.3"
+  }
+}

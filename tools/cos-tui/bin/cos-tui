@@ -1,0 +1,8 @@
+#!/bin/sh
+# cos-tui: the chief of staff's terminal (tools/cos-tui/README.md). Node 24 runs the TypeScript as it is.
+dir="$(dirname "$(readlink -f "$0")")/.."
+if [ ! -d "$dir/node_modules/tui" ]; then
+  echo "cos-tui: its packages aren't installed: cd $(readlink -f "$dir") && npm install --ignore-scripts" >&2
+  exit 1
+fi
+exec node --disable-warning=ExperimentalWarning "$dir/cos-tui.ts" "$@"
