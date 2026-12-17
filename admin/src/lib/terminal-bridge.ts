@@ -17,6 +17,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { BASE_PATH } from "@/lib/config";
 import { pastePaths, pasteUrl } from "@/lib/terminal-pastes";
+import { browserZone } from "@/lib/viewer-tz.mjs";
 
 const THEME = {
   background: "#09090b", // zinc-950, matches the old pane
@@ -180,7 +181,8 @@ function sendResize(inst: Instance) {
   if (!isLaidOut(inst.terminal.element?.parentElement)) return;
   if (inst.ws?.readyState === WebSocket.OPEN) {
     try {
-      inst.ws.send(JSON.stringify({ type: "pty:resize", payload: { cols: inst.terminal.cols, rows: inst.terminal.rows } }));
+      // (with this browser's time zone, as on pty:start: what runs in the terminal shows its times in it)
+      inst.ws.send(JSON.stringify({ type: "pty:resize", payload: { cols: inst.terminal.cols, rows: inst.terminal.rows, tz: browserZone() } }));
     } catch { /* closed */ }
   }
 }
@@ -214,7 +216,7 @@ function connect(inst: Instance) {
     inst.onConn?.("open");
     inst.terminal.options.cursorBlink = true;
     try {
-      ws.send(JSON.stringify({ type: "pty:start", payload: { name: inst.name, cols: inst.terminal.cols, rows: inst.terminal.rows } }));
+      ws.send(JSON.stringify({ type: "pty:start", payload: { name: inst.name, cols: inst.terminal.cols, rows: inst.terminal.rows, tz: browserZone() } }));
     } catch { /* ignore */ }
   };
 

@@ -31,6 +31,7 @@ import {
   type ProcStat,
   type Target,
 } from "./core.ts";
+import { pickZone, TZ_OPTION, validZone } from "./tz.ts";
 
 /** The repo sp is part of (tools/sp/src/ → the root), where the admin, the projects and their history live. */
 export const ROOT = process.env.SP_ROOT ?? path.resolve(import.meta.dirname, "../../..");
@@ -199,6 +200,56 @@ export async function panes(): Promise<Pane[]> {
 
 /** pid → terminal, for attribute(). */
 export const paneRoots = (list: readonly Pane[]) => new Map(list.map((p) => [p.pid, p.terminal]));
+
+// ── Time zones ──────────────────────────────────────────────────────────────
+
+/**
+ * The zone of the browser last attached to the terminal sp runs in (TZ_OPTION on its tmux session, which the admin's
+ * pty bridge sets), as said: null outside tmux, with an admin that doesn't send it, or when nothing is set.
+ */
+export async function browserZone(env = process.env): Promise<string | null> {
+  if (!env.TMUX || !env.TMUX_PANE) return null;
+  const r = await run("tmux", ["display-message", "-p", "-t", env.TMUX_PANE, `#{${TZ_OPTION}}`], { timeout: 2000 });
+  return r.ok ? r.out.trim() || null : null;
+}
+
+/** The server's own zone: /etc/timezone, else the zone /etc/localtime links to, else what Node was started in. */
+export function serverZone(): string {
+  const named = read("/etc/timezone")?.trim();
+  if (validZone(named)) return named!;
+  try {
+    const linked = /zoneinfo\/(.+)$/.exec(readlinkSync("/etc/localtime"))?.[1];
+    if (validZone(linked)) return linked!;
+  } catch {
+    // not a link
+  }
+  // (with TZ set, Node's own zone is that one, not the server's)
+  return process.env.TZ ? "UTC" : Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/**
+ * Keeps the zone sp shows times in: told (--tz, SP_TZ) or sent (TZ, LC_TZ) once, the browser's read again at most
+ * every `everyMs`, so another browser attaching, or the zone set after sp started, is followed.
+ */
+export function createZoneKeeper(flag: string | null, env = process.env, everyMs = 15_000) {
+  const server = serverZone();
+  const told = { flag, spTz: env.SP_TZ, tz: env.TZ, lcTz: env.LC_TZ, server };
+  let zone = pickZone(told);
+  let at = 0;
+  return {
+    get: () => zone,
+    server,
+    /** Reads the browser's zone again if it's time; true when the zone changed. */
+    async refresh(now = Date.now()): Promise<boolean> {
+      if (now - at < everyMs) return false;
+      at = now;
+      const next = pickZone({ ...told, browser: await browserZone(env) });
+      const changed = next.name !== zone.name || next.viewer !== zone.viewer;
+      zone = next;
+      return changed;
+    },
+  };
+}
 
 /** A terminal's own pane's text, the last `lines` of it with its scrollback. */
 export async function capture(session: string, lines = 200): Promise<string> {

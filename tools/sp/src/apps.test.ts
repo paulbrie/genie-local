@@ -275,6 +275,29 @@ describe("the console", () => {
     assert.deepEqual(did[1], { kind: "nice", targets: tg(601, 602), nice: 19 }, "what it started, not Claude");
   });
 
+  it("shows the time where the viewer is, or says which zone it is", (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-17T19:20:05Z") });
+    const viewer = setup("overview", { ...data(), zone: { name: "Europe/Bucharest", source: "browser", viewer: true }, serverZone: "Etc/UTC" });
+    assert.match(viewer.t.screen()[1], /MEM 75% +21:20:05$/);
+    const server = setup("overview", { ...data(), zone: { name: "Etc/UTC", source: "server", viewer: false }, serverZone: "Etc/UTC" });
+    assert.match(server.t.screen()[1], /MEM 75% +19:20:05 UTC$/);
+  });
+
+  it("shows log lines' times in the viewer's zone, again when it changes", () => {
+    const d = { ...data(), zone: { name: "Europe/Bucharest", source: "browser" as const, viewer: true }, serverZone: "Etc/UTC" };
+    const io: ConsoleIO = {
+      act: async () => "",
+      du: async () => [],
+      follow: (_src, onLines) => (onLines(["2026-12-17T18:57:29+00:00 box nginx[1]: reloaded"]), () => {}),
+      showing: () => {},
+    };
+    const t = createTestApp({ columns: 140, rows: 30, ...consoleApp(() => d, io, () => {}, () => {}, "logs") });
+    assert.match(screen(t), /2026-12-17T20:57:29\+02:00 box nginx\[1\]: reloaded/);
+    d.zone = { name: "America/New_York", source: "browser", viewer: true };
+    t.press("tab");
+    assert.match(screen(t), /2026-12-17T13:57:29-05:00 box nginx\[1\]: reloaded/);
+  });
+
   it("switches tabs by number and by brackets", () => {
     const { t } = setup();
     t.press("4");

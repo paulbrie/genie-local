@@ -15,6 +15,25 @@ $ sp cockpit carsim-284 # an agent's cockpit (the admin opens it beside the term
 
 `/usr/local/bin/sp` links to `bin/sp` (install.sh sets it up).
 
+## Times
+
+The header's clock and the times at the start of log lines are shown where the person looking is, not in the
+server's zone (UTC). Durations ("up 3d", "lease 2h left") stay as they are. The zone is the first of these that
+names one Intl knows (an IANA name, like `Europe/Bucharest`):
+
+1. `sp --tz <zone>`, then `SP_TZ`;
+2. in an admin terminal, the browser's: the admin's pty bridge keeps it on the terminal's tmux session
+   (`@spiridus-tz`, the last browser to attach wins), and sp reads it again every 15 s;
+3. over SSH, what the client sent: `TZ`, else `LC_TZ`;
+4. else the server's own, and the clock then names it ("19:20:05 UTC") when there's room.
+
+SSH sends no zone by default. Once is enough: on your computer, `export LC_TZ=Europe/Bucharest` and add
+`SendEnv LC_TZ` to the host in `~/.ssh/config` (the server's sshd accepts `LC_*` as it comes; `TZ` and `SP_TZ`
+would need its `AcceptEnv`), or put `export SP_TZ=Europe/Bucharest` in your profile on the server.
+
+ISO times with an offset are moved wherever they are in a line (journalctl's, Docker's, the deploy log's), and
+nginx's own at the start of its error log's lines; other text in a line is left as it is.
+
 ## The console
 
 Keys: `1`-`9` or `[` `]` switch tabs, `↑↓` pick a row, `q` quits. Each tab

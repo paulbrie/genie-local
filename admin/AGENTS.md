@@ -372,7 +372,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `@spiridus-cockpit` with the agent's ticket, claim, model, effort, tokens, last review and what it started. A
   terminal can have two panes now, so whatever reads, types into or restarts one targets its own, top-left pane
   (`mainPane`): keep it so for anything new. tools/sp has packages of its own (`fastForward` reinstalls them when
-  its lockfile moves; install.sh installs them and links `/usr/local/bin/sp`).
+  its lockfile moves; install.sh installs them and links `/usr/local/bin/sp`). The browser's time zone goes with
+  `pty:start` / `pty:resize` (`tz`); server/pty.mjs checks it (`src/lib/viewer-tz.mjs`, tested) and keeps it on the
+  session as `@spiridus-tz` (argv, never a shell; the last browser to attach wins), where sp reads it for its times.
 - **The planning conversation on a portal request** (`src/lib/portal/discovery.ts`, the words and the rules in
   `discovery-core.ts`, pure and tested; the state in `task_discovery`, migration 0035): filing a request from the
   portal starts it. A turn is Claude headless with Read/Glob/Grep in the project's folder and nothing else

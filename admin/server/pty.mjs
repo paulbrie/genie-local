@@ -10,10 +10,13 @@
  *
  * Wire protocol (JSON frames, one terminal per socket):
  *   client → server                 server → client
- *   pty:start  {name,cols,rows}     pty:ready  {}
+ *   pty:start  {name,cols,rows,tz}  pty:ready  {}
  *   pty:data   {data}               pty:output {dataB64}
- *   pty:resize {cols,rows}          pty:exit   {exitCode}
+ *   pty:resize {cols,rows,tz}       pty:exit   {exitCode}
  *                                   pty:error  {message}
+ *
+ * `tz` is the browser's time zone (optional; an older page sends none): checked, then kept on the session as the
+ * user option @spiridus-tz (viewer-tz.mjs), where sp reads it to show times where the viewer is.
  *
  * This file runs in the raw Node process (NOT through the Next build), so it is
  * plain ESM with no `@/` aliases and no TypeScript.
@@ -25,6 +28,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { clientIpOf, recordActivity, sessionIdOf } from "../src/lib/activity-core.mjs";
 import { cleanEnv } from "../src/lib/clean-env.mjs";
 import { subjectAllowed } from "../src/lib/session-access.mjs";
+import { zoneKeeper } from "../src/lib/viewer-tz.mjs";
 
 const require = createRequire(import.meta.url);
 // node-pty & ws are CommonJS with native/typed exports — require() is the
@@ -252,6 +256,8 @@ export function handlePtyConnection(ws, req) {
   let target = null;          // tmux target, captured on pty:start
   let resizeTimer = null;     // debounce for the resize-window follow-up
   let pendingSize = null;     // {cols, rows} awaiting resize-window
+  // The browser's time zone on the session (argv, no shell; only a zone Intl knows, and only when it changes).
+  const keepZone = zoneKeeper((args) => execFile("tmux", args, () => { /* a session just gone: nothing to keep */ }));
 
   // Pin the tmux WINDOW (not just this client's PTY) to the viewport size so
   // full-screen TUIs (Claude, vim, tmux status) reflow immediately on resize.
@@ -319,6 +325,7 @@ export function handlePtyConnection(ws, req) {
           // tmux attach exits non-zero when the session is gone / can't attach.
         });
         detached = terminalActivity(activity, payload.name);
+        keepZone(target, payload?.tz);
         sendJson(ws, "pty:ready", {});
         return;
       }
@@ -341,6 +348,7 @@ export function handlePtyConnection(ws, req) {
           if (resizeTimer) clearTimeout(resizeTimer);
           resizeTimer = setTimeout(applyWindowSize, 120);
         }
+        if (child) keepZone(target, payload?.tz);
         return;
       }
 

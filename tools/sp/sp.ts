@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { runCockpit } from "./src/cockpit.ts";
 import { runConsole, TABS, type TabId } from "./src/console.ts";
+import { validZone } from "./src/tz.ts";
 
 const HELP = `sp: the box from a terminal
 
@@ -12,10 +13,27 @@ const HELP = `sp: the box from a terminal
   sp cockpit <terminal>   an agent's cockpit: its ticket, model, tokens, review, and what it runs
   sp help                 this
 
+  --tz <zone>             show times in this zone (an IANA name: Europe/Bucharest); also SP_TZ. In an admin
+                          terminal it's the browser's; over SSH, TZ or LC_TZ if the client sends one
+
 Works with the admin down: it reads /proc, tmux, systemd and Docker itself.
 Keys: 1-9 or [ ] for tabs, ↑↓ to pick, q to quit; each tab lists its own at the bottom.`;
 
-const [cmd, ...rest] = process.argv.slice(2);
+// --tz <zone> or --tz=<zone>, anywhere
+const argv = process.argv.slice(2);
+let tz: string | null = null;
+for (let i = 0; i < argv.length; i++) {
+  const m = /^--tz(?:=(.*))?$/.exec(argv[i]);
+  if (!m) continue;
+  tz = m[1] ?? argv[i + 1] ?? "";
+  argv.splice(i, m[1] === undefined ? 2 : 1);
+  if (!validZone(tz)) {
+    console.error(`sp: --tz: "${tz}" isn't a time zone sp knows (an IANA name, like Europe/Bucharest or America/New_York)`);
+    process.exit(2);
+  }
+  break;
+}
+const [cmd, ...rest] = argv;
 // what the admin and the Agents tab start a cockpit with
 const SP = path.join(import.meta.dirname, "bin", "sp");
 
@@ -34,5 +52,5 @@ if (cmd === "help" || cmd === "--help" || cmd === "-h") {
     console.error(`sp: no tab "${tab}"\n\n${HELP}`);
     process.exit(2);
   }
-  process.exitCode = await runConsole(tab as TabId, SP);
+  process.exitCode = await runConsole(tab as TabId, SP, tz);
 }

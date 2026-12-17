@@ -24,6 +24,7 @@ import {
 } from "tui";
 
 import { squarify } from "./treemap.ts";
+import { clock, localizeLine, shortZone, type Zone } from "./tz.ts";
 import {
   agentWork,
   bucketHistory,
@@ -53,6 +54,7 @@ import {
   containers,
   createHistory,
   createSampler,
+  createZoneKeeper,
   DEPLOY_LOG,
   dockerDf,
   du,
@@ -89,6 +91,9 @@ export type ConsoleData = {
   df: { type: string; size: number; reclaimable: string; count: string }[] | null;
   /** sp itself and what it runs in: never signalled. */
   self: Set<number>;
+  /** The zone wall-clock times are shown in (the viewer's when known), and the server's own. */
+  zone: Zone;
+  serverZone: string;
 };
 
 export const emptyConsole = (): ConsoleData => ({
@@ -103,6 +108,8 @@ export const emptyConsole = (): ConsoleData => ({
   mounts: [],
   df: null,
   self: new Set([process.pid]),
+  zone: { name: "UTC", source: "server", viewer: false },
+  serverZone: "UTC",
 });
 
 /** What the console does to the box, besides reading it. */
@@ -153,7 +160,8 @@ type View = {
   byMem: boolean;
   range: number;
   disk: { dir: string; entries: { path: string; bytes: number }[] | null; started: number; treemap: boolean; error: string };
-  logs: { sources: LogSource[]; id: string; lines: string[]; stop: (() => void) | null };
+  /** A log's lines as read (`raw`) and as shown, their times in `zone`. */
+  logs: { sources: LogSource[]; id: string; raw: string[]; lines: string[]; zone: string; stop: (() => void) | null };
 };
 
 export const LOG_SOURCES: LogSource[] = [
@@ -182,7 +190,7 @@ export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => vo
     byMem: false,
     range: 1,
     disk: { dir: "/", entries: null, started: 0, treemap: false, error: "" },
-    logs: { sources: [...LOG_SOURCES], id: LOG_SOURCES[0].id, lines: [], stop: null },
+    logs: { sources: [...LOG_SOURCES], id: LOG_SOURCES[0].id, raw: [], lines: [], zone: "", stop: null },
   };
   const charts = { cpu: createChart(), mem: createChart() };
   const pos = (tab: string) => (v.at[tab] ??= { sel: 0, offset: 0 });
@@ -227,13 +235,20 @@ export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => vo
     if (!again && id === v.logs.id && v.logs.stop) return;
     v.logs.stop?.();
     const src = v.logs.sources.find((s) => s.id === id) ?? v.logs.sources[0];
-    v.logs = { ...v.logs, id: src.id, lines: [], stop: null };
+    v.logs = { ...v.logs, id: src.id, raw: [], lines: [], stop: null };
     v.logs.stop = io.follow(src, (lines) => {
       if (v.logs.id !== src.id) return;
-      v.logs.lines = v.logs.lines.concat(lines).slice(-5000);
+      v.logs.raw = v.logs.raw.concat(lines).slice(-5000);
+      v.logs.lines = v.logs.lines.concat(lines.map(inZone)).slice(-5000);
       redraw();
     });
   }
+
+  /** A log line with its times in the viewer's zone (as the server wrote it when that isn't known). */
+  const inZone = (line: string) => {
+    const d = get();
+    return localizeLine(line, d.zone.name, d.serverZone);
+  };
 
   function showLog(src: LogSource) {
     if (!v.logs.sources.some((s) => s.id === src.id)) v.logs.sources.push(src);
@@ -377,9 +392,13 @@ export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => vo
     if (!s) return;
     const used = s.mem.total - s.mem.available;
     const line = `up ${fmtSpan(s.uptime)} · load ${s.load.map((n) => n.toFixed(1)).join(" ")} / ${s.cores} cores · CPU ${Math.round(s.cpu)}% · MEM ${Math.round((100 * used) / s.mem.total)}%`;
-    text(frame, r.x + 1, r.y + 1, truncate(line, r.columns - 2, "…"), s.load[0] > s.cores ? RED : DIM);
-    const clock = new Date().toTimeString().slice(0, 8);
-    text(frame, r.x + r.columns - clock.length - 1, r.y + 1, clock, DIM);
+    // the time where the viewer is; when that isn't known, the server's, saying which zone it is if there's room
+    const now = Date.now();
+    const time = clock(now, d.zone.name);
+    const named = d.zone.viewer ? time : `${time} ${shortZone(now, d.zone.name)}`;
+    const shown = widthOf(line) + 2 + widthOf(named) <= r.columns - 2 ? named : time;
+    text(frame, r.x + 1, r.y + 1, truncate(line, Math.max(1, r.columns - 3 - widthOf(shown)), "…"), s.load[0] > s.cores ? RED : DIM);
+    text(frame, r.x + r.columns - widthOf(shown) - 1, r.y + 1, shown, DIM);
   }
 
   function footer(frame: Frame, list: readonly (readonly [string, string])[], detail = "") {
@@ -603,6 +622,11 @@ export function consoleApp(get: () => ConsoleData, io: ConsoleIO, quit: () => vo
       },
       (root) => Listbox.Content(root, left),
     );
+    // the viewer's zone changed (another browser attached): the times again
+    if (v.logs.zone !== get().zone.name) {
+      v.logs.zone = get().zone.name;
+      v.logs.lines = v.logs.raw.map(inZone);
+    }
     const lines = v.logs.lines.length ? v.logs.lines : ["(waiting for lines…)"];
     ScrollArea.Root(frame, { id: `log-${v.logs.id}`, label: "Log", lines, stickToEnd: true }, (root) => ScrollArea.Viewport(root, right));
   }
@@ -941,10 +965,11 @@ function selfAndParents(procs: ReadonlyMap<number, { ppid: number }>): Set<numbe
   return out;
 }
 
-export async function runConsole(start: TabId = "overview", sp: string) {
+export async function runConsole(start: TabId = "overview", sp: string, tz: string | null = null) {
   const sampler = createSampler();
   const history = createHistory();
-  const data = emptyConsole();
+  const zones = createZoneKeeper(tz);
+  const data = { ...emptyConsole(), zone: zones.get(), serverZone: zones.server };
   const want = { history: false, stats: false, df: false };
   let showing: TabId = start;
   const last = { services: 0, containers: 0, tickets: 0, history: 0, df: 0 };
@@ -987,6 +1012,8 @@ export async function runConsole(start: TabId = "overview", sp: string) {
     if (data.cpuHist.length || data.snap.cpu) data.cpuHist = [...data.cpuHist, data.snap.cpu].slice(-150);
     data.mounts = mounts();
     app.redraw();
+    // the browser's zone, now and then (another may have attached since)
+    void zones.refresh(now).then((changed) => changed && ((data.zone = zones.get()), app.redraw()));
     if (eager || now - last.services > 5000) {
       last.services = now;
       data.services = await services();
