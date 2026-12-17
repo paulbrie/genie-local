@@ -46,6 +46,7 @@ export const PAGE_ROUTES = [
   "/recipes",
   "/services",
   "/settings",
+  "/settings/email",
   "/settings/users",
   "/tasks",
   "/teams",

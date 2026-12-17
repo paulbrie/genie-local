@@ -6,6 +6,8 @@ import { z } from "zod";
 
 import { BASE_PATH } from "@/lib/config";
 import { getProjectIdBySlug } from "@/lib/data";
+import { MailNotReady, setProjectPersonMailRole } from "@/lib/mail-requests";
+import { MAIL_ROLES } from "@/lib/mail-requests/core";
 import { inviteLink, PORTAL_ROLES } from "@/lib/portal/core";
 import { invitePortalUser, relinkPortalUser, revokePortalUser, setPortalRole } from "@/lib/portal/db";
 import { setPortalSharing } from "@/lib/portal/settings";
@@ -69,6 +71,25 @@ export async function relinkAction(slug: string, id: number): Promise<{ link: st
   return { link: await linkFor(r.token) };
 }
 
+/**
+ * Someone's right by email on this project (src/lib/mail-requests): off, or Can ask with their address (checked,
+ * lowercase, nobody else live on the project with it). "Can ask and start work" is refused: users of this server only.
+ */
+export async function setMailRoleAction(slug: string, id: number, input: { role: string | null; email: string }): Promise<{ ok: true } | { error: string }> {
+  const { projectId, by } = await owner(slug);
+  const parsed = z.object({ role: z.enum(MAIL_ROLES).nullable(), email: z.string().max(320) }).safeParse(input);
+  if (!parsed.success) return { error: "invalid input" };
+  try {
+    const r = await setProjectPersonMailRole({ projectId, userId: userId.parse(id), role: parsed.data.role, email: parsed.data.role === null ? null : parsed.data.email, by });
+    if ("error" in r) return r;
+  } catch (e) {
+    if (e instanceof MailNotReady) return { error: e.message };
+    throw e;
+  }
+  done();
+  revalidatePath("/settings/email");
+  return { ok: true };
+}
 
 /** What the portal shows besides the requests: the live site's link and log, the test version's link and log. */
 export async function setSharingAction(slug: string, patch: { showLive?: boolean; showDev?: boolean; liveLogs?: boolean; devLogs?: boolean; devRestart?: boolean }): Promise<void> {

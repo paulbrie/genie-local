@@ -61,13 +61,27 @@ export function parseMcpResponse(text: string, id?: number): RpcMessage | null {
   return messages.find((m) => "result" in m || "error" in m) ?? null;
 }
 
-/** The text a tool answered with (its text contents joined), and whether it called that an error. */
-export function toolAnswer(result: unknown): { text: string; isError: boolean } {
-  const r = (result ?? {}) as { content?: unknown; isError?: unknown };
+/**
+ * The text a tool answered with (its text contents joined), whether it called that an error, and its
+ * `structuredContent` (an object; null when there is none, as from the older tools that answer text only).
+ */
+export function toolAnswer(result: unknown): { text: string; isError: boolean; structured: Record<string, unknown> | null } {
+  const r = (result ?? {}) as { content?: unknown; isError?: unknown; structuredContent?: unknown };
   const content = Array.isArray(r.content) ? r.content : [];
   const text = content
     .map((c) => (c && typeof c === "object" && (c as { type?: unknown }).type === "text" ? String((c as { text?: unknown }).text ?? "") : ""))
     .filter(Boolean)
     .join("\n");
-  return { text, isError: r.isError === true };
+  const sc = r.structuredContent;
+  const structured = sc && typeof sc === "object" && !Array.isArray(sc) ? (sc as Record<string, unknown>) : null;
+  return { text, isError: r.isError === true, structured };
+}
+
+/**
+ * Whether an answer says the tool doesn't exist: a manager from before it answers the JSON-RPC error -32602
+ * "Unknown tool: <name>" (or, from inside a tool, the same words as an error text).
+ */
+export function isUnknownTool(error: { code?: number; message?: string } | null | undefined, text = ""): boolean {
+  if (error && /\bunknown tool\b/i.test(error.message ?? "")) return true;
+  return /^\s*unknown tool\b/i.test(text);
 }

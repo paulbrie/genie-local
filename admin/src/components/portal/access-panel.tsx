@@ -5,12 +5,14 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { inviteAction, relinkAction, revokeAction, setOneAtATimeAction, setRoleAction, setSharingAction } from "@/app/projects/[slug]/access/actions";
+import { inviteAction, relinkAction, revokeAction, setMailRoleAction, setOneAtATimeAction, setRoleAction, setSharingAction } from "@/app/projects/[slug]/access/actions";
+import { MailRightButton, MailRightForm, ProjectAddress } from "@/components/mail-requests/mail-right";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BASE_PATH } from "@/lib/config";
 import { formatRelativeTime } from "@/lib/format";
+import { portalMailRight, type MailRole } from "@/lib/mail-requests/core";
 import { PORTAL_ROLE_HELP, PORTAL_ROLE_LABELS, PORTAL_ROLES, type PortalRole } from "@/lib/portal/core";
 
 type User = { id: number; name: string; email: string | null; role: string; createdBy: string | null; createdAt: string; lastSeenAt: string | null; revokedAt: string | null };
@@ -18,6 +20,8 @@ type Audit = { id: number; at: string; action: string; taskId: number | null; de
 type Sharing = { showLive: boolean; showDev: boolean; liveLogs: boolean; devLogs: boolean; devRestart: boolean };
 /** What each switch would show, as things stand: the live URL, the test version's path(s), where live logs come from. */
 type Shown = { live: string | null; dev: string[]; liveLogSources: string[] };
+/** People's rights by email (not ready before migration 0040), whether mail is read, and the project's address. */
+type Mail = { ready: boolean; enabled: boolean; roles: Record<number, MailRole | null>; address: string | null };
 
 const ACTIONS: Record<string, string> = {
   ticket: "filed a request",
@@ -36,6 +40,7 @@ const ACTIONS: Record<string, string> = {
   role: "Role changed",
   revoked: "Access ended",
   relinked: "New link",
+  mail: "Right by email changed",
 };
 
 function RoleSelect({ value, onChange, disabled, id }: { value: string; onChange: (r: PortalRole) => void; disabled?: boolean; id?: string }) {
@@ -61,7 +66,7 @@ function RoleSelect({ value, onChange, disabled, id }: { value: string; onChange
  * A project's Access tab: the people who may manage it from outside the server, through the project portal
  * (/portal). Each has a link of their own (shown once), a role, and can be cut off; below, what they did.
  */
-export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime }: { slug: string; users: User[]; audit: Audit[]; sharing: Sharing; shown: Shown; oneAtATime: boolean }) {
+export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime, mail }: { slug: string; users: User[]; audit: Audit[]; sharing: Sharing; shown: Shown; oneAtATime: boolean; mail: Mail }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [name, setName] = useState("");
@@ -69,6 +74,8 @@ export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime }: 
   const [role, setRole] = useState<PortalRole>("ticket");
   // the link just made, with whose it is: it can't be shown again
   const [link, setLink] = useState<{ who: string; url: string } | null>(null);
+  // whose right by email is being edited (its form under their row)
+  const [mailOf, setMailOf] = useState<number | null>(null);
 
   const copy = async (text: string) => {
     try {
@@ -155,6 +162,7 @@ export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime }: 
 
       <section className="space-y-2">
         <h2 className="text-sm font-semibold">People ({users.filter((u) => !u.revokedAt).length})</h2>
+        <ProjectAddress address={mail.address} ready={mail.ready} enabled={mail.enabled} />
         {users.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nobody outside has access to this project.</p>
         ) : (
@@ -176,6 +184,15 @@ export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime }: 
                     {u.createdBy ? ` by ${u.createdBy}` : ""}
                   </p>
                 </div>
+                {!u.revokedAt && mail.ready && (
+                  <MailRightButton
+                    role={mail.roles[u.id] ?? null}
+                    effective={mail.roles[u.id] && !portalMailRight({ mailRole: mail.roles[u.id], role: u.role, revoked: false }) ? "nothing while they can only look" : null}
+                    open={mailOf === u.id}
+                    disabled={pending}
+                    onToggle={() => setMailOf(mailOf === u.id ? null : u.id)}
+                  />
+                )}
                 {!u.revokedAt && (
                   <RoleSelect
                     value={u.role}
@@ -221,6 +238,21 @@ export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime }: 
                   >
                     <UserX className="size-4" /> End access
                   </Button>
+                )}
+                {mailOf === u.id && !u.revokedAt && (
+                  <MailRightForm
+                    name={u.name}
+                    email={u.email}
+                    role={mail.roles[u.id] ?? null}
+                    canDelegate={false}
+                    onClose={() => setMailOf(null)}
+                    onSave={async (r, address) => {
+                      const res = await setMailRoleAction(slug, u.id, { role: r, email: address });
+                      if ("error" in res) return res.error;
+                      after();
+                      return null;
+                    }}
+                  />
                 )}
               </li>
             ))}

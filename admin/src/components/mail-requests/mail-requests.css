@@ -1,0 +1,265 @@
+/*
+ * Requests by email: Settings → Email (mail-panel.tsx), the "By email" controls of a project's Access tab and of
+ * Settings → Users (mail-right.tsx). Its look is here, as named classes built with @apply, not utilities in
+ * globals.css's sheet: a deploy's build reuses the last build's webpack cache, which has handed back the client
+ * stylesheet of the build before (see agent-team-overlay.css). A stylesheet of its own is compiled when it is new or
+ * changed. @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ */
+@reference "../../app/globals.css";
+
+.mr {
+  @apply min-w-0 space-y-6;
+}
+
+.mr-lead {
+  @apply text-sm text-muted-foreground;
+}
+
+/* "Trial: mail is only logged": always there while this step only logs */
+.mr-trial {
+  @apply flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-900 dark:text-amber-200;
+}
+
+.mr-trial svg {
+  @apply mt-0.5 size-4 shrink-0;
+}
+
+.mr-trial strong {
+  @apply font-semibold;
+}
+
+.mr-card {
+  @apply divide-y rounded-lg border;
+}
+
+.mr-row {
+  @apply flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-3;
+}
+
+.mr-row-label {
+  @apply w-full text-sm font-medium sm:w-44 sm:shrink-0;
+}
+
+.mr-row-body {
+  @apply flex min-w-0 flex-1 flex-wrap items-center gap-2;
+}
+
+.mr-address {
+  @apply min-w-0 rounded-md bg-muted px-2 py-1 font-mono text-[0.8rem] break-all;
+}
+
+.mr-muted {
+  @apply text-sm text-muted-foreground;
+}
+
+.mr-small {
+  @apply text-xs text-muted-foreground;
+}
+
+.mr-hint {
+  @apply w-full text-xs text-muted-foreground;
+}
+
+/* the on/off switch: a button with role="switch" */
+.mr-switch {
+  @apply relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent bg-input transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/80;
+}
+
+.mr-switch[aria-checked="true"] {
+  @apply bg-emerald-600 dark:bg-emerald-500;
+}
+
+.mr-switch-knob {
+  @apply pointer-events-none block size-5 translate-x-0.5 rounded-full bg-background shadow-sm transition-transform;
+}
+
+.mr-switch[aria-checked="true"] .mr-switch-knob {
+  @apply translate-x-[1.35rem];
+}
+
+.mr-switch-word {
+  @apply text-sm font-medium;
+}
+
+.mr-status {
+  @apply w-full text-xs text-muted-foreground;
+}
+
+.mr-error {
+  @apply w-full rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive;
+}
+
+.mr-warn {
+  @apply w-full text-xs text-amber-700 dark:text-amber-300;
+}
+
+.mr-section {
+  @apply space-y-2;
+}
+
+.mr-section-head {
+  @apply flex flex-wrap items-center justify-between gap-2;
+}
+
+.mr-h2 {
+  @apply text-sm font-semibold;
+}
+
+.mr-list {
+  @apply divide-y rounded-lg border;
+}
+
+.mr-empty {
+  @apply rounded-lg border border-dashed px-3 py-4 text-sm text-muted-foreground;
+}
+
+/* who has an email right */
+.mr-person {
+  @apply flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2 text-sm;
+}
+
+.mr-person-name {
+  @apply font-medium;
+}
+
+.mr-person-where {
+  @apply text-muted-foreground;
+}
+
+.mr-person-right {
+  @apply ml-auto text-right text-sm;
+}
+
+.mr-person-right[data-none] {
+  @apply text-muted-foreground;
+}
+
+/* the log's filter: links, one per kind, the one shown marked */
+.mr-filter {
+  @apply inline-flex flex-wrap gap-1 rounded-lg border p-0.5;
+}
+
+.mr-filter a {
+  @apply rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50;
+}
+
+.mr-filter a[aria-current="page"] {
+  @apply bg-accent font-medium text-foreground;
+}
+
+.mr-entry {
+  @apply px-3 py-2 text-sm;
+}
+
+.mr-entry-top {
+  @apply flex flex-wrap items-baseline gap-x-2 gap-y-0.5;
+}
+
+.mr-entry-when {
+  @apply w-20 shrink-0 text-xs text-muted-foreground tabular-nums;
+}
+
+/* takes a line of its own beside the time when there's no room (a phone), the sender after it */
+.mr-entry-what {
+  @apply min-w-0 flex-1 basis-64 break-words;
+}
+
+.mr-entry[data-state="filed"] .mr-entry-what,
+.mr-entry[data-state="commented"] .mr-entry-what {
+  @apply font-medium text-emerald-700 dark:text-emerald-400;
+}
+
+.mr-entry[data-state="refused"] .mr-entry-what,
+.mr-entry[data-state="held"] .mr-entry-what {
+  @apply font-medium text-amber-700 dark:text-amber-300;
+}
+
+.mr-entry[data-state="ignored"] .mr-entry-what {
+  @apply text-muted-foreground;
+}
+
+.mr-entry-from {
+  @apply text-xs text-muted-foreground;
+}
+
+.mr-entry-subject {
+  @apply mt-0.5 truncate pl-0 text-xs text-muted-foreground sm:pl-22;
+}
+
+.mr-entry details {
+  @apply mt-1 sm:pl-22;
+}
+
+.mr-entry summary {
+  @apply w-fit cursor-pointer rounded text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50;
+}
+
+.mr-entry-body {
+  @apply mt-1.5 space-y-2 rounded-md bg-muted/50 px-3 py-2 text-xs;
+}
+
+.mr-entry-text {
+  @apply font-sans text-sm whitespace-pre-wrap break-words;
+}
+
+.mr-entry-forwarded {
+  @apply border-l-2 border-amber-500/60 pl-2 whitespace-pre-wrap break-words text-muted-foreground;
+}
+
+.mr-entry-files {
+  @apply list-disc pl-4;
+}
+
+.mr-entry-file[data-lost] {
+  @apply text-amber-700 dark:text-amber-300;
+}
+
+.mr-audit {
+  @apply flex flex-wrap items-baseline gap-x-2 px-3 py-1.5 text-sm;
+}
+
+.mr-tip {
+  @apply max-w-sm text-left leading-snug whitespace-normal;
+}
+
+/* a person's "By email" in the Access tab and Users (mail-right.tsx) */
+.mr-right-button {
+  @apply inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs whitespace-nowrap text-muted-foreground transition-colors outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50;
+}
+
+.mr-right-button[data-on] {
+  @apply border-emerald-600/40 text-emerald-800 dark:text-emerald-300;
+}
+
+.mr-right-button svg {
+  @apply size-3.5;
+}
+
+.mr-editor {
+  @apply flex w-full flex-wrap items-end gap-3 rounded-lg border bg-muted/30 p-3;
+}
+
+/* in a table row that scrolls sideways on a phone (Settings → Users): stays in view, as wide as the screen */
+.mr-editor-in-table {
+  @apply sticky left-0 max-sm:max-w-[calc(100vw-5rem)];
+}
+.mr-editor-field {
+  @apply min-w-0 max-w-full space-y-1;
+}
+
+.mr-editor-field[data-grow] {
+  @apply min-w-56 flex-1;
+}
+
+/* as wide as its longest option, never wider than the form (a phone) */
+.mr-select {
+  @apply h-8 w-full max-w-full rounded-md border bg-background px-2 text-sm;
+}
+
+.mr-editor-actions {
+  @apply flex gap-2;
+}
+
+.mr-project-address {
+  @apply flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm;
+}

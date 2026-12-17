@@ -427,7 +427,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   the server, the page, the admin's build, the browser; `src/lib/feedback-core.ts`, pure and tested) and tells the
   server's admins through genie-notify (an email and a chat message, best effort: the ticket stands either way, the
   answer says `notified`). The admin keeps no copy. Genie's services are called as MCP servers over HTTP
-  (`src/lib/genie-mcp.ts`: a `tools/call` with the box's bearer token, the answer a JSON body or an event stream;
+  (`src/lib/genie-mcp.ts`: a `tools/call` with the box's bearer token, the answer a JSON body or an event stream,
+  `callGenieToolResult` with its `structuredContent` and a `kind` on failures, `unknown_tool` for an older manager;
   `genie-mcp-core.ts` tested), with the `genie-<service>` entries of `/opt/project/.mcp.json` as the only copy of
   that token; `GET /api/feedback` says whether the tracker is set up, and the dialog says so when it isn't.
 - **The Agents overlay** (a terminal window's Orbit button, "Its agents", beside the cockpit's, and in the phone's
@@ -803,6 +804,35 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   · `GET /api/browsers/extension` zips `extension/` with `config.js` rewritten to
     the address it was downloaded from; people install it with Load unpacked.
     Editing the extension means a re-download (or a reload of the unpacked folder).
+
+## Requests by email (step 3 of 5: a trial that only logs)
+
+- The design: `~/claude-memory/projects/-opt-project/memory/mail-requests-design.txt`; the manager's side:
+  projects/genie `knowledge/mail.md` ("mail_inbox and mail_respond"). **This step acts on nothing**: no tickets,
+  comments, agents, codes or replies; each mail gets a log row saying what it would do (`trial` true). A later step
+  must leave trial rows alone.
+- Rights: `portal_users.mail_role`, `admin_users.mail_role` (null = off, `ticket`, `delegate`), migration 0040, **not
+  declared in schema.ts** (Drizzle names every declared column, so a build live before its migration would break the
+  portal and sign-in): read and written with SQL in `src/lib/mail-requests/store.ts`, which throws `MailNotReady`
+  while they or the tables are missing (the pages say "not ready", the reader waits). A portal person's right is the
+  lower of it and their portal role, and at most `ticket` for now; only admin users may have `delegate`. Saving one
+  needs a valid address, lowercase, nobody else live on the project with it (`portal_users_mail_email_uq` backs it).
+  `revokePortalUser` clears it. Changes: an admin session's server actions only; `portal_audit` (`mail`) and
+  `mail_audit`.
+- Who sent a mail is only the manager's check (`verdict.verified` and code `verified`, on `verdict.from`); the rules
+  are `core.ts` (pure, tested): strangers, automatic and own-domain mail ignored (no text, subject's digits masked);
+  unproven refused (text kept only when the address claimed is someone's here); then the project (a ticket's thread,
+  an agreed `+slug` tag, their only project, never guessed), limits, forwarded/HTML-only never start work, a reply
+  with only a quote is empty. Strangers kept 30 days, the rest 180; 200 strangers a day, then only a count.
+- The reader (`poller.ts`, wired in `index.ts`, started in instrumentation.ts on the live admin or with
+  `MAIL_REQUESTS_ON_DEV=1`; `MAIL_REQUESTS=off` stops it): every minute, only while switched on in Settings → Email
+  (`mail_settings`, one row, off); no call to the manager while off. A lease in the row (90 s) keeps it to one reader
+  across prod and dev; the page's rows and the cursor in one transaction, saved only from the cursor it read; rows
+  claimed by the manager id and a person's Message-ID. At most 4 pages of 25 a round; errors in words in the row,
+  backing off to 15 min. Switching on asks `mail_inbox {start_now}` (an older manager's "Unknown tool" keeps it off).
+- UI: Settings → Email (`mail-panel.tsx`), "By email" in a project's Access tab and in Settings → Users
+  (`mail-right.tsx`), look in `mail-requests.css`. Tests: `core.test.ts`, `poller.test.ts`; `store.test.ts` needs
+  `MAIL_TEST_DATABASE_URL` (and `MAIL_TEST_PRE_DATABASE_URL`, migrated to 0039) on a throwaway Postgres.
 
 ## Work servers (a project's Servers tab)
 

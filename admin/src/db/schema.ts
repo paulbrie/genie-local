@@ -719,6 +719,102 @@ export const boardStars = pgTable(
   (t) => [primaryKey({ columns: [t.subject, t.boardId] })],
 );
 
+/*
+ * Requests to this server by email (src/lib/mail-requests; migration 0040). Each person's right by email lives in
+ * `portal_users.mail_role` and `admin_users.mail_role` (null = off, 'ticket' | 'delegate'), added by that migration
+ * but deliberately NOT declared in the two tables above: Drizzle names every declared column in its selects, so a
+ * build live before its migration would break the portal, the Access tab and Sign in with Genie. They are read and
+ * written with SQL in src/lib/mail-requests/store.ts, which says "not ready" while they're missing. (Also there, by
+ * hand: a partial unique index `portal_users_mail_email_uq` on (project_id, lower(email)) of live rows with a right.)
+ */
+
+/** The one row of settings for reading mail (id 1): off until the owner switches it on (Settings → Email). */
+export const mailSettings = pgTable(
+  "mail_settings",
+  {
+    id: integer("id").primaryKey().default(1),
+    enabled: boolean("enabled").notNull().default(false),
+    // the server's mailbox (the manager's), as mail_inbox names it
+    address: text("address"),
+    // mail_inbox's `next`: where the next read starts (null while off: switching on starts from now)
+    cursor: text("cursor"),
+    enabledAt: timestamp("enabled_at", { withTimezone: true }),
+    // one reader at a time (prod and dev share this database): who holds it, until when
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    leaseHolder: text("lease_holder"),
+    polledAt: timestamp("polled_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    errorAt: timestamp("error_at", { withTimezone: true }),
+    // strangers past the day's cap are only counted (UTC day, YYYY-MM-DD)
+    strangersDay: text("strangers_day"),
+    strangersDropped: integer("strangers_dropped").notNull().default(0),
+    purgedAt: timestamp("purged_at", { withTimezone: true }),
+    changedBy: text("changed_by"),
+    changedAt: timestamp("changed_at", { withTimezone: true }),
+  },
+  (t) => [check("mail_settings_one_row", sql`${t.id} = 1`)],
+);
+
+/**
+ * Every mail the server's mailbox received while reading was on, with what was done about it (or, while `trial`,
+ * what would have been: step 3 acts on nothing). The text is kept only for addresses known here; strangers' rows
+ * keep 30 days, the rest 180. People, projects and tickets set null when deleted, so the log stays.
+ */
+export const mailRequests = pgTable(
+  "mail_requests",
+  {
+    id: serial("id").primaryKey(),
+    managerMessageId: text("manager_message_id").notNull(),
+    messageId: text("message_id"),
+    threadId: text("thread_id"),
+    fromAddress: text("from_address"),
+    portalUserId: integer("portal_user_id").references(() => portalUsers.id, { onDelete: "set null" }),
+    adminUserId: integer("admin_user_id").references(() => adminUsers.id, { onDelete: "set null" }),
+    projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
+    taskId: integer("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    commentId: integer("comment_id").references(() => taskComments.id, { onDelete: "set null" }),
+    // 'person' | 'unproven' | 'stranger' | 'automatic' | 'unreadable' (core.ts MAIL_KINDS)
+    kind: text("kind").notNull(),
+    // 'ignored' | 'refused' | 'held' | 'filed' | 'commented' (later steps: waiting_code, starting, started, done…)
+    state: text("state").notNull(),
+    reason: text("reason"),
+    // only logged, never acted on (step 3); a later step must leave such rows alone
+    trial: boolean("trial").notNull().default(true),
+    subject: text("subject"),
+    text: text("text"),
+    verdict: jsonb("verdict"),
+    details: jsonb("details"),
+    codeHash: text("code_hash"),
+    codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }),
+    codeTries: integer("code_tries").notNull().default(0),
+    replies: jsonb("replies").notNull().default([]),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("mail_requests_manager_message_id_key").on(t.managerMessageId),
+    // a person's mail once, whichever copy comes first (a stranger's Message-ID never holds a person's back)
+    uniqueIndex("mail_requests_person_message_id_key").on(t.messageId).where(sql`${t.kind} = 'person'`),
+    index("mail_requests_received").on(t.receivedAt),
+    index("mail_requests_from_received").on(t.fromAddress, t.receivedAt),
+    index("mail_requests_thread").on(t.threadId),
+  ],
+);
+
+/** Who changed what about email requests (the switch, people's rights), newest read first in Settings → Email. */
+export const mailAudit = pgTable(
+  "mail_audit",
+  {
+    id: serial("id").primaryKey(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    by: text("by"),
+    action: text("action").notNull(),
+    detail: text("detail"),
+  },
+  (t) => [index("mail_audit_at").on(t.at)],
+);
+
 export type Connection = typeof connections.$inferSelect;
 export type SavedQuery = typeof savedQueries.$inferSelect;
 export type Diagram = typeof diagrams.$inferSelect;

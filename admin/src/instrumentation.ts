@@ -51,6 +51,13 @@ export async function register() {
     const { startDiscoveryTicker } = await import("./lib/portal/discovery");
     startDiscoveryTicker();
   }
+  // Requests by email (src/lib/mail-requests): the reader of the server's mailbox, the live admin's (a lease keeps it
+  // to one even so; MAIL_REQUESTS_ON_DEV=1 for a test instance). It calls the manager only while switched on in
+  // Settings → Email, and MAIL_REQUESTS=off stops it whatever the database says.
+  if ((process.env.NODE_ENV === "production" || process.env.MAIL_REQUESTS_ON_DEV === "1") && process.env.MAIL_REQUESTS !== "off") {
+    const { startMailPoller } = await import("./lib/mail-requests");
+    startMailPoller();
+  }
   if (process.env.NODE_ENV !== "production" && process.env.SLACK_ON_DEV !== "1") return;
   // Should ws ever be bundled again (next.config.ts), its bufferutil stub would break every frame the bot sends:
   // this makes ws skip bufferutil altogether. Read when ws loads, so before the import.

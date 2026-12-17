@@ -1,12 +1,13 @@
 import { UsersManager } from "@/components/users-manager";
 import { listUsers } from "@/lib/admin-users";
 import { genieIdentity } from "@/lib/genie-sso";
+import { mailState, usersMailRoles } from "@/lib/mail-requests";
 
 export const dynamic = "force-dynamic";
 
 /** /settings/users: the local accounts, who may Sign in with Genie on this server. */
 export default async function UsersSettingsPage() {
-  const users = await listUsers();
+  const [users, mailRoles, mail] = await Promise.all([listUsers(), usersMailRoles(), mailState()]);
   const configured = genieIdentity() !== null;
   return (
     <>
@@ -24,7 +25,7 @@ export default async function UsersSettingsPage() {
           </p>
         )}
       </header>
-      <UsersManager users={users} />
+      <UsersManager users={users} mail={{ ready: mailRoles !== null, roles: Object.fromEntries(mailRoles ?? []), mailbox: mail.address }} />
     </>
   );
 }

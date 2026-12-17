@@ -7,6 +7,7 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { portalAudit, portalUsers, projects } from "@/db/schema";
 import { clientIp } from "@/lib/admin-auth-log";
+import { hasMailRoleColumns, revokeWithMailRole } from "@/lib/mail-requests/store";
 
 import { BAD_TOKEN_LIMIT, bearerToken, type PortalAction, portalCan, PORTAL_LIMITS, type PortalRole, RateLimiter } from "./core";
 
@@ -128,13 +129,21 @@ export async function setPortalRole(projectId: number, userId: number, role: Por
   return !!row;
 }
 
-/** End someone's access: their link stops working at once. */
+/**
+ * End someone's access: their link stops working at once, and their right by email is cleared with it (else "New
+ * link", which lifts the revoke, would quietly bring it back). Before migration 0040 there is no such right to clear.
+ */
 export async function revokePortalUser(projectId: number, userId: number, by: string) {
-  const [row] = await db
-    .update(portalUsers)
-    .set({ revokedAt: new Date() })
-    .where(and(own(projectId, userId), isNull(portalUsers.revokedAt)))
-    .returning({ name: portalUsers.name });
+  let row: { name: string } | null | undefined;
+  if (await hasMailRoleColumns(db)) {
+    row = await revokeWithMailRole(db, projectId, userId);
+  } else {
+    [row] = await db
+      .update(portalUsers)
+      .set({ revokedAt: new Date() })
+      .where(and(own(projectId, userId), isNull(portalUsers.revokedAt)))
+      .returning({ name: portalUsers.name });
+  }
   if (row) await ownerNote(projectId, "revoked", `${row.name} by ${by}`);
   return !!row;
 }

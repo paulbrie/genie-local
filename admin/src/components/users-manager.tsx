@@ -1,10 +1,13 @@
 "use client";
 
 import { Plus, Trash2 } from "lucide-react";
-import { useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Fragment, useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { addUserAction, removeUserAction, setUserEnabledAction } from "@/app/settings/users/actions";
+import { addUserAction, removeUserAction, setUserEnabledAction, setUserMailRoleAction } from "@/app/settings/users/actions";
+import { CopyButton, MailRightButton, MailRightForm } from "@/components/mail-requests/mail-right";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -20,12 +23,19 @@ import {
 import type { AdminUser } from "@/db/schema";
 import { confirmDialog } from "@/lib/ask";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import type { MailRole } from "@/lib/mail-requests/core";
 
-/** The Users page: add a person (email + name), enable / disable, remove. */
-export function UsersManager({ users }: { users: AdminUser[] }) {
+/** Users' rights by email (null before migration 0040: "not ready"), and the server's address when known. */
+type MailRights = { ready: boolean; roles: Record<number, MailRole | null>; mailbox: string | null };
+
+/** The Users page: add a person (email + name), enable / disable, remove; their right by email. */
+export function UsersManager({ users, mail }: { users: AdminUser[]; mail: MailRights }) {
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [isPending, startTransition] = useTransition();
+  // the user whose right by email is being edited (its form in a row under theirs)
+  const [editing, setEditing] = useState<number | null>(null);
 
   function add(e: React.FormEvent) {
     e.preventDefault();
@@ -93,7 +103,24 @@ export function UsersManager({ users }: { users: AdminUser[] }) {
       </Card>
 
       <Card>
-        <CardContent>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            <strong className="font-medium text-foreground">By email</strong>: whether a user&apos;s mail to this server
+            {mail.mailbox ? (
+              <>
+                {" "}(<code className="text-xs">{mail.mailbox}</code>
+                <span className="mx-1 inline-block align-middle">
+                  <CopyButton text={mail.mailbox} />
+                </span>
+                , or +project before the @)
+              </>
+            ) : null}{" "}
+            becomes a request, on any project. Off for everyone until you set it; the log is in{" "}
+            <Link className="underline underline-offset-2" href="/settings/email">
+              Settings → Email
+            </Link>
+            . It goes by the user&apos;s address: whoever owns it gets the right.
+          </p>
           {users.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               No users yet: nobody can sign in with Google here until you add them.
@@ -106,6 +133,7 @@ export function UsersManager({ users }: { users: AdminUser[] }) {
                   <TableHead>Name</TableHead>
                   <TableHead>State</TableHead>
                   <TableHead>Last login</TableHead>
+                  <TableHead>By email</TableHead>
                   <TableHead className="text-right">
                     <span className="sr-only">Actions</span>
                   </TableHead>
@@ -113,36 +141,71 @@ export function UsersManager({ users }: { users: AdminUser[] }) {
               </TableHeader>
               <TableBody>
                 {users.map((u) => (
-                  <TableRow key={u.id} className={u.enabled ? undefined : "text-muted-foreground"}>
-                    <TableCell className="text-xs">{u.email}</TableCell>
-                    <TableCell>{u.name}</TableCell>
-                    <TableCell>
-                      {u.enabled ? (
-                        <span className="font-medium text-emerald-700 dark:text-emerald-400">Enabled</span>
-                      ) : (
-                        <span>Disabled</span>
-                      )}
-                    </TableCell>
-                    <TableCell title={u.lastLoginAt ? formatDateTime(u.lastLoginAt) : undefined}>
-                      {u.lastLoginAt ? formatRelativeTime(u.lastLoginAt) : "never"}
-                    </TableCell>
-                    <TableCell className="text-right whitespace-nowrap">
-                      <Button size="sm" variant="outline" disabled={isPending} onClick={() => toggle(u)}>
-                        {u.enabled ? "Disable" : "Enable"}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="ml-1"
-                        disabled={isPending}
-                        onClick={() => void remove(u)}
-                        aria-label={`Remove ${u.email}`}
-                        title="Remove"
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
+                  <Fragment key={u.id}>
+                    <TableRow className={u.enabled ? undefined : "text-muted-foreground"}>
+                      <TableCell className="text-xs">{u.email}</TableCell>
+                      <TableCell>{u.name}</TableCell>
+                      <TableCell>
+                        {u.enabled ? (
+                          <span className="font-medium text-emerald-700 dark:text-emerald-400">Enabled</span>
+                        ) : (
+                          <span>Disabled</span>
+                        )}
+                      </TableCell>
+                      <TableCell title={u.lastLoginAt ? formatDateTime(u.lastLoginAt) : undefined}>
+                        {u.lastLoginAt ? formatRelativeTime(u.lastLoginAt) : "never"}
+                      </TableCell>
+                      <TableCell>
+                        {mail.ready ? (
+                          <MailRightButton
+                            role={mail.roles[u.id] ?? null}
+                            effective={u.enabled || !mail.roles[u.id] ? null : "nothing while disabled"}
+                            open={editing === u.id}
+                            onToggle={() => setEditing(editing === u.id ? null : u.id)}
+                          />
+                        ) : (
+                          <span className="text-xs text-muted-foreground">not ready</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap">
+                        <Button size="sm" variant="outline" disabled={isPending} onClick={() => toggle(u)}>
+                          {u.enabled ? "Disable" : "Enable"}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="ml-1"
+                          disabled={isPending}
+                          onClick={() => void remove(u)}
+                          aria-label={`Remove ${u.email}`}
+                          title="Remove"
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                    {editing === u.id && (
+                      <TableRow className="hover:bg-transparent">
+                        <TableCell colSpan={6} className="whitespace-normal">
+                          <MailRightForm
+                            name={u.name}
+                            email={u.email}
+                            role={mail.roles[u.id] ?? null}
+                            canDelegate
+                            fixedEmail
+                            className="mr-editor-in-table"
+                            onClose={() => setEditing(null)}
+                            onSave={async (role) => {
+                              const r = await setUserMailRoleAction(u.id, role);
+                              if (!r.ok) return r.error;
+                              router.refresh();
+                              return null;
+                            }}
+                          />
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </Fragment>
                 ))}
               </TableBody>
             </Table>
