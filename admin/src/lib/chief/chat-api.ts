@@ -8,6 +8,7 @@
 import { NextResponse } from "next/server";
 
 import { cappedText } from "../peers/api";
+import { ATTACH_LIMITS, ATTACHMENT_ID_RE, type AttachmentView } from "./attach-core";
 import { chiefProblem, decisionView, type ChiefNow, type ChiefView, type DecisionView, type Viewer } from "./api";
 import {
   autoCloseAt,
@@ -50,7 +51,9 @@ export type ChatApiStore = {
   markSeen(subject: string, threadId: number): Promise<void>;
   mainChangedAt(): Promise<Date | null>;
   sentRecently(subject: string): Promise<number>;
-  postUserMessage(input: { threadId: number | null; body: string; clientKey?: string | null }, w: Writer): Promise<{ message: ChatMessage; repeated: boolean; reopened: boolean }>;
+  postUserMessage(input: { threadId: number | null; body: string; clientKey?: string | null; attachments?: readonly string[] }, w: Writer): Promise<{ message: ChatMessage; repeated: boolean; reopened: boolean }>;
+  /** the messages' attachments (none before migration 0048) */
+  attachmentsOf?(messageIds: number[]): Promise<Map<number, AttachmentView[]>>;
   openThread(input: OpenThreadInput): Promise<{ thread: ThreadFacts; messages: ChatMessage[] }>;
   closeThread(id: number, how: "admin", byName: string): Promise<boolean>;
   reopenThread(id: number, byName: string): Promise<boolean>;
@@ -104,6 +107,8 @@ export type MessageView = {
   ref: { id: number; by: string | null; text: string } | null;
   /** the threads made from it */
   threads: ThreadLink[];
+  /** its pictures and videos, in order */
+  attachments: AttachmentView[];
 };
 
 export type ThreadSummary = {
@@ -205,6 +210,7 @@ async function messageViews(store: ChatApiStore, list: ChatMessage[], me: Viewer
   const threadIds = [...new Set([...from.map((f) => f.threadId), ...list.filter((m) => m.refThreadId).map((m) => m.refThreadId!)])];
   const threads = new Map((await store.threadsByIds(threadIds)).map((t) => [t.id, t]));
   const refs = new Map(refMessages.map((m) => [m.id, m]));
+  const attachments = (await store.attachmentsOf?.(list.filter((m) => m.kind === "text").map((m) => m.id))) ?? new Map<number, AttachmentView[]>();
   return list.map((m) => {
     const rt = m.kind === "pointer" && m.refThreadId ? threads.get(m.refThreadId) : undefined;
     const ref = m.kind === "split" && m.refMessageId ? refs.get(m.refMessageId) : undefined;
@@ -222,6 +228,7 @@ async function messageViews(store: ChatApiStore, list: ChatMessage[], me: Viewer
       refThread: rt ? { ...link(rt), line: threadSummary(rt, null, now).line, badge: threadSummary(rt, null, now).badge } : null,
       ref: ref ? { id: ref.id, by: ref.author === "user" ? ref.byName : ref.author === "chief" ? "the chief" : null, text: plainLine(ref.body, 400) } : null,
       threads: from.filter((f) => f.messageId === m.id && threads.has(f.threadId)).map((f) => link(threads.get(f.threadId)!)),
+      attachments: attachments.get(m.id) ?? [],
     };
   });
 }
@@ -243,17 +250,21 @@ async function jsonOf(req: Request): Promise<{ ok: true; body: Record<string, un
 /** A thread's number as the page sends it: null (the main chat), or a positive integer; undefined when it's neither. */
 const threadParam = (v: unknown): number | null | undefined => (v === null || v === undefined || v === 0 || v === "main" || v === "" ? null : typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : typeof v === "string" && /^\d{1,9}$/.test(v) && Number(v) > 0 ? Number(v) : undefined);
 
-/** A person's message as posted, checked: its text and stream. */
-export function parsePost(b: Record<string, unknown>): { ok: true; threadId: number | null; body: string; clientKey: string | null } | { ok: false; message: string } {
+/** A person's message as posted, checked: its text, its stream, its attachments (their uploads' ids, 10 at most). */
+export function parsePost(b: Record<string, unknown>): { ok: true; threadId: number | null; body: string; clientKey: string | null; attachments: string[] } | { ok: false; message: string } {
   const threadId = threadParam(b.thread);
   if (threadId === undefined) return { ok: false, message: '"thread" is a thread\'s number, or null for the main chat.' };
   if (typeof b.body !== "string") return { ok: false, message: '"body" is the message.' };
+  const raw = b.attachments ?? [];
+  if (!Array.isArray(raw) || raw.some((x) => typeof x !== "string" || !ATTACHMENT_ID_RE.test(x))) return { ok: false, message: '"attachments" are the ids of your uploads.' };
+  const attachments = [...new Set(raw as string[])];
+  if (attachments.length > ATTACH_LIMITS.perMessage) return { ok: false, message: `A message has ${ATTACH_LIMITS.perMessage} attachments at most.` };
   const body = keptText(b.body);
-  if (!body) return { ok: false, message: "The message is empty." };
+  if (!body && !attachments.length) return { ok: false, message: "The message is empty." };
   if (body.length > CHAT_LIMITS.body) return { ok: false, message: `A message is ${CHAT_LIMITS.body} characters at most (this is ${body.length}).` };
   const clientKey = b.clientKey === undefined || b.clientKey === null ? null : typeof b.clientKey === "string" && CLIENT_KEY_RE.test(b.clientKey) ? b.clientKey : undefined;
   if (clientKey === undefined) return { ok: false, message: '"clientKey": 8 to 64 letters, digits, - or _.' };
-  return { ok: true, threadId, body, clientKey };
+  return { ok: true, threadId, body, clientKey, attachments };
 }
 
 /** A new thread as asked for on the page: a title, and a first message or a main-chat message to make it from. */
@@ -395,7 +406,7 @@ export function chatApi(d: ChatApiDeps) {
       if (!p.ok) return fail(400, p.message);
       try {
         if ((await d.store.sentRecently(me.subject)) >= CHAT_LIMITS.perWindow) return fail(429, `${CHAT_LIMITS.perWindow} messages in ${CHAT_LIMITS.windowMs / 60_000} minutes is the most: wait a little.`);
-        const r = await d.store.postUserMessage({ threadId: p.threadId, body: p.body, clientKey: p.clientKey }, me);
+        const r = await d.store.postUserMessage({ threadId: p.threadId, body: p.body, clientKey: p.clientKey, attachments: p.attachments }, me);
         if (!r.repeated) d.posted?.();
         const [view] = await messageViews(d.store, [r.message], me, now());
         return json(r.repeated ? 200 : 201, { message: view, reopened: r.reopened });

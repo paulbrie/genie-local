@@ -8,11 +8,17 @@ import { sendBrief } from "@/lib/task-delegate";
 import { chiefSessions, paneStatus } from "@/lib/terminals";
 
 import { chiefApi, type ChiefApi, type ChiefNow, type Viewer } from "./api";
+import { attachApi, type AttachApi } from "./attach-api";
+import { ATTACH_LIMITS, partBytesOf, type AttachmentView } from "./attach-core";
+import { attachRootOf, ensureStore, freeBytes } from "./attach-disk";
+import * as attach from "./attach-store";
+import { makeRoom, sweepAttachments, type RoomStore } from "./attach-sweep";
 import { chatApi, type ChatApi } from "./chat-api";
 import * as chat from "./chat-store";
 import { COS_CLI, DELIVERY } from "./core";
 import { ChiefDelivery } from "./delivery";
 import type { TeamSource } from "./team-core";
+import { ChiefNotReady } from "./store";
 import { starredTickets } from "./tickets";
 import {
   answerDecision,
@@ -34,7 +40,8 @@ import {
 // The Chief of Staff page in the app: the handlers of its decisions and its chat on the app's database, who is signed
 // in and whether they're an admin, the chief's terminal, and the sweeper that tells the chief of answers and messages
 // and closes the threads due to close themselves (the live admin's, src/instrumentation.ts, or CHIEF_ON_DEV=1;
-// CHIEF_DECISIONS=off stops it). See AGENTS.md "Chief of Staff page" and "…, step 2".
+// CHIEF_DECISIONS=off stops it); the attachments' routes and their sweeper. See AGENTS.md "Chief of Staff page", "…, step 2"
+// and "…, step 3".
 
 type State = { delivery: ChiefDelivery; timer: NodeJS.Timeout | null; run: () => void };
 const g = globalThis as unknown as { __chiefSweeper?: State; __chiefNow?: { at: number; value: Promise<ChiefNow> }; __chiefTeam?: { at: number; value: Promise<TeamSource> } };
@@ -52,6 +59,7 @@ export function startChiefSweeper(): void {
   const state: State = { delivery, timer: null, run: () => {} };
   let notReady = false;
   let closedAt = 0;
+  let sweptAttachments = 0;
   state.run = () => {
     if (state.timer) clearTimeout(state.timer);
     state.timer = null;
@@ -72,6 +80,13 @@ export function startChiefSweeper(): void {
           closedAt = Date.now();
           const closed = await chat.closeDue(db).catch(() => []);
           if (closed.length) console.log(`[chief] closed by themselves: ${closed.map((id) => `T-${id}`).join(", ")}`);
+        }
+        // the attachments' orphans, stray files and cap: every 10 minutes
+        if (Date.now() - sweptAttachments >= ATTACH_LIMITS.sweepMs) {
+          sweptAttachments = Date.now();
+          await attachmentsSweep().catch((e) => {
+            if (!(e instanceof ChiefNotReady)) console.warn(`[chief] attachments' sweep: ${e instanceof Error ? e.message : String(e)}`);
+          });
         }
         state.timer = setTimeout(state.run, DELIVERY.sweepMs);
         state.timer.unref();
@@ -148,6 +163,70 @@ function chiefTeam(): Promise<TeamSource> {
   return value;
 }
 
+// ─── Attachments ────────────────────────────────────────────────────────────
+
+/** Folders the attachments' store may not be in (nor hold): the repository, the projects, the admin (as peers' files). */
+const FORBIDDEN = () => [process.env.ADMIN_REPO || "/opt/project", process.env.PROJECTS_ROOT || "/opt/project/projects", process.cwd()];
+
+/** The store, made 0700 if missing (once a process). */
+let storeReady: Promise<string> | null = null;
+function attachRoot(): Promise<string> {
+  storeReady ??= (async () => {
+    const root = attachRootOf();
+    await ensureStore(root, FORBIDDEN());
+    return root;
+  })().catch((e) => {
+    storeReady = null;
+    throw e;
+  });
+  return storeReady;
+}
+
+const roomStore: RoomStore = {
+  keptBytes: () => attach.keptBytes(db),
+  evictable: () => attach.evictable(db),
+  markRemoved: (ids, why) => attach.markRemoved(db, ids, why),
+  orphans: () => attach.orphans(db),
+  liveIds: (ids) => attach.liveIds(db, ids),
+};
+
+async function attachmentsSweep(): Promise<void> {
+  const r = await sweepAttachments(roomStore, await attachRoot());
+  const n = r.orphans.length + r.strays.length + r.evicted.length;
+  if (n) console.log(`[chief] attachments swept: ${r.orphans.length} never sent, ${r.strays.length} stray files, ${r.evicted.length} removed for room`);
+}
+
+/** The messages' attachments as the page shows them; none on a database before migration 0048. */
+async function attachmentsOf(ids: number[]): Promise<Map<number, AttachmentView[]>> {
+  try {
+    const m = await attach.attachmentsOfMessages(db, ids);
+    return new Map([...m].map(([k, list]) => [k, list.map(attach.attachmentView)]));
+  } catch (e) {
+    if (e instanceof ChiefNotReady) return new Map();
+    throw e;
+  }
+}
+
+/** The handlers of /api/chief/attachments (src/app/api/chief/attachments). */
+export function attachRoutes(): AttachApi {
+  return attachApi({
+    store: {
+      createUpload: (input) => attach.createUpload(db, input),
+      get: (id) => attach.getAttachment(db, id),
+      addPart: (id, n) => attach.addPart(db, id, n),
+      markReady: (id, f) => attach.markUploadReady(db, id, f),
+      markRemoved: (ids, why) => attach.markRemoved(db, ids, why),
+      openUploads: (subject) => attach.openUploads(db, subject),
+      uploadsSince: (subject, ms) => attach.uploadsSince(db, subject, ms),
+      makeRoom: async (incoming) => makeRoom(roomStore, await attachRoot(), incoming),
+    },
+    who: viewerOfRequest,
+    root: attachRoot,
+    free: freeBytes,
+    partBytes: partBytesOf(process.env),
+  });
+}
+
 /** The handlers of /api/chief (src/app/api/chief). */
 export function chiefRoutes(): ChiefApi {
   return chiefApi({
@@ -197,6 +276,7 @@ export function chatRoutes(): ChatApi {
       closeDue: () => chat.closeDue(db),
       teamWorkers: () => chat.teamWorkers(db),
       starredTickets: (subject) => starredTickets(db, subject),
+      attachmentsOf,
     },
     who: viewerOfRequest,
     chief: chiefNow,

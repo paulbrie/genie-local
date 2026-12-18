@@ -1,14 +1,16 @@
 "use client";
 
 import { ArrowUp, ChevronRight, Split } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { Wisp } from "@/components/brand/wisp";
 import { Button } from "@/components/ui/button";
 import type { MessageView, ThreadLink } from "@/lib/chief/chat-api";
 import { THREAD_LABEL, type MessageDelivery, type ThreadView } from "@/lib/chief/chat-core";
 import { BASE_PATH } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 
+import { Attachments, useLightbox } from "./attachments";
 import { clock } from "./decision-card";
 import { LightText } from "./light-text";
 import "./chief-chat.css";
@@ -61,10 +63,31 @@ type ItemProps = {
   onOpenThread: (id: number) => void;
   /** make a thread of a main-chat message (anyone) */
   onSplit?: (m: MessageView) => void;
+  /** the same author's as the one before, a few minutes apart: no name again */
+  follows?: boolean;
+  /** open a picture of it in the stream's lightbox */
+  onOpenPicture?: (id: string) => void;
 };
 
-/** One message: who and when, where it is with the chief, its text in markdown-light, the threads made of it. */
-export function MessageItem({ m, chiefProblem, onOpenThread, onSplit }: ItemProps) {
+/** Who wrote a message, as far as grouping goes: the chief, or a person (their name and whether it's this viewer). */
+const authorKey = (m: MessageView) => (m.author === "chief" ? "chief" : m.author === "user" ? `user:${m.mine ? "me" : (m.by ?? "")}` : "system");
+/** Messages of one author within this long of each other share one name. */
+export const GROUP_MS = 5 * 60_000;
+
+/** Whether `m` continues `prev`'s group: the same author, both said (text or split), at most GROUP_MS apart. */
+export function followsPrevious(prev: MessageView | undefined, m: MessageView): boolean {
+  if (!prev || prev.kind === "event" || prev.kind === "pointer" || m.kind === "event" || m.kind === "pointer") return false;
+  return authorKey(prev) === authorKey(m) && new Date(m.at).getTime() - new Date(prev.at).getTime() <= GROUP_MS;
+}
+
+/**
+ * One message, laid out as most chats are: this viewer's own on the right in a quiet bubble (the time and where it is
+ * with the chief), everyone else's on the left, the chief's told apart by its name and its wisp rather than a colour,
+ * other people's by their name (several share the chat); the same author's next messages within a few minutes
+ * without the name again. A thread's pointer card and the page's own lines stay centred, not bubbles. Attachments
+ * follow their message's side.
+ */
+export function MessageItem({ m, chiefProblem, onOpenThread, onSplit, follows = false, onOpenPicture }: ItemProps) {
   if (m.kind === "event") {
     return (
       <p className="chf-msg-event" data-testid="chat-event">
@@ -74,41 +97,59 @@ export function MessageItem({ m, chiefProblem, onOpenThread, onSplit }: ItemProp
   }
   if (m.kind === "pointer" && m.refThread) {
     return (
-      <div className="chf-msg" data-author="chief" data-kind="pointer">
-        <div className="chf-msg-head">
-          <span className="chf-msg-who">Chief of Staff</span>
-          <span className="chf-muted">opened a thread</span>
-          <time title={`M-${m.id} · ${formatDateTime(m.at)}`}>{clock(m.at)}</time>
-        </div>
+      <div className="chf-msg-pointer" data-author="chief" data-kind="pointer">
+        <p className="chf-msg-event">
+          <Wisp size={12} title="" className="chf-msg-wisp" /> Chief of Staff opened a thread · <time title={`M-${m.id} · ${formatDateTime(m.at)}`}>{clock(m.at)}</time>
+        </p>
         <PointerCard t={m.refThread} at={m.at} onOpen={onOpenThread} />
       </div>
     );
   }
   const who = m.author === "chief" ? "Chief of Staff" : (m.by ?? "someone");
+  const hasText = m.kind === "split" || !!m.body.trim();
+  // (a group names its author and says the time once; one's own following message still says where it is)
+  const head = !follows || (m.mine && !!m.delivery);
   return (
-    <article className="chf-msg" data-author={m.author} data-mine={m.mine ? "" : undefined} data-testid="chat-message" aria-label={`${who}, ${clock(m.at)}`}>
-      <div className="chf-msg-head">
-        <span className="chf-msg-who">{m.mine ? `${who} (you)` : who}</span>
-        {m.member && (
-          <span className="chf-tag" title="A member of this server, not an admin: the chief reads this as a request, never an approval">
-            member
-          </span>
-        )}
-        <time title={`M-${m.id} · ${formatDateTime(m.at)}`}>{clock(m.at)}</time>
-        {m.delivery && <DeliveryTag d={m.delivery} chiefProblem={chiefProblem} />}
-      </div>
-      <div className="chf-msg-body">
-        {m.kind === "split" ? (
-          <>
-            <p className="chf-muted">Made this thread from {m.ref?.by ? `${m.ref.by}'s` : "a"} message in the main chat{m.body ? ", saying:" : "."}</p>
-            {m.ref && <blockquote className="chf-quote">{m.ref.text}</blockquote>}
-            {m.body && <LightText text={m.body} />}
-          </>
-        ) : (
-          <LightText text={m.body} />
-        )}
-        <Pictures body={m.body} base={BASE_PATH} />
-      </div>
+    <article
+      className="chf-msg"
+      data-author={m.author}
+      data-mine={m.mine ? "" : undefined}
+      data-follows={follows ? "" : undefined}
+      data-testid="chat-message"
+      aria-label={`${m.mine ? "You" : who}, ${clock(m.at)}`}
+    >
+      {head && (
+        <div className="chf-msg-head">
+          {!m.mine && (
+            <span className="chf-msg-who">
+              {m.author === "chief" && <Wisp size={14} title="" className="chf-msg-wisp" />}
+              {who}
+            </span>
+          )}
+          {!m.mine && m.member && (
+            <span className="chf-tag" title="A member of this server, not an admin: the chief reads this as a request, never an approval">
+              member
+            </span>
+          )}
+          {!follows && <time title={`M-${m.id} · ${formatDateTime(m.at)}`}>{clock(m.at)}</time>}
+          {m.delivery && <DeliveryTag d={m.delivery} chiefProblem={chiefProblem} />}
+        </div>
+      )}
+      {hasText && (
+        <div className="chf-msg-body chf-bubble" title={follows ? `M-${m.id} · ${formatDateTime(m.at)}` : undefined}>
+          {m.kind === "split" ? (
+            <>
+              <p className="chf-muted">Made this thread from {m.ref?.by ? `${m.ref.by}'s` : "a"} message in the main chat{m.body ? ", saying:" : "."}</p>
+              {m.ref && <blockquote className="chf-quote">{m.ref.text}</blockquote>}
+              {m.body && <LightText text={m.body} />}
+            </>
+          ) : (
+            <LightText text={m.body} />
+          )}
+          <Pictures body={m.body} base={BASE_PATH} />
+        </div>
+      )}
+      {m.attachments.length > 0 && <Attachments list={m.attachments} onOpen={(id) => onOpenPicture?.(id)} />}
       {m.threads.length > 0 && (
         <div className="chf-msg-threads">
           {m.threads.map((t) => (
@@ -160,6 +201,9 @@ export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenTh
   }, []);
 
   const last = messages[messages.length - 1];
+  // the stream's pictures, in order, for the lightbox's arrows
+  const pictures = useMemo(() => messages.flatMap((m) => m.attachments.filter((a) => a.kind === "image" && a.state === "ready")), [messages]);
+  const lightbox = useLightbox(pictures);
   useLayoutEffect(() => {
     const fresh = shownStream.current !== stream;
     const grew = last && last.id !== lastId.current;
@@ -189,17 +233,18 @@ export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenTh
         </Button>
       )}
       {!messages.length && empty}
-      {messages.map((m) => (
-        <MessageItem key={m.id} m={m} chiefProblem={chiefProblem} onOpenThread={onOpenThread} onSplit={onSplit} />
+      {messages.map((m, i) => (
+        <MessageItem key={m.id} m={m} chiefProblem={chiefProblem} onOpenThread={onOpenThread} onSplit={onSplit} follows={followsPrevious(messages[i - 1], m)} onOpenPicture={lightbox.open} />
       ))}
       <div ref={endRef} className="chf-stream-end" aria-hidden />
+      {lightbox.node}
     </div>
   );
 }
 
-// ─── Pictures pasted with a message ─────────────────────────────────────────
+// ─── Pictures pasted with a message, before attachments ─────────────────────
 
-/** A screenshot's path as a message carries it (keepPicture's folder). */
+/** A screenshot's path as messages carried it before attachments (the terminals' pastes folder), still shown. */
 const PICTURE_RE = /\/tmp\/admin-terminal-pastes\/([A-Za-z0-9._-]+\.(?:png|jpe?g|gif|webp))/g;
 
 /** The pictures a message names (pasted on the page), by their file names. */

@@ -2,7 +2,7 @@
 
 import { ArrowLeft, Plus, Search, X } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Wisp } from "@/components/brand/wisp";
@@ -24,6 +24,7 @@ import { MessageList, ThreadPill } from "./chat-parts";
 import { TicketsBlock } from "./chief-extras";
 import { agoText, clock, DeliveryPill, KindChip, OutcomePill } from "./decision-card";
 import { LightText } from "./light-text";
+import { MAIN_MIN, PaneHandle, type PaneSpec } from "./pane-resize";
 import "./chief.css";
 import "./chief-chat.css";
 
@@ -95,10 +96,37 @@ function useSeen(threadId: number | null, lastId: number | null, shown: boolean)
  * (its Chat and Threads tabs). Anyone signed in writes; only admins answer decisions and close threads (the routes
  * check it too). A message is kept; the chief is told by a fixed line in its terminal, never the words.
  */
+/** A pane's width on screen now (0 when it isn't shown). */
+const widthOf = (g: HTMLElement, sel: string) => (g.querySelector(sel) as HTMLElement | null)?.getBoundingClientRect().width ?? 0;
+
+/** The rail and the thread beside the main chat, resizable on a desktop (pane-resize.tsx), remembered per person. */
+function paneSpecs(who: string): { rail: PaneSpec; thread: PaneSpec } {
+  return {
+    rail: {
+      cssVar: "--chf-rail-w",
+      storageKey: `admin.chief.rail.${who}`,
+      min: 220,
+      // (a thread beside the main chat keeps its width; below xl it takes the main chat's place)
+      max: (g) => Math.min(520, g.getBoundingClientRect().width - MAIN_MIN - (widthOf(g, ".chf-main") > 0 ? widthOf(g, ".chf-thread") : 0)),
+      edge: "right",
+      label: "Resize the threads' list",
+    },
+    thread: {
+      cssVar: "--chf-thread-w",
+      storageKey: `admin.chief.thread.${who}`,
+      min: 360,
+      max: (g) => Math.min(960, g.getBoundingClientRect().width - widthOf(g, ".chf-rail") - MAIN_MIN),
+      edge: "left",
+      label: "Resize the thread",
+    },
+  };
+}
+
 export function ChatView(p: ChatViewProps) {
   const { chat, threadId } = p;
   const thread = chat.thread && chat.thread.id === threadId ? chat.thread : null;
   const pane = p.mobile ? (threadId ? "thread" : p.phonePane === "threads" ? "rail" : "main") : undefined;
+  const specs = useMemo(() => paneSpecs(chat.me.name), [chat.me.name]);
 
   const openThread = useCallback((id: number) => p.onThread(id), [p]);
 
@@ -124,10 +152,18 @@ export function ChatView(p: ChatViewProps) {
   );
 
   return (
-    <div className="chf-chat" data-thread={threadId ? "" : undefined} data-pane={pane}>
-      <Rail {...p} />
+    <div className="chf-chat" data-pane-grid="" data-thread={threadId ? "" : undefined} data-pane={pane}>
+      <Rail {...p} handle={!p.mobile && <PaneHandle spec={specs.rail} controls="chf-rail" />} />
       <MainChat {...p} onOpenThread={openThread} onSplit={split} shown={!p.mobile || pane === "main"} />
-      {threadId && <ThreadPanel {...p} detail={thread} onOpenThread={openThread} shown={!!thread} />}
+      {threadId && (
+        <ThreadPanel
+          {...p}
+          detail={thread}
+          onOpenThread={openThread}
+          shown={!!thread}
+          handle={!p.mobile && <PaneHandle key={`t${threadId}`} spec={specs.thread} controls="chf-thread" />}
+        />
+      )}
     </div>
   );
 }
@@ -140,7 +176,7 @@ const GROUPS = [
   { key: "done", label: "Done" },
 ] as const;
 
-function Rail({ chat, threadId, onThread, reload, mobile, onFullCard }: ChatViewProps) {
+function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle }: ChatViewProps & { handle?: ReactNode }) {
   const [q, setQ] = useState("");
   const [found, setFound] = useState<{ q: string; list: ThreadSummary[] } | null>(null);
   const [making, setMaking] = useState(false);
@@ -168,7 +204,8 @@ function Rail({ chat, threadId, onThread, reload, mobile, onFullCard }: ChatView
   const groups = GROUPS.map((g) => ({ ...g, items: list.filter((t) => railGroup(t.view) === g.key) }));
 
   return (
-    <nav className="chf-rail" aria-label="Threads">
+    <nav className="chf-rail" id="chf-rail" aria-label="Threads">
+      {handle}
       <div className="chf-rail-top">
         <label className="chf-rail-search">
           <Search aria-hidden />
@@ -388,7 +425,7 @@ function NeedsYou({ waiting, admin, reload, onFullCard, onAll, onOpenThread }: {
 
 const WORKER_TONE: Record<WorkerState, string> = { running: "work", waiting: "idle", finished: "done", failed: "need" };
 
-function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThread: (id: number) => void; shown: boolean }) {
+function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThread: (id: number) => void; shown: boolean; handle?: ReactNode }) {
   const { detail: t, threadId } = p;
   const s = useStream(`t${threadId}`, String(threadId), t?.messages ?? [], t?.hasMore ?? false);
   useSeen(threadId, s.messages.at(-1)?.id ?? null, p.shown && !!t);
@@ -427,7 +464,8 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
   const decisionsRest = t.decisions.filter((d) => !(d.state === "open" || d.state === "snoozed"));
 
   return (
-    <section className="chf-thread" aria-label={`Thread T-${t.id}`}>
+    <section className="chf-thread" id="chf-thread" aria-label={`Thread T-${t.id}`}>
+      {p.handle}
       <header className="chf-thread-head">
         <Button size="sm" variant="ghost" className="chf-thread-back" onClick={() => p.onThread(null)}>
           <ArrowLeft /> Main chat

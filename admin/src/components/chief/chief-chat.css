@@ -87,13 +87,14 @@
 /* ─── The chat: rail | main chat | thread ──────────────────────────────── */
 
 /* one pane on a phone (data-pane), the rail and the main chat from lg, a thread in the main chat's place below xl and
-   beside it from xl */
+   beside it from xl. The rail's and the thread's widths are variables a drag on their edge sets (pane-resize.tsx):
+   unset, the defaults */
 .chf-chat {
-  @apply flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[264px_minmax(0,1fr)];
+  @apply flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[var(--chf-rail-w,264px)_minmax(0,1fr)];
 }
 
 .chf-chat[data-thread] {
-  @apply xl:grid-cols-[264px_minmax(0,1fr)_minmax(400px,1.15fr)];
+  @apply xl:grid-cols-[var(--chf-rail-w,264px)_minmax(0,1fr)_var(--chf-thread-w,minmax(400px,1.15fr))];
 }
 
 .chf-rail,
@@ -109,7 +110,7 @@
 }
 
 .chf-rail {
-  @apply bg-muted/30 lg:flex lg:border-r;
+  @apply relative bg-muted/30 lg:flex lg:border-r;
 }
 
 .chf-main {
@@ -121,7 +122,50 @@
 }
 
 .chf-thread {
-  @apply lg:flex xl:border-l;
+  @apply relative lg:flex xl:border-l;
+}
+
+/* a pane's edge that resizes it: a thin line on hover and focus, an 8 px band to grab, desktops only (the thread's
+   only beside the main chat, from xl) */
+.chf-resize {
+  @apply absolute inset-y-0 z-10 hidden w-2 cursor-col-resize touch-none outline-none select-none lg:block;
+}
+
+.chf-resize[data-edge="right"] {
+  @apply -right-1;
+}
+
+.chf-resize[data-edge="left"] {
+  @apply -left-1 lg:hidden xl:block;
+}
+
+.chf-resize::after {
+  @apply absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-transparent transition-colors content-[''];
+}
+
+.chf-resize:hover::after,
+.chf-resize:focus-visible::after {
+  @apply bg-ring;
+}
+
+.chf-resize:focus-visible {
+  @apply ring-2 ring-ring;
+}
+
+/* while one is dragged: the cursor everywhere, no text selected, nothing under the pointer taking it (an iframe, a
+   terminal) */
+:root[data-pane-resizing],
+:root[data-pane-resizing] * {
+  @apply cursor-col-resize select-none;
+}
+
+:root[data-pane-resizing] iframe,
+:root[data-pane-resizing] .xterm {
+  @apply pointer-events-none;
+}
+
+:root[data-pane-resizing] .chf-resize::after {
+  @apply bg-ring;
 }
 
 /* the rail */
@@ -214,7 +258,7 @@
 /* ─── Messages ──────────────────────────────────────────────────────────── */
 
 .chf-stream {
-  @apply flex flex-col gap-1 px-2 py-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto;
+  @apply flex flex-col gap-0.5 px-3 py-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto;
 }
 
 .chf-thread-scroll .chf-stream {
@@ -233,24 +277,51 @@
   @apply px-2 text-sm;
 }
 
+/* as most chats: one's own on the right, everyone else's (the chief's, other people's) on the left, each at most 70%
+   of the stream (85% on a phone); no colour tells the chief apart, its name and wisp do. A group (one author, a few
+   minutes) sits closer and names its author once */
 .chf-msg {
-  @apply flex flex-col gap-1 rounded-lg px-2.5 py-2;
+  @apply mt-2.5 flex max-w-[85%] min-w-0 flex-col items-start gap-1 self-start md:max-w-[70%];
 }
 
-.chf-msg[data-author="chief"] {
-  @apply border-l-2 border-indigo-400 bg-indigo-50/60 dark:border-indigo-400/60 dark:bg-indigo-500/10;
+.chf-msg[data-follows] {
+  @apply mt-0.5;
 }
 
 .chf-msg[data-mine] {
-  @apply bg-muted/50;
+  @apply items-end self-end;
 }
 
 .chf-msg-head {
-  @apply flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground;
+  @apply flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-xs text-muted-foreground;
+}
+
+.chf-msg[data-mine] .chf-msg-head {
+  @apply justify-end;
 }
 
 .chf-msg-who {
-  @apply text-sm font-semibold text-foreground;
+  @apply inline-flex items-center gap-1 text-sm font-semibold text-foreground;
+}
+
+.chf-msg-wisp {
+  @apply shrink-0;
+}
+
+.chf-bubble {
+  @apply max-w-full rounded-2xl rounded-tl-md border bg-background px-3 py-2;
+}
+
+.chf-msg[data-follows] .chf-bubble {
+  @apply rounded-tl-2xl;
+}
+
+.chf-msg[data-mine] .chf-bubble {
+  @apply rounded-tl-2xl rounded-tr-md border-transparent bg-muted;
+}
+
+.chf-msg[data-mine][data-follows] .chf-bubble {
+  @apply rounded-tr-2xl;
 }
 
 .chf-tag {
@@ -261,8 +332,17 @@
   @apply min-w-0 text-sm leading-relaxed break-words;
 }
 
+/* the page's own lines and a thread's pointer card: centred, not bubbles */
 .chf-msg-event {
-  @apply px-2.5 py-0.5 text-xs text-muted-foreground;
+  @apply mt-2 inline-flex items-center justify-center gap-1 self-center px-2.5 py-0.5 text-center text-xs text-muted-foreground;
+}
+
+.chf-msg-pointer {
+  @apply mt-2.5 flex w-full flex-col items-center gap-1;
+}
+
+.chf-msg-pointer .chf-msg-event {
+  @apply mt-0;
 }
 
 .chf-msg-threads {
@@ -273,8 +353,20 @@
   @apply inline-flex items-center gap-1.5 rounded-md border bg-background px-2 py-0.5 text-xs hover:bg-accent;
 }
 
+.chf-msg-threads {
+  @apply max-w-full;
+}
+
+.chf-msg[data-mine] .chf-msg-threads {
+  @apply justify-end;
+}
+
+.chf-msg-thread {
+  @apply max-w-full text-left;
+}
+
 .chf-msg-split {
-  @apply inline-flex items-center gap-1 self-start text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 [&_svg]:size-3;
+  @apply inline-flex items-center gap-1 px-1 text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 [&_svg]:size-3;
 }
 
 .chf-msg:hover .chf-msg-split {
@@ -331,6 +423,126 @@
 
 .chf-pictures img {
   @apply h-20 max-w-40 rounded border object-cover;
+}
+
+/* ─── Attachments (attachments.tsx): in their message, on its side ─────── */
+
+.chf-atts {
+  @apply flex w-full max-w-full flex-col gap-2;
+}
+
+.chf-msg[data-mine] .chf-atts {
+  @apply items-end;
+}
+
+/* the browser scales each picture (no thumbnails are made): one alone up to 360 px wide, several in a grid of squares */
+.chf-att-grid {
+  @apply grid w-full max-w-sm gap-1.5;
+}
+
+.chf-att-grid[data-count="1"] {
+  @apply w-auto max-w-full grid-cols-1;
+}
+
+.chf-att-grid[data-count="2"] {
+  @apply grid-cols-2;
+}
+
+.chf-att-grid[data-count="3"] {
+  @apply grid-cols-2 sm:grid-cols-3;
+}
+
+.chf-att {
+  @apply flex min-w-0 flex-col gap-0.5;
+}
+
+.chf-att-pic {
+  @apply block overflow-hidden rounded-xl border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.chf-att-pic img {
+  @apply block aspect-square h-auto w-full cursor-zoom-in object-cover;
+}
+
+.chf-att-grid[data-count="1"] .chf-att-pic {
+  @apply w-fit max-w-full;
+}
+
+.chf-att-grid[data-count="1"] .chf-att-pic img {
+  @apply aspect-auto max-h-80 w-auto max-w-full object-contain;
+}
+
+.chf-att-v {
+  @apply w-full max-w-md;
+}
+
+.chf-att-video {
+  @apply block h-auto max-h-96 w-full rounded-xl border bg-black;
+}
+
+.chf-att-cap {
+  @apply flex min-w-0 items-baseline gap-1.5 px-1 text-[11px] text-muted-foreground;
+}
+
+.chf-att-name {
+  @apply min-w-0 truncate;
+}
+
+.chf-att-size {
+  @apply shrink-0 tabular-nums;
+}
+
+.chf-att-gone {
+  @apply flex aspect-video w-full max-w-60 flex-col items-center justify-center gap-1 rounded-xl border border-dashed bg-muted/40 p-3 text-center text-xs text-muted-foreground [&_svg]:size-5;
+}
+
+/* the lightbox: a native modal dialog over the page; the page under it doesn't scroll along */
+.chf-lightbox {
+  @apply m-auto h-dvh max-h-none w-dvw max-w-none bg-black/90 p-0 text-white;
+}
+
+.chf-lightbox:modal {
+  @apply flex flex-col overscroll-contain;
+}
+
+.chf-lightbox::backdrop {
+  @apply overflow-hidden overscroll-contain bg-black/60;
+}
+
+.chf-lb-bar {
+  @apply flex shrink-0 items-center gap-2 px-3 py-2 text-sm;
+}
+
+.chf-lb-title {
+  @apply min-w-0 flex-1 truncate text-sm font-medium;
+}
+
+.chf-lb-meta {
+  @apply hidden shrink-0 text-xs text-white/70 tabular-nums sm:inline;
+}
+
+.chf-lb-btn {
+  @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-white/90 outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white [&_svg]:size-4;
+}
+
+.chf-lb-stage {
+  @apply relative flex min-h-0 flex-1 items-center justify-center px-2 pb-3 sm:px-14;
+}
+
+.chf-lb-img {
+  @apply h-auto max-h-full w-auto max-w-full object-contain;
+}
+
+.chf-lb-nav {
+  @apply absolute top-1/2 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white outline-none hover:bg-black/70 focus-visible:ring-2 focus-visible:ring-white [&_svg]:size-6;
+}
+
+.chf-lb-nav[data-side="prev"] {
+  @apply left-2;
+}
+
+.chf-lb-nav[data-side="next"] {
+  @apply right-2;
 }
 
 /* the foot of a pane: Needs you */
@@ -516,6 +728,52 @@
 
 .chf-bar-row {
   @apply flex items-end gap-2;
+}
+
+/* a file dragged over the bar */
+.chf-bar[data-dropping] {
+  @apply bg-accent outline-2 -outline-offset-2 outline-ring outline-dashed;
+}
+
+.chf-bar-clip {
+  @apply inline-flex size-9 shrink-0 items-center justify-center rounded-md border text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4;
+}
+
+/* the attachments of the message being written */
+.chf-tray {
+  @apply flex gap-1.5 overflow-x-auto pb-0.5;
+}
+
+.chf-tray-item {
+  @apply relative flex w-48 shrink-0 items-center gap-2 overflow-hidden rounded-md border bg-background py-1 pr-1 pl-1;
+}
+
+.chf-tray-thumb {
+  @apply size-9 shrink-0 rounded object-cover;
+}
+
+.chf-tray-file {
+  @apply inline-flex items-center justify-center bg-muted text-xs text-muted-foreground;
+}
+
+.chf-tray-text {
+  @apply flex min-w-0 flex-1 flex-col;
+}
+
+.chf-tray-name {
+  @apply truncate text-xs font-medium;
+}
+
+.chf-tray-meta {
+  @apply truncate text-[11px] text-muted-foreground tabular-nums;
+}
+
+.chf-tray-bar {
+  @apply absolute inset-x-0 bottom-0 h-0.5 origin-left scale-x-(--share) bg-ring transition-transform;
+}
+
+.chf-tray-x {
+  @apply inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground [&_svg]:size-3.5;
 }
 
 .chf-bar-to {

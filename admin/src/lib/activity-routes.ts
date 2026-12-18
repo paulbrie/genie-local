@@ -91,6 +91,10 @@ export const API_ROUTES = [
   "/api/browsers/pair-code",
   "/api/chief",
   "/api/chief/answers",
+  "/api/chief/attachments",
+  "/api/chief/attachments/[id]",
+  "/api/chief/attachments/[id]/complete",
+  "/api/chief/attachments/[id]/parts/[n]",
   "/api/chief/chat",
   "/api/chief/chat/messages",
   "/api/chief/chat/seen",
@@ -235,10 +239,12 @@ export const API_ROUTES = [
 /**
  * Mutating /api calls that aren't someone doing something: the login routes
  * (auth.* events instead), the page-view beacon, and what the UI fires on its
- * own (Jarvis narration, speech, the diagram editor's live validation).
+ * own (Jarvis narration, speech, the diagram editor's live validation, each part of a chat attachment's upload: its
+ * start and end are the actions).
  */
 const NOT_ACTIONS = new Set([
   "/api/activity",
+  "/api/chief/attachments/[id]/parts/[n]",
   "/api/client-hang",
   "/api/auth/genie/callback",
   "/api/login",

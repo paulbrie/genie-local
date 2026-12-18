@@ -22,9 +22,12 @@
 //
 //   … chat unread [--peek]                  people's messages you haven't read (marked read, unless --peek)
 //   … chat read <M-n…> | --thread <T-n> | main [--last <n>]
-//   … chat post [--thread <T-n>] [--re <M-n…>] "…"   (or --text "…", - for stdin, --text-file <path>)
+//   … chat post [--thread <T-n>] [--re <M-n…>] [--attach <path> …] "…"   (or --text "…", - for stdin, --text-file <path>)
+//     --attach (repeated, 10 at most): a picture or a video on this server (PNG, JPEG, GIF, WebP, AVIF; MP4, WebM, MOV),
+//     COPIED now into the attachments' store (CHIEF_ATTACHMENTS_DIR, else ~/.local/share/spiridush/chief-attachments)
+//     and shown in the message on the page; its type checked from its bytes; the text may then be empty
 //   … thread open --title "…" [--project <slug>] [--ticket <n>] [--summary "…"] [--from <M-n>]   prints T-n
-//   … thread post <T-n> "…" | thread summary <T-n> "…" | thread state <T-n> working|needs_you|done
+//   … thread post <T-n> [--attach <path> …] "…" | thread summary <T-n> "…" | thread state <T-n> working|needs_you|done
 //   … thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
 //   … thread staff <T-n> --name "…" --state running|waiting|finished|failed [--note "…"] [--agent <sub-agent id>]
 //     (the agents the chief delegates to are "staff" on the page; `thread worker` is the same command, kept)
@@ -33,6 +36,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs, parseEnv } from "node:util";
@@ -62,6 +66,7 @@ import {
 import {
   acknowledge,
   ChiefError,
+  ChiefNotReady,
   eventsOf,
   getDecision,
   listDecisions,
@@ -75,6 +80,10 @@ import {
   type OpenInput,
 } from "../src/lib/chief/store";
 import { sanitiseBody } from "../src/lib/peers/core";
+import { ATTACH_LIMITS, attachmentsLine, formatBytes, isMediaMime, MEDIA } from "../src/lib/chief/attach-core";
+import { AttachRefusal, attachRootOf, copyIn, ensureStore, removeFiles, storedPath, type StoredFile } from "../src/lib/chief/attach-disk";
+import { attachmentsOfMessages, evictable, keptBytes, liveIds, markRemoved, orphans } from "../src/lib/chief/attach-store";
+import { makeRoom } from "../src/lib/chief/attach-sweep";
 import { CHAT_LIMITS, isThreadState, isWorkerState, keptText, messageRef, parseRef, THREAD_LABEL, THREAD_STATES, threadRef, threadTitleRefusal, threadView, WORKER_STATES, elapsed } from "../src/lib/chief/chat-core";
 import { chiefPostRefusal, neutralLine, printMessages, type PrintedMessage } from "../src/lib/chief/chat-print";
 import {
@@ -103,9 +112,9 @@ const USAGE = `usage: cos decide open --kind <${DECISION_KINDS.join("|")}> --tit
           | decide outcome <n> --kind <${OUTCOME_KINDS.join("|")}> --text "…" [--ref …] [--done|--failed]
           | decide withdraw <n> [--why "…"]          (decide open --thread <T-n>: in that thread)
           | chat unread [--peek] | chat read <M-n…> | chat read --thread <T-n> | chat read main [--last <n>]
-          | chat post [--thread <T-n>] [--re <M-n…>] "…"   (or --text "…", - for stdin, --text-file <path>)
+          | chat post [--thread <T-n>] [--re <M-n…>] [--attach <path> …] "…"   (or --text "…", - for stdin, --text-file <path>)
           | thread open --title "…" [--project <slug>] [--ticket <n>] [--summary "…"] [--from <M-n>]
-          | thread post <T-n> "…" | thread summary <T-n> "…" | thread state <T-n> <${THREAD_STATES.join("|")}>
+          | thread post <T-n> [--attach <path> …] "…" | thread summary <T-n> "…" | thread state <T-n> <${THREAD_STATES.join("|")}>
           | thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
           | thread staff <T-n> --name "…" --state <${WORKER_STATES.join("|")}> [--note "…"] [--agent <its id>]`;
 
@@ -308,6 +317,7 @@ async function run(db: Db, argv: string[]): Promise<void> {
       state: { type: "string" },
       note: { type: "string" },
       agent: { type: "string" },
+      attach: { type: "string", multiple: true },
     },
   });
   const [group, command, ...rest] = positionals;
@@ -447,7 +457,7 @@ const tRef = (s: string | undefined, what = "a thread's number: T-4") => {
   return n;
 };
 
-const printed = (m: ReadMessage): PrintedMessage => ({
+const printed = (m: ReadMessage, files: PrintedMessage["attachments"] = []): PrintedMessage => ({
   id: m.id,
   threadId: m.threadId,
   threadTitle: m.threadTitle,
@@ -460,11 +470,40 @@ const printed = (m: ReadMessage): PrintedMessage => ({
   createdAt: m.createdAt,
   ref: m.ref,
   refThreadId: m.refThreadId,
+  attachments: files,
 });
+
+/** The listed messages' attachments, with where the store keeps each (none on a database before migration 0048). */
+async function attachmentsFor(db: Db, ids: number[]): Promise<Map<number, NonNullable<PrintedMessage["attachments"]>>> {
+  const root = attachRootOf();
+  const out = new Map<number, NonNullable<PrintedMessage["attachments"]>>();
+  try {
+    for (const [id, list] of await attachmentsOfMessages(db, ids)) {
+      out.set(
+        id,
+        list.map((a) => ({
+          label: a.label,
+          mime: a.mime ?? "image/png",
+          size: a.size,
+          width: a.width,
+          height: a.height,
+          durationMs: a.durationMs,
+          path: a.state === "ready" && isMediaMime(a.mime) ? storedPath(root, a.publicId, MEDIA[a.mime].ext) : null,
+          removedWhy: a.removedWhy,
+        })),
+      );
+    }
+  } catch (e) {
+    // (a database before migration 0048: no attachments to list)
+    if (!(e instanceof ChiefNotReady)) throw e;
+  }
+  return out;
+}
 
 /** Print messages and mark people's among them read (unless peeking). */
 async function show(db: Db, list: ReadMessage[], cli: string, peek: boolean, none?: string) {
-  console.log(printMessages(list.map(printed), cli, none));
+  const files = await attachmentsFor(db, list.map((m) => m.id));
+  console.log(printMessages(list.map((m) => printed(m, files.get(m.id) ?? [])), cli, none));
   const people = list.filter((m) => m.author === "user" && !m.readAt).map((m) => m.id);
   if (!peek && people.length) await markRead(db, people);
 }
@@ -473,8 +512,10 @@ async function post(db: Db, threadId: number | null, values: Values, rest: strin
   // (one argument: `--re M-1 M-2 "…"` would post "M-2 …" as the text)
   if (rest.length > 1)
     throw new Usage(`chat post takes its text as one argument, in quotes${/^M-\d+$/i.test(rest[0]) ? `; --re takes one value each: --re M-1,M-2 or --re M-1 --re M-2` : ""}`);
-  const text = keptText(await textOf(values, rest, "chat post"));
-  const refused = chiefPostRefusal(text);
+  const paths = Array.isArray(values.attach) ? values.attach : [];
+  if (paths.length > ATTACH_LIMITS.perMessage) throw new Usage(`--attach: ${ATTACH_LIMITS.perMessage} files a message at most`);
+  const text = keptText(paths.length && !rest.length && values.text === undefined && values["text-file"] === undefined ? "" : await textOf(values, rest, "chat post"));
+  const refused = chiefPostRefusal(text, paths.length);
   if (refused) throw new ChiefError(`Not posted: ${refused}.`);
   const re = (Array.isArray(values.re) ? values.re : [])
     .flatMap((x) => x.split(/[\s,]+/))
@@ -484,10 +525,53 @@ async function post(db: Db, threadId: number | null, values: Values, rest: strin
       if (!n) throw new Usage("--re names messages: M-12 (repeated, or M-12,M-14)");
       return n;
     });
-  const r = await postChiefMessage(db, { threadId, body: text, re });
+  const files = await copyAll(db, paths);
+  let r: Awaited<ReturnType<typeof postChiefMessage>>;
+  try {
+    r = await postChiefMessage(db, { threadId, body: text, re, attachments: files });
+  } catch (e) {
+    for (const f of files) await removeFiles(attachRootOf(), f.id);
+    throw e;
+  }
   console.log(
-    `Posted ${messageRef(r.message.id)} in ${threadId === null ? "the main chat" : threadRef(threadId)}${r.answered.length ? `; it answers ${r.answered.map(messageRef).join(", ")}` : ""}.`,
+    `Posted ${messageRef(r.message.id)} in ${threadId === null ? "the main chat" : threadRef(threadId)}${files.length ? ` with ${attachmentsLine(files).slice(1)}` : ""}${r.answered.length ? `; it answers ${r.answered.map(messageRef).join(", ")}` : ""}.`,
   );
+  for (const f of files) console.log(`  attached "${f.label}": ${f.mime}, ${formatBytes(f.size)}${f.width && f.height ? `, ${f.width}×${f.height}` : ""} (a copy, kept as ${f.path})`);
+}
+
+/**
+ * The files of --attach copied into the attachments' store, all or none: room made first (only attachments of
+ * messages older than 90 days ever go), each checked from its copy's bytes; one refused and the others are removed.
+ */
+async function copyAll(db: Db, paths: string[]): Promise<StoredFile[]> {
+  if (!paths.length) return [];
+  const root = attachRootOf();
+  await ensureStore(root, [process.env.ADMIN_REPO || "/opt/project", process.env.PROJECTS_ROOT || "/opt/project/projects", path.join(import.meta.dirname, "..")]);
+  let total = 0;
+  for (const p of paths) total += await statSize(p);
+  const room = await makeRoom(
+    { keptBytes: () => keptBytes(db), evictable: () => evictable(db), markRemoved: (ids, why) => markRemoved(db, ids, why), orphans: () => orphans(db), liveIds: (ids) => liveIds(db, ids) },
+    root,
+    total,
+  );
+  if (!room.ok) throw new ChiefError(`Not posted: ${room.why}.`);
+  const files: StoredFile[] = [];
+  try {
+    for (const p of paths) files.push(await copyIn(root, p));
+  } catch (e) {
+    for (const f of files) await removeFiles(root, f.id);
+    if (e instanceof AttachRefusal) throw new ChiefError(`Not posted: ${paths[files.length]}: ${e.message}.`);
+    throw e;
+  }
+  return files;
+}
+
+async function statSize(p: string): Promise<number> {
+  try {
+    return (await stat(p)).size;
+  } catch {
+    throw new ChiefError(`Not posted: no file ${p}.`);
+  }
 }
 
 async function chat(db: Db, command: string | undefined, rest: string[], values: Values, cli: string): Promise<void> {

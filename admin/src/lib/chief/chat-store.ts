@@ -5,6 +5,8 @@
 
 import { sql, type SQL } from "drizzle-orm";
 
+import type { StoredFile } from "./attach-disk";
+import { claimUploads, insertChiefAttachments } from "./attach-store";
 import { autoCloseDue, CHAT_LIMITS, keptText, liveWorker, standingOf, type ChatPending, type CloseFacts, type MessageAuthor, type MessageKind, type Standing, type ThreadOrigin, type ThreadState, type WorkerState } from "./chat-core";
 import { ChiefNotReady, type Db, type Who } from "./store";
 
@@ -155,9 +157,14 @@ export async function sentRecently(db: Db, subject: string, windowMs: number = C
 
 /**
  * A person's message, in the main chat (threadId null) or a thread. The same client key again is the first message
- * (a retried POST); a closed thread opens again. The text is checked by the caller (chat-core's limits).
+ * (a retried POST); a closed thread opens again. The text is checked by the caller (chat-core's limits). Its
+ * attachments are their own uploads, ready (attach-store.ts claimUploads): one that isn't and nothing is kept.
  */
-export async function postUserMessage(db: Db, input: { threadId: number | null; body: string; clientKey?: string | null }, w: Writer): Promise<{ message: ChatMessage; repeated: boolean; reopened: boolean }> {
+export async function postUserMessage(
+  db: Db,
+  input: { threadId: number | null; body: string; clientKey?: string | null; attachments?: readonly string[] },
+  w: Writer,
+): Promise<{ message: ChatMessage; repeated: boolean; reopened: boolean }> {
   return ready(() =>
     tx(db, async (t) => {
       if (input.threadId !== null && !(await threadExists(t, input.threadId))) throw new ChatError(`There's no thread T-${input.threadId}.`, 404);
@@ -173,6 +180,7 @@ export async function postUserMessage(db: Db, input: { threadId: number | null; 
         const [first] = await rows<MessageRow>(t, sql`select ${M_COLUMNS} from chief_messages m where m.by_subject = ${w.subject} and m.client_key = ${key}`);
         return { message: messageOf(first), repeated: true, reopened: false };
       }
+      await claimUploads(t, r.id, input.attachments ?? [], w.subject);
       const reopened = input.threadId !== null ? await reopenOnWrite(t, input.threadId, w.name) : false;
       await touch(t, input.threadId);
       await t.execute(sql`insert into chief_thread_seen (subject, thread_id, seen_at) values (${w.subject}, ${input.threadId ?? 0}, now()) on conflict (subject, thread_id) do update set seen_at = now()`);
@@ -183,13 +191,18 @@ export async function postUserMessage(db: Db, input: { threadId: number | null; 
 
 /**
  * The chief's message (the CLI's `chat post`): in the main chat or a thread. It answers the messages named in `re`, or
- * else every message of that stream the chief has read and not answered. A closed thread opens again.
+ * else every message of that stream the chief has read and not answered. A closed thread opens again. Its attachments
+ * were copied into the store already (attach-disk.ts copyIn) and are recorded with it.
  */
-export async function postChiefMessage(db: Db, input: { threadId: number | null; body: string; re?: readonly number[] }): Promise<{ message: ChatMessage; answered: number[] }> {
+export async function postChiefMessage(
+  db: Db,
+  input: { threadId: number | null; body: string; re?: readonly number[]; attachments?: readonly StoredFile[] },
+): Promise<{ message: ChatMessage; answered: number[] }> {
   return ready(() =>
     tx(db, async (t) => {
       if (input.threadId !== null && !(await threadExists(t, input.threadId))) throw new ChatError(`There's no thread T-${input.threadId}.`, 404);
       const [r] = await rows<MessageRow>(t, sql`insert into chief_messages as m (thread_id, author, kind, body) values (${input.threadId}, 'chief', 'text', ${keptText(input.body)}) returning ${M_COLUMNS}`);
+      if (input.attachments?.length) await insertChiefAttachments(t, r.id, input.attachments);
       if (input.threadId !== null) await reopenOnWrite(t, input.threadId, "the chief");
       await touch(t, input.threadId);
       const answered = await answer(t, r.id, input.threadId, input.re ?? []);

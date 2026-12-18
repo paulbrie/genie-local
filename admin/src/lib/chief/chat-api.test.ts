@@ -106,8 +106,10 @@ class FakeStore implements ChatApiStore {
   async sentRecently() {
     return this.sent;
   }
-  async postUserMessage(input: { threadId: number | null; body: string; clientKey?: string | null }, w: Writer) {
+  claimed: string[][] = [];
+  async postUserMessage(input: { threadId: number | null; body: string; clientKey?: string | null; attachments?: readonly string[] }, w: Writer) {
     this.check();
+    this.claimed.push([...(input.attachments ?? [])]);
     const m: ChatMessage = {
       id: this.messages.length + 1,
       threadId: input.threadId,
@@ -240,13 +242,35 @@ describe("chief chat api: who may do what", () => {
 
 describe("chief chat api: what's sent", () => {
   it("checks a message: its stream, its text, its key", () => {
-    assert.deepEqual(parsePost({ thread: null, body: " hi " }), { ok: true, threadId: null, body: "hi", clientKey: null });
-    assert.deepEqual(parsePost({ thread: 4, body: "hi", clientKey: "k-12345678" }), { ok: true, threadId: 4, body: "hi", clientKey: "k-12345678" });
+    assert.deepEqual(parsePost({ thread: null, body: " hi " }), { ok: true, threadId: null, body: "hi", clientKey: null, attachments: [] });
+    assert.deepEqual(parsePost({ thread: 4, body: "hi", clientKey: "k-12345678" }), { ok: true, threadId: 4, body: "hi", clientKey: "k-12345678", attachments: [] });
     assert.equal(parsePost({ thread: -1, body: "hi" }).ok, false);
     assert.equal(parsePost({ thread: "4; drop", body: "hi" }).ok, false);
     assert.equal(parsePost({ thread: null, body: "   " }).ok, false);
     assert.equal(parsePost({ thread: null, body: "x".repeat(CHAT_LIMITS.body + 1) }).ok, false);
     assert.equal(parsePost({ thread: null, body: "hi", clientKey: "bad key!" }).ok, false);
+  });
+
+  it("a message's attachments: the ids of uploads, 10 at most, each once; with them the text may be empty", () => {
+    const [a, b] = ["ca_aaaaaaaaaaaaaaaaaaaa", "ca_bbbbbbbbbbbbbbbbbbbb"];
+    assert.deepEqual(parsePost({ thread: null, body: "", attachments: [a, b, a] }), { ok: true, threadId: null, body: "", clientKey: null, attachments: [a, b] });
+    assert.equal(parsePost({ thread: null, body: "", attachments: [] }).ok, false);
+    for (const bad of [["../x"], [a, 12], "ca_aaaaaaaaaaaaaaaaaaaa", [`${a}.png`]]) assert.equal(parsePost({ thread: null, body: "hi", attachments: bad }).ok, false, JSON.stringify(bad));
+    const eleven = Array.from({ length: 11 }, (_, i) => `ca_${"abcdefghijk"[i].repeat(20)}`);
+    assert.match((parsePost({ thread: null, body: "hi", attachments: eleven }) as { message: string }).message, /10 attachments at most/);
+  });
+
+  it("a post hands its attachments to the store, and the page gets each message's", async () => {
+    const a = "ca_aaaaaaaaaaaaaaaaaaaa";
+    viewer = IOANA;
+    assert.equal((await api().post(req("/api/chief/chat", "POST", { thread: null, body: "", attachments: [a] }))).status, 201);
+    assert.deepEqual(store.claimed, [[a]]);
+    let page = (await (await api().page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.deepEqual(page.main.messages[0].attachments, [], "none before migration 0048 (no attachmentsOf)");
+    const view = { id: a, kind: "image" as const, mime: "image/png" as const, label: "shot.png", size: 1234, width: 10, height: 20, durationMs: null, state: "ready" as const };
+    Object.assign(store, { attachmentsOf: async (ids: number[]) => new Map(ids.map((id) => [id, [view]])) });
+    page = (await (await api().page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.deepEqual(page.main.messages[0].attachments, [view]);
   });
 
   it("checks a new thread: a title, and a first message or a main-chat message", () => {

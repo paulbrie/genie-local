@@ -2,11 +2,11 @@
 
 import { ChevronDown, ChevronRight, ImageIcon, Send, Users } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { useEffect, useRef, useState } from "react";
 
 import { openAgentTeam } from "@/components/agent-team-overlay";
 import { Button } from "@/components/ui/button";
+import { attachmentsLine } from "@/lib/chief/attach-core";
 import type { ChatData, MessageView, TeamData, TicketsData } from "@/lib/chief/chat-api";
 import { CHAT_LIMITS, elapsed } from "@/lib/chief/chat-core";
 import { plainLine } from "@/lib/chief/light-text";
@@ -15,8 +15,9 @@ import type { TicketView } from "@/lib/chief/tickets-core";
 import { formatDateTime } from "@/lib/format";
 import { DICTATE_KEYS } from "@/lib/speech-input-core";
 
+import { useAttachDraft } from "./attachments";
 import { deliveryWords } from "./chat-parts";
-import { call, keepPicture, sendMessage } from "./chat-client";
+import { call, sendMessage } from "./chat-client";
 import { DictateButton, DictationLine, InterimGhost, useChatDictation } from "./chat-dictation";
 import { ago, agoText } from "./decision-card";
 import "./chief.css";
@@ -234,9 +235,10 @@ type BarProps = {
  * thread open ("to:" says which, and switches), Enter sends, Shift+Enter a new line. When that stream isn't on screen, a
  * strip above it shows the last exchange there (your last message, where it is with the chief, and the chief's answer
  * after it), so an answer is seen without changing view. Beside it, the chief's state: whether to expect an answer.
- * A pasted picture is kept on the server (where the terminals keep theirs) and its path put in the message. The
- * microphone dictates into the box (chat-dictation.tsx): words at the caret, never sent by themselves; sending while
- * it listens keeps the words heard so far and stops it.
+ * Pictures and videos pasted, picked (the paperclip) or dropped on it go with the message as attachments (attachments.tsx).
+ * The microphone dictates into the box (chat-dictation.tsx): words at the caret, never sent by themselves; sending
+ * while it listens keeps the words heard so far and stops it. The two don't touch: an attachment added or removed
+ * leaves dictation on and its words where they were. In the row: "to:", the paperclip, the box, the microphone, Send.
  */
 export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOpenThread }: BarProps) {
   // where it goes: the thread open, unless switched while that thread is open (a thread opened or left: back to it)
@@ -248,6 +250,7 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
   const [sent, setSent] = useState<{ id: number; target: number | null } | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const draft = useAttachDraft(box);
   const dict = useChatDictation(box, !!chat);
   const { speech } = dict;
   // its height, for what sticks above it on a phone (a decision's buttons: chief.css' .chf-answer)
@@ -264,15 +267,18 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
   const stream: MessageView[] = target === null ? (chat?.main.messages ?? []) : (thread?.messages ?? []);
 
   const send = async () => {
+    // an attachment still being sent holds the message (and dictation goes on: nothing is done yet)
+    if (draft.busy || busy || !chat) return;
     // dictating: the words heard so far go in first, and the microphone stops (a message is done)
     if (speech.phase !== "idle" || speech.listening) speech.flush();
     const body = (box.current?.value ?? text).trim();
-    if (!body || busy || !chat) return;
+    if (!body && !draft.ids.length) return;
     setBusy(true);
     try {
-      const id = await sendMessage(target, body);
+      const id = await sendMessage(target, body, draft.ids);
       if (id) {
         setText("");
+        draft.clear();
         setSent({ id, target });
         reload();
       }
@@ -281,18 +287,7 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
     }
   };
 
-  const paste = useCallback(async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const file = [...e.clipboardData.files].find((f) => f.type.startsWith("image/"));
-    if (!file) return;
-    e.preventDefault();
-    toast.message("Keeping the picture…");
-    const path = await keepPicture(file);
-    if (!path) return;
-    const add = `[screenshot: ${path}]`;
-    setText((t) => (t.trim() ? `${t.replace(/\s+$/, "")}\n${add}` : add));
-    toast.success("Picture kept on the server; its path is in your message for the chief to open.");
-    box.current?.focus();
-  }, []);
+  const paste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => draft.onPaste(e);
 
   // the last exchange in that stream: your last message and the chief's after it
   const mineAt = stream.map((m) => m.mine).lastIndexOf(true);
@@ -303,11 +298,11 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
   const w = mine?.delivery ? deliveryWords(mine.delivery, problem) : null;
 
   return (
-    <div ref={bar} className="chf-bar" role="region" aria-label="Message the chief">
+    <div ref={bar} className="chf-bar" role="region" aria-label="Message the chief" {...draft.dropProps}>
       {strip && (
         <div className="chf-bar-strip" aria-live="polite">
           <p className="chf-bar-line">
-            <span className="chf-bar-who">You</span> {plainLine(mine.body, 90)}
+            <span className="chf-bar-who">You</span> {plainLine(mine.body, 90)} {attachmentsLine(mine.attachments)}
             {w && (
               <span className="chf-pill chf-pill-sm" data-tone={w.tone}>
                 {w.text}
@@ -316,7 +311,7 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
           </p>
           {reply ? (
             <p className="chf-bar-line">
-              <span className="chf-bar-who">Chief</span> {plainLine(reply.body || (reply.refThread ? `opened T-${reply.refThread.id} ${reply.refThread.title}` : ""), 160)}
+              <span className="chf-bar-who">Chief</span> {plainLine(reply.body || (reply.refThread ? `opened T-${reply.refThread.id} ${reply.refThread.title}` : ""), 160)} {attachmentsLine(reply.attachments)}
             </p>
           ) : null}
           <button type="button" className="chf-link chf-muted" onClick={() => onOpenThread(target)}>
@@ -324,6 +319,7 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
           </button>
         </div>
       )}
+      {draft.tray}
       <div className="chf-bar-row">
         <label className="chf-bar-to" title="Where it goes">
           <span>to:</span>
@@ -332,6 +328,7 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
             {threadId !== null && <option value={String(threadId)}>{`T-${threadId} ${threadTitle && target === threadId ? threadTitle : (chat?.threads.find((t) => t.id === threadId)?.title ?? "")}`.slice(0, 60)}</option>}
           </select>
         </label>
+        {draft.pick}
         <div className="chf-bar-field" data-interim={speech.interim ? "" : undefined}>
           <textarea
             ref={box}
@@ -363,7 +360,7 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
           {speech.interim && <InterimGhost box={box} text={text} sel={dict.sel} interim={speech.interim} />}
         </div>
         <DictateButton speech={speech} disabled={!chat} onPress={dict.press} />
-        <Button className="chf-bar-send" disabled={busy || !(text.trim() || speech.interim) || !chat} onClick={() => void send()} aria-label="Send">
+        <Button className="chf-bar-send" disabled={busy || draft.busy || !(text.trim() || speech.interim || draft.ids.length) || !chat} onClick={() => void send()} aria-label="Send">
           <Send /> <span className="chf-hide-phone">{busy ? "Sending…" : "Send"}</span>
         </Button>
       </div>
@@ -380,7 +377,7 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
           </span>
         )}
         <span className="chf-bar-hint">
-          <ImageIcon aria-hidden /> Enter sends, Shift+Enter a new line; a pasted picture is kept and its path sent{speech.supported && !speech.unsupported ? `; ${DICTATE_KEYS} dictates` : ""}. {problem ? "Kept until the chief can be told." : "The chief is told a message waits, never its words."}
+          <ImageIcon aria-hidden /> Enter sends, Shift+Enter a new line; paste, drop or attach pictures and videos{speech.supported && !speech.unsupported ? `; ${DICTATE_KEYS} dictates` : ""}. {problem ? "Kept until the chief can be told." : "The chief is told a message waits, never its words."}
         </span>
       </p>
     </div>

@@ -48,7 +48,8 @@ export function useChatDictation(box: RefObject<HTMLTextAreaElement | null>, ena
     speech.toggle();
   }, [box, enabled, speech, track]);
 
-  // The keys, page-wide while the bar is there: never in a terminal or a dialog. The box handles its own Esc.
+  // The keys, page-wide while the bar is there: never in a terminal or a dialog (a native one too: the pictures'
+  // lightbox, whose Esc closes it and nothing else). The box handles its own Esc.
   const live = useRef({ press, speech });
   useEffect(() => {
     live.current = { press, speech };
@@ -56,7 +57,7 @@ export function useChatDictation(box: RefObject<HTMLTextAreaElement | null>, ena
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target instanceof Element ? e.target : null;
-      if (t?.closest(".xterm, [role='dialog'], [role='alertdialog']")) return;
+      if (t?.closest(".xterm, dialog, [role='dialog'], [role='alertdialog']")) return;
       const { press, speech } = live.current;
       if (isDictateKey(e) && !e.repeat) {
         e.preventDefault();
