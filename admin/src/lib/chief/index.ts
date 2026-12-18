@@ -207,6 +207,15 @@ async function attachmentsOf(ids: number[]): Promise<Map<number, AttachmentView[
   }
 }
 
+/** Whether the database takes files that are no picture or video (migration 0049): kept once yes, asked again 1 min after a no. */
+let filesOk: { at: number; ok: boolean } | null = null;
+async function filesReady(): Promise<boolean> {
+  if (filesOk && (filesOk.ok || Date.now() - filesOk.at < 60_000)) return filesOk.ok;
+  const ok = await attach.filesReady(db);
+  filesOk = { at: Date.now(), ok };
+  return ok;
+}
+
 /** The handlers of /api/chief/attachments (src/app/api/chief/attachments). */
 export function attachRoutes(): AttachApi {
   return attachApi({
@@ -219,6 +228,7 @@ export function attachRoutes(): AttachApi {
       openUploads: (subject) => attach.openUploads(db, subject),
       uploadsSince: (subject, ms) => attach.uploadsSince(db, subject, ms),
       makeRoom: async (incoming) => makeRoom(roomStore, await attachRoot(), incoming),
+      filesReady,
     },
     who: viewerOfRequest,
     root: attachRoot,

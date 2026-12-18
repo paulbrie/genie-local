@@ -1,9 +1,11 @@
 // The Chief of Staff page's attachments on disk (attach-disk.test.ts): one flat store outside the repository and every
 // project (CHIEF_ATTACHMENTS_DIR, else ~/.local/share/spiridush/chief-attachments; 0700), each attachment one file named
 // by its generated id and the extension of its detected type (`ca_….png`, 0600), so the chief's tools open it for what
-// it is. `ca_….part` while the CLI copies one in, `ca_….upload` while a person's arrives in parts. Every path here is
-// made from an id that matched ATTACHMENT_ID_RE and an extension of ours (storedPath): nothing a request or a record
-// says is ever used as a path, so none can reach outside the store. No "server-only" import: the API and the CLI use it.
+// it is; a file that is no picture or video is `ca_….bin`, never under the sender's extension, so nothing opens it for
+// what its name says. `ca_….part` while the CLI copies one in, `ca_….upload` while a person's arrives in parts. Every
+// path here is made from an id that matched ATTACHMENT_ID_RE and an extension of ours (storedPath): nothing a request
+// or a record says is ever used as a path, so none can reach outside the store. No "server-only" import: the API and
+// the CLI use it.
 
 import { createHash } from "node:crypto";
 import { constants, createReadStream, promises as fs } from "node:fs";
@@ -13,19 +15,21 @@ import { Readable } from "node:stream";
 
 import { rootRefusal } from "../peers/files-core";
 import {
+  ATTACH_EXTS,
   ATTACH_LIMITS,
+  ATTACH_MAX_BYTES,
   ATTACHMENT_ID_RE,
   attachLabel,
-  detectMedia,
+  detectAttachment,
   formatBytes,
   imageSize,
-  MEDIA_EXTS,
+  LIMITS_WORDS,
   moovInfo,
   newAttachmentId,
   sizeRefusal,
   webmInfo,
-  type MediaKind,
-  type MediaMime,
+  type AttachKind,
+  type AttachMime,
   type VideoInfo,
 } from "./attach-core";
 
@@ -34,7 +38,7 @@ const FILE_MODE = 0o600;
 /** a copy under way (the CLI), a person's upload arriving */
 export const COPYING = "part";
 export const UPLOADING = "upload";
-export const STORED_EXTS = [...MEDIA_EXTS, COPYING, UPLOADING] as const;
+export const STORED_EXTS = [...ATTACH_EXTS, COPYING, UPLOADING] as const;
 
 /** The store: CHIEF_ATTACHMENTS_DIR, else ~/.local/share/spiridush/chief-attachments. */
 export function attachRootOf(env: Record<string, string | undefined> = process.env, home: string = os.homedir()): string {
@@ -80,8 +84,11 @@ export class AttachRefusal extends Error {
   }
 }
 
-/** What a file in the store is: its type (from its bytes), and its size on screen and duration when cheaply known. */
-export type Probed = { mime: MediaMime; kind: MediaKind; ext: string } & VideoInfo;
+/**
+ * What a file in the store is: its type (from its bytes), and its size on screen and duration when cheaply known; a
+ * file that is no picture or video has none, and `note` when it looked like one (why it isn't shown).
+ */
+export type Probed = { mime: AttachMime; kind: AttachKind; ext: string; note?: string | null } & VideoInfo;
 
 /** The first `n` bytes of an open file (fewer when it is shorter). */
 async function headOf(fh: fs.FileHandle, n: number): Promise<Uint8Array> {
@@ -114,14 +121,15 @@ async function moovOf(fh: fs.FileHandle, fileSize: number): Promise<VideoInfo> {
   return { width: null, height: null, durationMs: null };
 }
 
-/** What the file at `p` is, from its bytes; an AttachRefusal (415) when it isn't a picture or a video this chat shows. */
+/** What the file at `p` is, from its bytes: a picture, a video, or else a file; an AttachRefusal (415) when empty. */
 export async function probe(p: string): Promise<Probed> {
   const fh = await fs.open(p, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const st = await fh.stat();
     const head = await headOf(fh, ATTACH_LIMITS.headBytes);
-    const d = detectMedia(head);
+    const d = detectAttachment(head);
     if (!d.ok) throw new AttachRefusal(d.why, 415);
+    if (d.kind === "file") return { mime: d.mime, kind: d.kind, ext: d.ext, note: d.note, width: null, height: null, durationMs: null };
     if (d.kind === "image") {
       const s = imageSize(head, d.mime);
       return { mime: d.mime, kind: d.kind, ext: d.ext, width: s?.width ?? null, height: s?.height ?? null, durationMs: null };
@@ -164,7 +172,8 @@ async function settle(root: string, id: string, tmp: string, label: string): Pro
 /**
  * The CLI's attach: a COPY of the file at `src` taken into the store now (a later change or deletion of the original
  * doesn't matter), checked from the copy's bytes, under a new id. A regular file only (a link is followed to one),
- * 500 MiB at most (a picture 25 MiB); refused with the reason otherwise, nothing left behind.
+ * 500 MiB at most (a picture 25 MiB, a file that is no picture or video 200 MiB); refused with the reason otherwise,
+ * nothing left behind.
  */
 export async function copyIn(root: string, src: string, opts: { free?: (p: string) => Promise<number>; id?: string } = {}): Promise<StoredFile> {
   let real: string;
@@ -176,7 +185,7 @@ export async function copyIn(root: string, src: string, opts: { free?: (p: strin
   const st = await fs.stat(real);
   if (!st.isFile()) throw new AttachRefusal(`${src} isn't a file`, 400);
   if (st.size === 0) throw new AttachRefusal(`${src} is empty`, 400);
-  if (st.size > ATTACH_LIMITS.videoBytes) throw new AttachRefusal(`${src} is ${formatBytes(st.size)}: a video is ${formatBytes(ATTACH_LIMITS.videoBytes)} at most, a picture ${formatBytes(ATTACH_LIMITS.imageBytes)}`, 413);
+  if (st.size > ATTACH_MAX_BYTES) throw new AttachRefusal(`${src} is ${formatBytes(st.size)}: ${LIMITS_WORDS}`, 413);
   const free = await (opts.free ?? freeBytes)(root);
   if (free - st.size < ATTACH_LIMITS.freeFloorBytes) throw new AttachRefusal("this server is short of disk space for attachments now", 507);
   const id = opts.id ?? newAttachmentId();
@@ -191,7 +200,7 @@ export async function copyIn(root: string, src: string, opts: { free?: (p: strin
       if (!bytesRead) break;
       copied += bytesRead;
       // (it grew while copied: never past the limit)
-      if (copied > ATTACH_LIMITS.videoBytes) throw new AttachRefusal(`${src} grew past ${formatBytes(ATTACH_LIMITS.videoBytes)} while it was copied`, 413);
+      if (copied > ATTACH_MAX_BYTES) throw new AttachRefusal(`${src} grew past ${formatBytes(ATTACH_MAX_BYTES)} while it was copied`, 413);
       let done = 0;
       while (done < bytesRead) done += (await out.write(buf, done, bytesRead - done, copied - bytesRead + done)).bytesWritten;
     }

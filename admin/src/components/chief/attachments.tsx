@@ -1,13 +1,14 @@
 "use client";
 
-// Pictures and videos in the Chief of Staff page's chat: shown in their message (a grid when several, the browser
-// scaling them: width and height set from what the server read of each, lazy-loaded; no thumbnails are made, the repo
-// having no image library of its own), a picture opening a lightbox (a native modal dialog: Esc closes, arrows move
-// through the stream's pictures, download and open in a new tab), a video with its own controls (metadata only until
-// played, never autoplaying), a placeholder for one removed; and the chat bar's draft: pasted, picked or dropped files
+// Pictures, videos and files in the Chief of Staff page's chat: shown in their message (a grid when several, the
+// browser scaling them: width and height set from what the server read of each, lazy-loaded; no thumbnails are made,
+// the repo having no image library of its own), a picture opening a lightbox (a native modal dialog: Esc closes, arrows
+// move through the stream's pictures, download and open in a new tab), a video with its own controls (metadata only
+// until played, never autoplaying), any other file a chip (an icon, its label, its size, Download: never its bytes on
+// the page, never a preview), a placeholder for one removed; and the chat bar's draft: pasted, picked or dropped files
 // sent as attachments (attach-client.ts), shown in a tray until the message goes.
 
-import { ChevronLeft, ChevronRight, Download, ExternalLink, ImageOff, Paperclip, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ExternalLink, File as FileIcon, FileX, ImageOff, Paperclip, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -73,11 +74,34 @@ function Video({ a }: { a: AttachmentView }) {
   );
 }
 
-/** A message's attachments: its pictures in a grid (one alone larger), then its videos, each with its label and size. */
+/**
+ * A file that is no picture or video: a chip with a generic icon, its label, its size and Download (by id: the server
+ * always sends it as a download, never shown). A removed one says so, without the link.
+ */
+function FileChip({ a }: { a: AttachmentView }) {
+  const gone = a.state === "removed";
+  return (
+    <div className="chf-att-file" data-state={gone ? "removed" : "ready"}>
+      {gone ? <FileX aria-hidden className="chf-att-file-icon" /> : <FileIcon aria-hidden className="chf-att-file-icon" />}
+      <span className="chf-att-file-text" title={a.label}>
+        <span className="chf-att-file-name">{a.label}</span>
+        <span className="chf-att-size">{gone ? "No longer kept" : formatBytes(a.size)}</span>
+      </span>
+      {!gone && (
+        <a className="chf-att-dl" href={url(a, true)} download aria-label={`Download ${a.label}`}>
+          <Download aria-hidden /> <span>Download</span>
+        </a>
+      )}
+    </div>
+  );
+}
+
+/** A message's attachments: its pictures in a grid (one alone larger), then its videos, then its files as chips. */
 export function Attachments({ list, onOpen }: { list: AttachmentView[]; onOpen: (id: string) => void }) {
   if (!list.length) return null;
   const pictures = list.filter((a) => a.kind === "image");
   const videos = list.filter((a) => a.kind === "video");
+  const files = list.filter((a) => a.kind === "file");
   return (
     <div className="chf-atts" data-testid="chat-attachments">
       {pictures.length > 0 && (
@@ -95,6 +119,9 @@ export function Attachments({ list, onOpen }: { list: AttachmentView[]; onOpen: 
           <Video a={a} />
           <Caption a={a} />
         </figure>
+      ))}
+      {files.map((a) => (
+        <FileChip key={a.id} a={a} />
       ))}
     </div>
   );
@@ -189,6 +216,7 @@ export function useLightbox(pictures: AttachmentView[]): { open: (id: string) =>
 
 type Draft = { key: string; name: string; size: number; kind: "image" | "video" | "file"; preview: string | null; share: number; id: string | null; view: AttachmentView | null; abort: AbortController };
 
+// (the browser's claim, for the tray only until the server says what it is from its bytes)
 const kindOf = (f: File): Draft["kind"] => (f.type.startsWith("image/") ? "image" : f.type.startsWith("video/") ? "video" : "file");
 
 /**
@@ -254,8 +282,9 @@ export function useAttachDraft(focus?: { current: HTMLElement | null }) {
   const ready = items.filter((d) => d.view);
   const busy = items.some((d) => !d.view);
 
+  // (any file pasted: a screenshot, or a file copied in the system's file manager; text pastes as text)
   const onPaste = (e: React.ClipboardEvent) => {
-    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/"));
+    const files = [...e.clipboardData.files];
     if (!files.length) return false;
     e.preventDefault();
     add(files);
@@ -288,13 +317,18 @@ export function useAttachDraft(focus?: { current: HTMLElement | null }) {
         type="file"
         hidden
         multiple
-        accept="image/png,image/jpeg,image/gif,image/webp,image/avif,video/mp4,video/webm,video/quicktime"
         onChange={(e) => {
           add([...(e.target.files ?? [])]);
           e.target.value = "";
         }}
       />
-      <button type="button" className="chf-bar-clip" onClick={() => input.current?.click()} aria-label="Attach pictures or videos" title="Attach pictures or videos (or paste, or drop them here)">
+      <button
+        type="button"
+        className="chf-bar-clip"
+        onClick={() => input.current?.click()}
+        aria-label="Attach files"
+        title="Attach files: pictures and videos are shown, any other file is offered as a download (or paste, or drop them here)"
+      >
         <Paperclip aria-hidden />
       </button>
     </>
@@ -302,26 +336,30 @@ export function useAttachDraft(focus?: { current: HTMLElement | null }) {
 
   const tray = items.length ? (
     <ul className="chf-tray" aria-label="Attachments of your message">
-      {items.map((d) => (
-        <li key={d.key} className="chf-tray-item" data-state={d.view ? "ready" : "sending"}>
-          {d.preview ? (
-            // eslint-disable-next-line @next/next/no-img-element -- the browser's own copy of the file being sent
-            <img src={d.preview} alt="" className="chf-tray-thumb" />
-          ) : (
-            <span className="chf-tray-thumb chf-tray-file" aria-hidden>
-              {d.kind === "video" ? "▶" : "?"}
+      {items.map((d) => {
+        // what the server found it to be, once it has it (an SVG or a HEIC is a file, whatever the browser said)
+        const kind = d.view?.kind ?? d.kind;
+        return (
+          <li key={d.key} className="chf-tray-item" data-state={d.view ? "ready" : "sending"} data-kind={kind}>
+            {d.preview && kind === "image" ? (
+              // eslint-disable-next-line @next/next/no-img-element -- the browser's own copy of the file being sent
+              <img src={d.preview} alt="" className="chf-tray-thumb" />
+            ) : (
+              <span className="chf-tray-thumb chf-tray-file" aria-hidden>
+                {kind === "video" ? "▶" : <FileIcon />}
+              </span>
+            )}
+            <span className="chf-tray-text">
+              <span className="chf-tray-name">{d.name}</span>
+              <span className="chf-tray-meta">{d.view ? `${d.view.kind === "file" ? "file · " : ""}${formatBytes(d.view.size)}` : `sending ${Math.round(d.share * 100)}% of ${formatBytes(d.size)}`}</span>
             </span>
-          )}
-          <span className="chf-tray-text">
-            <span className="chf-tray-name">{d.name}</span>
-            <span className="chf-tray-meta">{d.view ? formatBytes(d.view.size) : `sending ${Math.round(d.share * 100)}% of ${formatBytes(d.size)}`}</span>
-          </span>
-          {!d.view && <span className="chf-tray-bar" style={{ ["--share" as string]: String(d.share) }} aria-hidden />}
-          <button type="button" className="chf-tray-x" onClick={() => remove(d.key)} aria-label={`Remove ${d.name}`}>
-            <X aria-hidden />
-          </button>
-        </li>
-      ))}
+            {!d.view && <span className="chf-tray-bar" style={{ ["--share" as string]: String(d.share) }} aria-hidden />}
+            <button type="button" className="chf-tray-x" onClick={() => remove(d.key)} aria-label={`Remove ${d.name}`}>
+              <X aria-hidden />
+            </button>
+          </li>
+        );
+      })}
     </ul>
   ) : null;
 

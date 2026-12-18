@@ -1,7 +1,8 @@
 // The attachments' records (attach-store.ts) on a throwaway Postgres: CHIEF_ATTACH_TEST_DATABASE_URL, migrated (all of
-// drizzle/), and CHIEF_ATTACH_TEST_PRE_DATABASE_URL, migrated up to 0047 only (a build live before 0048). Skipped
-// without them. Never point them at a database that matters: the tests delete what they find. A database of their own:
-// chat-store.test.ts runs at the same time and empties the chat's tables.
+// drizzle/), CHIEF_ATTACH_TEST_PRE_DATABASE_URL, migrated up to 0047 only (a build live before 0048), and
+// CHIEF_ATTACH_TEST_PRE49_DATABASE_URL, migrated up to 0048 only (files not ready). Skipped without them. Never point
+// them at a database that matters: the tests delete what they find. A database of their own: chat-store.test.ts runs
+// at the same time and empties the chat's tables.
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 
@@ -18,6 +19,8 @@ import {
   attachmentView,
   createUpload,
   evictable,
+  FilesNotReady,
+  filesReady,
   getAttachment,
   keptBytes,
   liveIds,
@@ -30,6 +33,7 @@ import type { Db } from "./store";
 
 const URL = process.env.CHIEF_ATTACH_TEST_DATABASE_URL;
 const PRE = process.env.CHIEF_ATTACH_TEST_PRE_DATABASE_URL;
+const PRE49 = process.env.CHIEF_ATTACH_TEST_PRE49_DATABASE_URL;
 
 const PAUL: Writer = { subject: "user:paul@attach.test", userId: null, name: "Paul", admin: true };
 const IOANA: Writer = { subject: "user:ioana@attach.test", userId: null, name: "Ioana", admin: false };
@@ -48,6 +52,9 @@ const stored = (over: Partial<StoredFile> = {}): StoredFile => ({
   durationMs: null,
   ...over,
 });
+
+/** A file that is no picture or video, as the store keeps it. */
+const fileOf = (label: string): Partial<StoredFile> => ({ label, mime: "application/octet-stream", kind: "file", ext: "bin", width: null, height: null, path: "/s/x.bin" });
 
 describe("chief attachments' database", { skip: !URL && "no CHIEF_ATTACH_TEST_DATABASE_URL" }, () => {
   let pool: Pool;
@@ -139,6 +146,55 @@ describe("chief attachments' database", { skip: !URL && "no CHIEF_ATTACH_TEST_DA
     await assert.rejects(q("insert into chief_attachments (public_id, origin, label, size) values ('../x', 'user', 'x', 1)"));
     await assert.rejects(q("insert into chief_attachments (public_id, origin, label, size, ext) values ($1, 'user', 'x', 1, 'html')", [newAttachmentId()]));
     await assert.rejects(q("insert into chief_attachments (public_id, origin, label, size, state) values ($1, 'user', 'x', 1, 'ready')", [newAttachmentId()]));
+    // a file is octet-stream and .bin, and .bin is a file's only
+    await assert.rejects(q("insert into chief_attachments (public_id, origin, label, size, kind, mime, ext) values ($1, 'user', 'x', 1, 'file', 'text/html', 'bin')", [newAttachmentId()]));
+    await assert.rejects(q("insert into chief_attachments (public_id, origin, label, size, kind, mime, ext) values ($1, 'user', 'x', 1, 'file', 'application/octet-stream', 'png')", [newAttachmentId()]));
+    await assert.rejects(q("insert into chief_attachments (public_id, origin, label, size, kind, mime, ext) values ($1, 'user', 'x', 1, 'image', 'image/png', 'bin')", [newAttachmentId()]));
+  });
+
+  it("files (migration 0049): a person's and the chief's, kept as kind file, octet-stream, .bin", async () => {
+    assert.equal(await filesReady(db), true);
+    const mine = await ready(IOANA, fileOf("invoice.pdf"));
+    const m = await postUserMessage(db, { threadId: null, body: "the invoice", attachments: [mine] }, IOANA);
+    const r = await postChiefMessage(db, { threadId: null, body: "", attachments: [stored(fileOf("report.html"))] });
+    const got = await attachmentsOfMessages(db, [m.message.id, r.message.id]);
+    assert.deepEqual(
+      [...got.values()].flat().map((x) => [x.label, x.kind, x.mime, x.ext, x.origin, x.state]),
+      [
+        ["invoice.pdf", "file", "application/octet-stream", "bin", "user", "ready"],
+        ["report.html", "file", "application/octet-stream", "bin", "chief", "ready"],
+      ],
+    );
+    assert.deepEqual([attachmentView(got.get(m.message.id)![0]).kind, attachmentView(got.get(m.message.id)![0]).mime], ["file", "application/octet-stream"]);
+  });
+});
+
+describe("chief attachments before migration 0049", { skip: !PRE49 && "no CHIEF_ATTACH_TEST_PRE49_DATABASE_URL" }, () => {
+  let pool: Pool;
+  let db: Db;
+  before(() => {
+    pool = new Pool({ connectionString: PRE49, max: 2 });
+    db = drizzle(pool, { schema });
+  });
+  after(async () => {
+    await pool.query("delete from chief_attachments; delete from chief_messages");
+    await pool?.end();
+  });
+
+  it("pictures and videos work; a file is refused as not ready, and nothing is kept of the chief's message", async () => {
+    assert.equal(await filesReady(db), false);
+    const f = stored();
+    await createUpload(db, { publicId: f.id, label: f.label, size: f.size, partSize: 4096, partsTotal: 1, by: PAUL });
+    await addPart(db, f.id, 0);
+    assert.equal((await markUploadReady(db, f.id, f))?.state, "ready");
+    await postUserMessage(db, { threadId: null, body: "a picture", attachments: [f.id] }, PAUL);
+    const doc = stored(fileOf("notes.txt"));
+    await createUpload(db, { publicId: doc.id, label: doc.label, size: doc.size, partSize: 4096, partsTotal: 1, by: PAUL });
+    await addPart(db, doc.id, 0);
+    await assert.rejects(markUploadReady(db, doc.id, doc), (e) => e instanceof FilesNotReady && /migration 0049/.test(e.message));
+    const before = (await pool.query("select count(*)::int as n from chief_messages")).rows[0].n;
+    await assert.rejects(postChiefMessage(db, { threadId: null, body: "here", attachments: [stored(fileOf("x.zip"))] }), (e) => e instanceof FilesNotReady);
+    assert.equal((await pool.query("select count(*)::int as n from chief_messages")).rows[0].n, before, "the message went with the refusal");
   });
 });
 

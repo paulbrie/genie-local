@@ -23,9 +23,10 @@
 //   … chat unread [--peek]                  people's messages you haven't read (marked read, unless --peek)
 //   … chat read <M-n…> | --thread <T-n> | main [--last <n>]
 //   … chat post [--thread <T-n>] [--re <M-n…>] [--attach <path> …] "…"   (or --text "…", - for stdin, --text-file <path>)
-//     --attach (repeated, 10 at most): a picture or a video on this server (PNG, JPEG, GIF, WebP, AVIF; MP4, WebM, MOV),
-//     COPIED now into the attachments' store (CHIEF_ATTACHMENTS_DIR, else ~/.local/share/spiridush/chief-attachments)
-//     and shown in the message on the page; its type checked from its bytes; the text may then be empty
+//     --attach (repeated, 10 at most): a file on this server, COPIED now into the attachments' store
+//     (CHIEF_ATTACHMENTS_DIR, else ~/.local/share/spiridush/chief-attachments); its type checked from its bytes: a
+//     picture or a video (PNG, JPEG, GIF, WebP, AVIF; MP4, WebM, MOV) is shown in the message on the page, anything
+//     else (a PDF, an archive, an SVG, HTML…) is a file offered there as a download only; the text may then be empty
 //   … thread open --title "…" [--project <slug>] [--ticket <n>] [--summary "…"] [--from <M-n>]   prints T-n
 //   … thread post <T-n> [--attach <path> …] "…" | thread summary <T-n> "…" | thread state <T-n> working|needs_you|done
 //   … thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
@@ -80,9 +81,9 @@ import {
   type OpenInput,
 } from "../src/lib/chief/store";
 import { sanitiseBody } from "../src/lib/peers/core";
-import { ATTACH_LIMITS, attachmentsLine, formatBytes, isMediaMime, MEDIA } from "../src/lib/chief/attach-core";
+import { ATTACH_LIMITS, attachmentsLine, formatBytes, recordType } from "../src/lib/chief/attach-core";
 import { AttachRefusal, attachRootOf, copyIn, ensureStore, removeFiles, storedPath, type StoredFile } from "../src/lib/chief/attach-disk";
-import { attachmentsOfMessages, evictable, keptBytes, liveIds, markRemoved, orphans } from "../src/lib/chief/attach-store";
+import { attachmentsOfMessages, evictable, filesReady, FilesNotReady, keptBytes, liveIds, markRemoved, orphans } from "../src/lib/chief/attach-store";
 import { makeRoom } from "../src/lib/chief/attach-sweep";
 import { CHAT_LIMITS, isThreadState, isWorkerState, keptText, messageRef, parseRef, THREAD_LABEL, THREAD_STATES, threadRef, threadTitleRefusal, threadView, WORKER_STATES, elapsed } from "../src/lib/chief/chat-core";
 import { chiefPostRefusal, neutralLine, printMessages, type PrintedMessage } from "../src/lib/chief/chat-print";
@@ -481,16 +482,20 @@ async function attachmentsFor(db: Db, ids: number[]): Promise<Map<number, NonNul
     for (const [id, list] of await attachmentsOfMessages(db, ids)) {
       out.set(
         id,
-        list.map((a) => ({
-          label: a.label,
-          mime: a.mime ?? "image/png",
-          size: a.size,
-          width: a.width,
-          height: a.height,
-          durationMs: a.durationMs,
-          path: a.state === "ready" && isMediaMime(a.mime) ? storedPath(root, a.publicId, MEDIA[a.mime].ext) : null,
-          removedWhy: a.removedWhy,
-        })),
+        list.map((a) => {
+          // (what it is from its record, holding together; a file's stored copy is its .bin)
+          const type = recordType(a);
+          return {
+            label: a.label,
+            mime: type?.mime ?? a.mime ?? "image/png",
+            size: a.size,
+            width: a.width,
+            height: a.height,
+            durationMs: a.durationMs,
+            path: a.state === "ready" && type ? storedPath(root, a.publicId, type.ext) : null,
+            removedWhy: a.removedWhy,
+          };
+        }),
       );
     }
   } catch (e) {
@@ -536,7 +541,10 @@ async function post(db: Db, threadId: number | null, values: Values, rest: strin
   console.log(
     `Posted ${messageRef(r.message.id)} in ${threadId === null ? "the main chat" : threadRef(threadId)}${files.length ? ` with ${attachmentsLine(files).slice(1)}` : ""}${r.answered.length ? `; it answers ${r.answered.map(messageRef).join(", ")}` : ""}.`,
   );
-  for (const f of files) console.log(`  attached "${f.label}": ${f.mime}, ${formatBytes(f.size)}${f.width && f.height ? `, ${f.width}×${f.height}` : ""} (a copy, kept as ${f.path})`);
+  for (const f of files) {
+    const what = f.kind === "file" ? `a file, offered on the page as a download only${f.note ? ` (${f.note})` : ""}` : f.mime;
+    console.log(`  attached "${f.label}": ${what}, ${formatBytes(f.size)}${f.width && f.height ? `, ${f.width}×${f.height}` : ""} (a copy, kept as ${f.path})`);
+  }
 }
 
 /**
@@ -558,6 +566,9 @@ async function copyAll(db: Db, paths: string[]): Promise<StoredFile[]> {
   const files: StoredFile[] = [];
   try {
     for (const p of paths) files.push(await copyIn(root, p));
+    // (a database before migration 0049 takes pictures and videos only)
+    const file = files.findIndex((f) => f.kind === "file");
+    if (file >= 0 && !(await filesReady(db))) throw new ChiefError(`Not posted: ${paths[file]}: ${new FilesNotReady().message}`);
   } catch (e) {
     for (const f of files) await removeFiles(root, f.id);
     if (e instanceof AttachRefusal) throw new ChiefError(`Not posted: ${paths[files.length]}: ${e.message}.`);

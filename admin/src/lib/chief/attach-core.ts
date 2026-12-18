@@ -1,10 +1,12 @@
 // The Chief of Staff page's chat, attachments, pure (attach-core.test.ts), and safe in the browser: no Node imports.
-// Pictures and videos in a message, the chief's (copied in by the CLI from a file on this server) and people's (sent
-// from the page in parts). What a file is comes from its first bytes, never its name: PNG, JPEG, GIF, WebP and AVIF
-// pictures, MP4, WebM and QuickTime videos; everything else is refused (an SVG too: it can carry script). Kept under a
-// generated id (ATTACHMENT_ID_RE) in a store outside the repository, served by that id only. The limits, the type
-// check, the sizes read from a file's head, the Range header, what is removed when the store is full, and how the page
-// and the CLI name them are here. See AGENTS.md "Chief of Staff page, step 3".
+// Pictures, videos and other files in a message, the chief's (copied in by the CLI from a file on this server) and
+// people's (sent from the page in parts). What a file is comes from its first bytes, never its name: PNG, JPEG, GIF,
+// WebP and AVIF pictures and MP4, WebM and QuickTime videos are shown; anything else (an SVG and HTML too, whatever
+// their names say) is a plain file, kept as `.bin` and only ever downloaded (application/octet-stream, attachment),
+// never shown or opened by the page. Kept under a generated id (ATTACHMENT_ID_RE) in a store outside the repository,
+// served by that id only. The limits, the type check, the sizes read from a file's head, the Range header, what is
+// removed when the store is full, and how the page and the CLI name them are here. See AGENTS.md "Chief of Staff page,
+// step 3".
 
 const KiB = 1024;
 const MiB = 1024 * KiB;
@@ -17,6 +19,8 @@ export const ATTACH_LIMITS = {
   imageBytes: 25 * MiB,
   /** a video */
   videoBytes: 500 * MiB,
+  /** any other file (a PDF, an archive, a document…): downloaded, never shown */
+  fileBytes: 200 * MiB,
   /** attachments in one message */
   perMessage: 10,
   /** the store, every attachment kept (uploads under way count their whole size) */
@@ -65,11 +69,38 @@ export const MEDIA = {
 export type MediaMime = keyof typeof MEDIA;
 export type MediaKind = "image" | "video";
 export const isMediaMime = (s: unknown): s is MediaMime => typeof s === "string" && Object.hasOwn(MEDIA, s);
-/** The extensions a stored file may have (never the sender's: the detected type's). */
+/** The extensions a stored picture or video may have (never the sender's: the detected type's). */
 export const MEDIA_EXTS = Object.values(MEDIA).map((m) => m.ext);
 
+/** Anything that isn't a picture or a video of MEDIA: served as these bytes, only ever downloaded. */
+export const FILE_MIME = "application/octet-stream";
+/** A file's extension in the store: ours, never the sender's (so nothing opens it for what its name says). */
+export const FILE_EXT = "bin";
+export type AttachKind = MediaKind | "file";
+export type AttachMime = MediaMime | typeof FILE_MIME;
+/** Every extension a stored attachment may have. */
+export const ATTACH_EXTS = [...MEDIA_EXTS, FILE_EXT];
+
 /** The most a file of this kind may be. */
-export const maxBytesOf = (kind: MediaKind) => (kind === "image" ? ATTACH_LIMITS.imageBytes : ATTACH_LIMITS.videoBytes);
+export const maxBytesOf = (kind: AttachKind) => (kind === "image" ? ATTACH_LIMITS.imageBytes : kind === "video" ? ATTACH_LIMITS.videoBytes : ATTACH_LIMITS.fileBytes);
+/** The most any attachment may be (its kind is known from its bytes only): what an upload's announcement is held to. */
+export const ATTACH_MAX_BYTES = Math.max(ATTACH_LIMITS.imageBytes, ATTACH_LIMITS.videoBytes, ATTACH_LIMITS.fileBytes);
+/** "a picture is 25 MiB at most, a video 500 MiB, any other file 200 MiB". */
+export const LIMITS_WORDS = `a picture is ${formatBytes(ATTACH_LIMITS.imageBytes)} at most, a video ${formatBytes(ATTACH_LIMITS.videoBytes)}, any other file ${formatBytes(ATTACH_LIMITS.fileBytes)}`;
+
+const KIND_WORDS: Record<AttachKind, [string, string]> = { image: ["picture", "pictures"], video: ["video", "videos"], file: ["file", "files"] };
+
+/**
+ * What a record says an attachment is, when it holds together: a picture or a video of MEDIA (shown, its kind the
+ * type's), or a file (application/octet-stream, stored as .bin: only ever downloaded); with the extension of its stored
+ * copy. Null for anything else, which is then never served nor given a path.
+ */
+export function recordType(a: { kind: string | null; mime: string | null; ext?: string | null }): { kind: AttachKind; mime: AttachMime; ext: string } | null {
+  if (a.kind === "file") return a.mime === FILE_MIME && (a.ext === undefined || a.ext === FILE_EXT) ? { kind: "file", mime: FILE_MIME, ext: FILE_EXT } : null;
+  if (!isMediaMime(a.mime)) return null;
+  const m = MEDIA[a.mime];
+  return m.kind === a.kind && (a.ext === undefined || a.ext === m.ext) ? { kind: m.kind, mime: a.mime, ext: m.ext } : null;
+}
 
 /** "25 MiB", "1.4 MiB", "812 KiB", "90 bytes". */
 export function formatBytes(n: number): string {
@@ -80,10 +111,10 @@ export function formatBytes(n: number): string {
 }
 
 /** Why a file of this kind and size can't be attached, or null. */
-export function sizeRefusal(kind: MediaKind, size: number): string | null {
+export function sizeRefusal(kind: AttachKind, size: number): string | null {
   if (size <= 0) return "the file is empty";
   const max = maxBytesOf(kind);
-  return size > max ? `a ${kind === "image" ? "picture" : "video"} is ${formatBytes(max)} at most; this one is ${formatBytes(size)}` : null;
+  return size > max ? `a ${kind === "file" ? "file (not a picture or a video)" : KIND_WORDS[kind][0]} is ${formatBytes(max)} at most; this one is ${formatBytes(size)}` : null;
 }
 
 // ─── Ids and labels ─────────────────────────────────────────────────────────
@@ -108,19 +139,42 @@ export function attachLabel(raw: string): string {
   return [...s].slice(0, ATTACH_LIMITS.labelChars).join("").trim() || "attachment";
 }
 
-/** The name a download is given: the label in ASCII letters, digits, ".", "_" and "-", with the detected type's extension. */
-export function downloadName(label: string, ext: string): string {
-  let s = label.normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/\.[A-Za-z0-9]{1,5}$/, "");
-  s = s.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-{2,}/g, "-").replace(/\.{2,}/g, ".").replace(/^[._-]+/, "").slice(0, 80).replace(/[._-]+$/, "");
-  return `${s || "attachment"}.${ext}`;
+/** A name in ASCII letters, digits, ".", "_" and "-" only (accents dropped, the rest as "-"), 80 at most. */
+function safeStem(s: string): string {
+  return s
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^[._-]+/, "")
+    .slice(0, 80)
+    .replace(/[._-]+$/, "");
 }
 
-/** "+2 pictures", "+1 video", "+2 pictures, 1 video": what the chat bar's strip says instead of showing them. */
-export function attachmentsLine(list: readonly { kind: MediaKind }[]): string {
+/** The name a download is given: the label in ASCII letters, digits, ".", "_" and "-", with the detected type's extension. */
+export function downloadName(label: string, ext: string): string {
+  return `${safeStem(label.normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/\.[A-Za-z0-9]{1,5}$/, "")) || "attachment"}.${ext}`;
+}
+
+/**
+ * The name a file (not a picture or a video) is downloaded under: its label made safe the same way, its own extension
+ * kept (a PDF saves as a .pdf: the browser only saves it, as application/octet-stream and attachment, never opens it).
+ */
+export function fileDownloadName(label: string): string {
+  const s = label.normalize("NFKD").replace(/[̀-ͯ]/g, "");
+  const m = /\.([A-Za-z0-9]{1,10})$/.exec(s);
+  const stem = safeStem(m ? s.slice(0, m.index) : s) || "attachment";
+  return m ? `${stem}.${m[1]}` : stem;
+}
+
+/** "+2 pictures", "+1 video", "+2 pictures, 1 video, 1 file": what the chat bar's strip says instead of showing them. */
+export function attachmentsLine(list: readonly { kind: AttachKind }[]): string {
   if (!list.length) return "";
-  const pictures = list.filter((a) => a.kind === "image").length;
-  const videos = list.length - pictures;
-  const parts = [pictures ? `${pictures} ${pictures === 1 ? "picture" : "pictures"}` : "", videos ? `${videos} ${videos === 1 ? "video" : "videos"}` : ""].filter(Boolean);
+  const parts = (["image", "video", "file"] as const)
+    .map((kind) => [kind, list.filter((a) => a.kind === kind).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([kind, n]) => `${n} ${KIND_WORDS[kind][n === 1 ? 0 : 1]}`);
   return `+${parts.join(", ")}`;
 }
 
@@ -130,11 +184,11 @@ export function attachmentUrl(base: string, id: string, download = false): strin
   return `${base}/api/chief/attachments/${id}${download ? "?download=1" : ""}`;
 }
 
-/** An attachment as the page shows it. */
+/** An attachment as the page shows it (a file: a chip with its label, size and a Download link, never its bytes). */
 export type AttachmentView = {
   id: string;
-  kind: MediaKind;
-  mime: MediaMime;
+  kind: AttachKind;
+  mime: AttachMime;
   label: string;
   size: number;
   width: number | null;
@@ -167,6 +221,7 @@ const u32be = (b: Uint8Array, i: number) => ((b[i] << 24) >>> 0) + (b[i + 1] << 
 const ok = (mime: MediaMime): Detected => ({ ok: true, mime, kind: MEDIA[mime].kind, ext: MEDIA[mime].ext });
 
 export const ALLOWED_WORDS = "PNG, JPEG, GIF, WebP and AVIF pictures; MP4, WebM and QuickTime (MOV) videos";
+/** Why bytes aren't a picture or a video the chat shows (detectAttachment keeps all but the empty as a file). */
 export const REFUSED = {
   empty: "the file is empty",
   svg: "an SVG picture: refused, as an SVG can carry script; export it as PNG",
@@ -205,7 +260,7 @@ function docTypeOf(b: Uint8Array): string | null {
 
 /**
  * What a file is from its first bytes (at least its first 12; the type check reads ATTACH_LIMITS.headBytes): one of
- * MEDIA, or why not. The name and the type a browser claims never count.
+ * MEDIA, or why not (then a plain file: detectAttachment). The name and the type a browser claims never count.
  */
 export function detectMedia(b: Uint8Array): Detected {
   if (!b.length) return { ok: false, why: REFUSED.empty };
@@ -235,6 +290,33 @@ export function detectMedia(b: Uint8Array): Detected {
     if (/^<(!doctype html|html|head|body|script|iframe|meta|div|!--)/.test(text) || text.includes("<html")) return { ok: false, why: REFUSED.html };
   }
   return { ok: false, why: REFUSED.other };
+}
+
+/** Why something that looks like a picture or a video is kept as a plain file instead (said by the CLI). */
+export const AS_FILE: Partial<Record<keyof typeof REFUSED, string>> = {
+  svg: "an SVG picture, which can carry script, is never shown: export it as PNG to show it",
+  html: "HTML (a web page), whatever its name says, is never shown",
+  heic: "a HEIC/HEIF picture, which browsers don't show: export it as JPEG or PNG to show it",
+  mkv: "a Matroska (MKV) video, which not every browser plays: convert it to MP4 or WebM to show it",
+};
+
+/** What an attachment is: a picture or a video the chat shows, or else a file; only the empty is refused. */
+export type Classified =
+  | { ok: true; kind: MediaKind; mime: MediaMime; ext: string }
+  | { ok: true; kind: "file"; mime: typeof FILE_MIME; ext: typeof FILE_EXT; note: string | null }
+  | { ok: false; why: string };
+
+/**
+ * What an attachment is, from its first bytes (as detectMedia): a picture or a video of MEDIA, shown; anything else a
+ * file, stored as .bin and only ever downloaded as application/octet-stream (HTML and SVG among them, whatever their
+ * names: never served as a picture). `note` says why one that looks like a picture or a video isn't shown.
+ */
+export function detectAttachment(b: Uint8Array): Classified {
+  const d = detectMedia(b);
+  if (d.ok) return d;
+  if (!b.length) return d;
+  const key = (Object.keys(REFUSED) as (keyof typeof REFUSED)[]).find((k) => REFUSED[k] === d.why);
+  return { ok: true, kind: "file", mime: FILE_MIME, ext: FILE_EXT, note: (key && AS_FILE[key]) ?? null };
 }
 
 // ─── Sizes, from a file's head ──────────────────────────────────────────────

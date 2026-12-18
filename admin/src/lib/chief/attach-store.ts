@@ -1,12 +1,13 @@
 // The Chief of Staff page's attachments, the database (attach-store.test.ts on a throwaway Postgres): one row per
-// attachment in chief_attachments (migration 0048), SQL with the db handed in as chat-store.ts, and AttachNotReady
-// while the migration hasn't run. A row never holds a path: the file is <store>/<public_id>.<ext> (attach-disk.ts).
+// attachment in chief_attachments (migration 0048; files that are no picture or video, kind 'file', from 0049), SQL
+// with the db handed in as chat-store.ts, AttachNotReady while 0048 hasn't run and FilesNotReady for a file while 0049
+// hasn't. A row never holds a path: the file is <store>/<public_id>.<ext> (attach-disk.ts).
 // The chief's attachments are written with its message (insertChiefAttachments, in chat-store's transaction); a
 // person's arrive first as uploads and are claimed by their message (claimUploads, the same way).
 
 import { sql, type SQL } from "drizzle-orm";
 
-import { ATTACH_LIMITS, type AttachmentView, type Evictable, type MediaKind, type MediaMime } from "./attach-core";
+import { ATTACH_LIMITS, type AttachKind, type AttachMime, type AttachmentView, type Evictable } from "./attach-core";
 import type { StoredFile } from "./attach-disk";
 import { ChatError, type Writer } from "./chat-store";
 import { ChiefNotReady, type Db } from "./store";
@@ -19,20 +20,35 @@ export class AttachNotReady extends ChiefNotReady {
   }
 }
 
-function pgCode(e: unknown): string | undefined {
-  let x = e as { code?: unknown; cause?: unknown } | undefined;
+/**
+ * Migration 0049 hasn't run: the table takes pictures and videos only. They work as before; a file that is no picture
+ * or video is refused with this. A ChiefNotReady, so the chat's catches hold.
+ */
+export class FilesNotReady extends ChiefNotReady {
+  constructor() {
+    super();
+    this.message = "Files other than pictures and videos aren't ready on this server yet: their database change (migration 0049) hasn't run. Pictures and videos work.";
+  }
+}
+
+/** The Postgres error's code and constraint, through the wrappers drizzle puts around it. */
+function pgError(e: unknown): { code?: string; constraint?: string } {
+  let x = e as { code?: unknown; constraint?: unknown; cause?: unknown } | undefined;
   for (let i = 0; i < 4 && x; i++) {
-    if (typeof x.code === "string" && /^[0-9A-Z]{5}$/.test(x.code)) return x.code;
+    if (typeof x.code === "string" && /^[0-9A-Z]{5}$/.test(x.code)) return { code: x.code, constraint: typeof x.constraint === "string" ? x.constraint : undefined };
     x = x.cause as typeof x;
   }
-  return undefined;
+  return {};
 }
 
 async function ready<T>(f: () => Promise<T>): Promise<T> {
   try {
     return await f();
   } catch (e) {
-    if (["42P01", "42703"].includes(pgCode(e) ?? "")) throw new AttachNotReady();
+    const { code, constraint } = pgError(e);
+    if (code === "42P01" || code === "42703") throw new AttachNotReady();
+    // (a file on a database before 0049: its checks name pictures' and videos' kinds and extensions only)
+    if (code === "23514" && (constraint === "chief_attachments_kind" || constraint === "chief_attachments_ext")) throw new FilesNotReady();
     throw e;
   }
 }
@@ -56,8 +72,8 @@ export type Attachment = {
   byName: string | null;
   byAdmin: boolean | null;
   label: string;
-  kind: MediaKind | null;
-  mime: MediaMime | null;
+  kind: AttachKind | null;
+  mime: AttachMime | null;
   ext: string | null;
   size: number;
   sha256: string | null;
@@ -85,8 +101,8 @@ type Row = {
   by_name: string | null;
   by_admin: boolean | null;
   label: string;
-  kind: MediaKind | null;
-  mime: MediaMime | null;
+  kind: AttachKind | null;
+  mime: AttachMime | null;
   ext: string | null;
   size: string | number;
   sha256: string | null;
@@ -144,6 +160,20 @@ export const attachmentView = (a: Attachment): AttachmentView => ({
   durationMs: a.durationMs,
   state: a.state === "ready" ? "ready" : "removed",
 });
+
+/**
+ * Whether this database takes files that are no picture or video (migration 0049): its check on the kind names 'file'
+ * (or there is none). AttachNotReady before 0048.
+ */
+export async function filesReady(db: Db): Promise<boolean> {
+  return ready(async () => {
+    const [r] = await rows<{ def: string }>(
+      db,
+      sql`select pg_get_constraintdef(c.oid) as def from pg_constraint c where c.conrelid = 'chief_attachments'::regclass and c.conname = 'chief_attachments_kind'`,
+    );
+    return !r || r.def.includes("'file'");
+  });
+}
 
 // ─── The chief's, with its message ──────────────────────────────────────────
 

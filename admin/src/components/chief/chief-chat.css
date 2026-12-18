@@ -496,6 +496,35 @@
   @apply flex aspect-video w-full max-w-60 flex-col items-center justify-center gap-1 rounded-xl border border-dashed bg-muted/40 p-3 text-center text-xs text-muted-foreground [&_svg]:size-5;
 }
 
+/* a file that is no picture or video: a chip (icon, label, size, Download); never its bytes on the page */
+.chf-att-file {
+  @apply flex w-full max-w-xs min-w-0 items-center gap-2 rounded-xl border bg-background py-1.5 pr-1.5 pl-2.5;
+}
+
+.chf-att-file[data-state="removed"] {
+  @apply border-dashed bg-muted/40 text-muted-foreground;
+}
+
+.chf-att-file-icon {
+  @apply size-5 shrink-0 text-muted-foreground;
+}
+
+.chf-att-file-text {
+  @apply flex min-w-0 flex-1 flex-col;
+}
+
+.chf-att-file-name {
+  @apply truncate text-xs font-medium;
+}
+
+.chf-att-file-text .chf-att-size {
+  @apply text-[11px] text-muted-foreground;
+}
+
+.chf-att-dl {
+  @apply inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-xs text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5;
+}
+
 /* the lightbox: a native modal dialog over the page; the page under it doesn't scroll along */
 .chf-lightbox {
   @apply m-auto h-dvh max-h-none w-dvw max-w-none bg-black/90 p-0 text-white;
@@ -753,7 +782,7 @@
 }
 
 .chf-tray-file {
-  @apply inline-flex items-center justify-center bg-muted text-xs text-muted-foreground;
+  @apply inline-flex items-center justify-center bg-muted text-xs text-muted-foreground [&_svg]:size-4;
 }
 
 .chf-tray-text {

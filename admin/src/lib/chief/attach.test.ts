@@ -1,7 +1,8 @@
 // The attachments' disk, sweeper and API (attach-disk.ts, attach-sweep.ts, attach-api.ts), on a store of their own in a
 // temporary folder and records in memory: the CLI's copy taken at attach time (the original deleted after still
 // serves), refusals leaving nothing behind, paths only ever made from ids, a person's upload in parts, who may read
-// what, Range, the headers, and the sweeper. The SQL is attach-store.test.ts's.
+// what, Range, the headers, files that are no picture or video (kept .bin, only ever downloaded), and the sweeper.
+// The SQL is attach-store.test.ts's.
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -11,9 +12,9 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import type { Viewer } from "./api";
 import { attachApi, attachmentHeaders, type AttachApiStore } from "./attach-api";
-import { ATTACH_LIMITS, newAttachmentId, type Evictable } from "./attach-core";
+import { ATTACH_LIMITS, FILE_MIME, newAttachmentId, type Evictable } from "./attach-core";
 import { AttachRefusal, attachRootOf, copyIn, ensureStore, probe, removeFiles, storedPath, type StoredFile } from "./attach-disk";
-import { HTML_AS_PNG, jpeg, mp4, png, SVG_AS_PNG, webm } from "./attach-samples";
+import { HEIC, HTML_AS_PNG, jpeg, mp4, png, SVG_AS_PNG, webm } from "./attach-samples";
 import type { Attachment } from "./attach-store";
 import { EVICTED_WHY, makeRoom, sweepAttachments, type RoomStore } from "./attach-sweep";
 
@@ -91,16 +92,43 @@ describe("the CLI's copy (copyIn)", () => {
     assert.deepEqual([w.mime, w.width, w.height, w.durationMs], ["video/webm", 640, 360, 4500]);
   });
 
-  it("refuses HTML or SVG named .png, the empty, a folder, a missing file: nothing left in the store", async () => {
+  it("refuses the empty, a folder, a missing file: nothing left in the store", async () => {
     const root = await freshRoot();
     const refused = async (src: string, status: number, words: RegExp) => {
       await assert.rejects(copyIn(root, src, { free: plenty }), (e: unknown) => e instanceof AttachRefusal && e.status === status && words.test(e.message));
     };
-    await refused(await writeSrc("fake.png", HTML_AS_PNG), 415, /HTML/);
-    await refused(await writeSrc("evil.png", SVG_AS_PNG), 415, /SVG can carry script/);
     await refused(await writeSrc("empty.png", new Uint8Array(0)), 400, /empty/);
     await refused(tmp, 400, /isn't a file/);
     await refused(path.join(tmp, "nope.png"), 404, /no file/);
+    assert.deepEqual(await fs.readdir(root), []);
+  });
+
+  it("anything not a picture or a video is a file: HTML or SVG named .png, a PDF, a script; kept .bin, never under its name", async () => {
+    const root = await freshRoot();
+    const cases = [
+      ["fake.png", HTML_AS_PNG, /HTML/],
+      ["evil.png", SVG_AS_PNG, /SVG picture, which can carry script, is never shown/],
+      ["IMG_0001.heic", HEIC, /HEIC/],
+      ["invoice.pdf", new TextEncoder().encode("%PDF-1.7\n1 0 obj\n"), null],
+      ["run.sh", new TextEncoder().encode("#!/bin/sh\nrm -rf ~\n"), null],
+    ] as const;
+    for (const [name, bytes, note] of cases) {
+      const f = await copyIn(root, await writeSrc(name, bytes), { free: plenty });
+      assert.deepEqual([f.kind, f.mime, f.ext, f.label, f.width, f.height, f.durationMs], ["file", FILE_MIME, "bin", name, null, null, null], name);
+      assert.equal(f.path, storedPath(root, f.id, "bin"));
+      assert.equal((await fs.stat(f.path)).mode & 0o777, 0o600);
+      assert.equal(f.sha256, sha(bytes));
+      if (note) assert.match(f.note ?? "", note);
+      else assert.equal(f.note, null);
+    }
+    assert.ok((await fs.readdir(root)).every((n) => n.endsWith(".bin")), "never the sender's extension");
+  });
+
+  it("a file over 200 MiB is refused after the copy (a video may be 500 MiB), and the copy removed", async () => {
+    const root = await freshRoot();
+    const src = await writeSrc("dump.tar", new TextEncoder().encode("not a picture"));
+    await fs.truncate(src, ATTACH_LIMITS.fileBytes + 1);
+    await assert.rejects(copyIn(root, src, { free: plenty }), (e: unknown) => e instanceof AttachRefusal && e.status === 413 && /200 MiB/.test(e.message));
     assert.deepEqual(await fs.readdir(root), []);
   });
 
@@ -284,6 +312,10 @@ class FakeStore implements AttachApiStore {
   async makeRoom() {
     return this.room;
   }
+  files = true;
+  async filesReady() {
+    return this.files;
+  }
   /** a chief's attachment, copied in by the CLI */
   chief(f: StoredFile, messageId: number): Attachment {
     const a: Attachment = { ...this.blank(f.id), messageId, origin: "chief", label: f.label, kind: f.kind, mime: f.mime, ext: f.ext, size: f.size, sha256: f.sha256, width: f.width, height: f.height, state: "ready" };
@@ -358,17 +390,51 @@ describe("the attachments' API", () => {
     assert.deepEqual(await fs.readdir(root), [`${r.id}.mp4`]);
   });
 
-  it("refuses HTML or SVG named .png at its first part: the upload dropped, its bytes gone", async () => {
-    for (const [name, bytes, words] of [
-      ["fake.png", HTML_AS_PNG, /HTML/],
-      ["evil.png", SVG_AS_PNG, /SVG can carry script/],
+  it("HTML or SVG named .png is kept as a file at its first part and served only as a download, whatever ?download says", async () => {
+    for (const [name, bytes, saved] of [
+      ["fake.png", HTML_AS_PNG, "fake.png"],
+      ["evil.png", SVG_AS_PNG, "evil.png"],
+      ["page.html", HTML_AS_PNG, "page.html"],
     ] as const) {
       const r = await upload(PAUL, name, bytes);
-      assert.equal(r.status, 415);
-      assert.match(r.error ?? "", words);
-      assert.equal(store.rows.get(r.id!)!.state, "removed");
+      assert.equal(r.status, 200, r.error);
+      assert.deepEqual([r.attachment?.mime, r.attachment?.width], [FILE_MIME, null]);
+      const a = store.rows.get(r.id!)!;
+      assert.deepEqual([a.kind, a.mime, a.ext, a.label], ["file", FILE_MIME, "bin", name]);
+      assert.ok(await fs.stat(storedPath(root, r.id!, "bin")));
+      a.messageId = 40;
+      for (const url of [`${B}/${r.id}`, `${B}/${r.id}?download=0`, `${B}/${r.id}?download=1`]) {
+        const res = await api.serve(req(url, IOANA), r.id!);
+        assert.equal(res.status, 200);
+        const h = res.headers;
+        assert.equal(h.get("content-type"), "application/octet-stream", url);
+        assert.equal(h.get("content-disposition"), `attachment; filename="${saved}"`, url);
+        assert.equal(h.get("x-content-type-options"), "nosniff");
+        assert.equal(h.get("content-security-policy"), "default-src 'none'; sandbox");
+        assert.equal(h.get("cross-origin-resource-policy"), "same-origin");
+        assert.deepEqual(new Uint8Array(await res.arrayBuffer()), bytes);
+      }
     }
-    assert.deepEqual(await fs.readdir(root), []);
+    assert.ok((await fs.readdir(root)).every((n) => n.endsWith(".bin")));
+  });
+
+  it("a file's limit is said at its first part (200 MiB); a database before migration 0049 refuses it there, pictures still go", async () => {
+    const pdf = new TextEncoder().encode("%PDF-1.7\n");
+    const r = await api.create(req(B, PAUL, { method: "POST", body: JSON.stringify({ name: "big.pdf", size: ATTACH_LIMITS.fileBytes + 1 }) }));
+    assert.equal(r.status, 201, "announced under 500 MiB: its kind isn't known yet");
+    const { id } = (await r.json()) as { id: string };
+    const p0 = await api.part(req(`${B}/${id}/parts/0`, PAUL, { method: "PUT", body: new Uint8Array(PART).fill(0x41).map((x, i) => pdf[i] ?? x) }), id, "0");
+    assert.equal(p0.status, 413);
+    assert.match(((await p0.json()) as { error: string }).error, /a file \(not a picture or a video\) is 200 MiB at most/);
+    assert.equal(store.rows.get(id)!.state, "removed");
+    store.files = false;
+    const no = await upload(IOANA, "notes.txt", new TextEncoder().encode("hello"));
+    assert.equal(no.status, 415);
+    assert.match(no.error ?? "", /migration 0049.*Pictures and videos work/);
+    assert.equal(store.rows.get(no.id!)!.state, "removed");
+    const yes = await upload(IOANA, "shot.png", png(10, 10));
+    assert.equal(yes.status, 200, yes.error);
+    assert.deepEqual(await fs.readdir(root), [`${yes.id}.png`]);
   });
 
   it("the limits: a picture over 25 MiB refused at its first part, a file over 500 MiB at once, parts of their exact length", async () => {
@@ -494,5 +560,31 @@ describe("the attachments' API", () => {
     const h = attachmentHeaders({ publicId: "ca_aaaaaaaaaaaaaaaaaaaa", label: "x.html", sha256: null, mime: "image/png" }, true);
     assert.equal(h["content-type"], "image/png");
     assert.equal(h["content-disposition"], 'attachment; filename="x.png"');
+  });
+
+  it("a file's headers: always octet-stream and attachment under its label made safe, never inline, download or not", () => {
+    for (const download of [false, true]) {
+      const h = attachmentHeaders({ publicId: "ca_aaaaaaaaaaaaaaaaaaaa", label: 'report "final".html', sha256: "b".repeat(64), mime: FILE_MIME }, download);
+      assert.equal(h["content-type"], "application/octet-stream");
+      assert.equal(h["content-disposition"], 'attachment; filename="report-final.html"');
+      assert.equal(h["x-content-type-options"], "nosniff");
+      assert.equal(h["content-security-policy"], "default-src 'none'; sandbox");
+      assert.equal(h.etag, `"${"b".repeat(64)}"`);
+    }
+  });
+
+  it("a record that doesn't hold together is never served (a file recorded as a picture, a picture as a file)", async () => {
+    const f = await copyIn(root, await writeSrc("page.png", HTML_AS_PNG), { free: plenty });
+    const a = store.chief(f, 7);
+    for (const lie of [{ kind: "image", mime: FILE_MIME, ext: "bin" }, { kind: "file", mime: "text/html", ext: "bin" }, { kind: "file", mime: "image/png", ext: "bin" }] as const) {
+      Object.assign(a, lie);
+      assert.equal((await api.serve(req(`${B}/${f.id}`, PAUL), f.id)).status, 404, JSON.stringify(lie));
+      assert.equal(a.state, "ready", "refused by its record: nothing looked up on disk");
+    }
+    Object.assign(a, { kind: "file", mime: FILE_MIME, ext: "bin" });
+    const ok = await api.serve(req(`${B}/${f.id}`, PAUL, { headers: { range: "bytes=0-9" } }), f.id);
+    assert.equal(ok.status, 206, "a download resumes by range");
+    assert.equal(ok.headers.get("content-type"), "application/octet-stream");
+    assert.match(ok.headers.get("content-disposition") ?? "", /^attachment; filename="page\.png"$/);
   });
 });

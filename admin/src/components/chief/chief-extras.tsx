@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronRight, ImageIcon, Send, Users } from "lucide-react";
+import { ChevronDown, ChevronRight, Paperclip, Send, Users } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
@@ -235,7 +235,8 @@ type BarProps = {
  * thread open ("to:" says which, and switches), Enter sends, Shift+Enter a new line. When that stream isn't on screen, a
  * strip above it shows the last exchange there (your last message, where it is with the chief, and the chief's answer
  * after it), so an answer is seen without changing view. Beside it, the chief's state: whether to expect an answer.
- * Pictures and videos pasted, picked (the paperclip) or dropped on it go with the message as attachments (attachments.tsx).
+ * Files pasted, picked (the paperclip) or dropped on it go with the message as attachments (attachments.tsx): pictures
+ * and videos shown, any other file a chip to download.
  * The microphone dictates into the box (chat-dictation.tsx): words at the caret, never sent by themselves; sending
  * while it listens keeps the words heard so far and stops it. The two don't touch: an attachment added or removed
  * leaves dictation on and its words where they were. In the row: "to:", the paperclip, the box, the microphone, Send.
@@ -377,7 +378,7 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
           </span>
         )}
         <span className="chf-bar-hint">
-          <ImageIcon aria-hidden /> Enter sends, Shift+Enter a new line; paste, drop or attach pictures and videos{speech.supported && !speech.unsupported ? `; ${DICTATE_KEYS} dictates` : ""}. {problem ? "Kept until the chief can be told." : "The chief is told a message waits, never its words."}
+          <Paperclip aria-hidden /> Enter sends, Shift+Enter a new line; paste, drop or attach files{speech.supported && !speech.unsupported ? `; ${DICTATE_KEYS} dictates` : ""}. {problem ? "Kept until the chief can be told." : "The chief is told a message waits, never its words."}
         </span>
       </p>
     </div>
