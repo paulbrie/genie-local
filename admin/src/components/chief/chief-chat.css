@@ -27,12 +27,179 @@
   @apply hidden sm:inline;
 }
 
+/* (--chf-btn-ground: what a mark's clock badge is cut out of, the button's own ground as it changes) */
 .chf-team-btn {
-  @apply inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground [&_svg]:size-3.5;
+  @apply inline-flex h-6 items-center gap-1.5 rounded-full border bg-background px-2 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground [&>svg]:size-3.5;
+  --chf-btn-ground: var(--background);
+}
+
+.chf-team-btn:hover,
+.chf-team-btn[aria-expanded="true"] {
+  --chf-btn-ground: var(--accent);
 }
 
 .chf-team-btn[data-unknown] {
   @apply border-dashed;
+}
+
+/* on a phone, a little tighter, so the roll call stays on the title's line */
+.chf-team-btn[data-compact] {
+  @apply gap-1 px-1.5;
+}
+
+.chf-team-btn[data-compact] .chf-tm-grp {
+  @apply gap-1;
+}
+
+/*
+ * The roll call (the owner's pick, P1 of the team-icons prototype): one mark per member at work, staff circles and
+ * advisor hexagons filled with the model's colour as the Agents overlay draws them (its FAMILY: `to` on light, `glow`
+ * on dark, set on each mark as --mk-l and --mk-d; slate for a model not known). Running: full, breathing (opacity and
+ * transform only, each a little apart); quiet: dimmed, a small amber clock at its foot; waiting: hollow; failed in the
+ * last 30 min: red with a cross, after a divider. One row of 11 px marks up to 8 (5 on a phone), then two rows of 8 px
+ * (8 columns, 4 on a phone), then "+N" (on a phone the last column fades). Under reduced motion nothing moves: shape
+ * and opacity say it all.
+ */
+.chf-tm-grp {
+  @apply inline-flex items-center gap-[5px];
+}
+
+.chf-tm-grid {
+  @apply grid shrink-0 gap-x-[3px] gap-y-[2px];
+  --s: 11px;
+  grid-template-columns: repeat(var(--cols), var(--s));
+  grid-auto-rows: var(--s);
+}
+
+.chf-tm-grid[data-small] {
+  @apply gap-x-[2px];
+  --s: 8px;
+}
+
+/* (a phone's overflow: the last column fades, the number says the rest) */
+.chf-tm-grid[data-fade] {
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--s) * 2), transparent);
+}
+
+.chf-mark {
+  @apply block;
+  --mk: var(--mk-l);
+  width: var(--s);
+  height: var(--s);
+}
+
+.chf-mark:is(.dark *) {
+  --mk: var(--mk-d);
+}
+
+.chf-mark > svg {
+  @apply block size-full overflow-visible;
+}
+
+.chf-mark-fill {
+  fill: var(--mk);
+}
+
+.chf-mark-ring {
+  fill: none;
+  stroke: var(--mk);
+  stroke-width: 1.6;
+}
+
+.chf-mark-shine {
+  @apply fill-white opacity-40;
+}
+
+.chf-mark-fail {
+  @apply fill-red-600 dark:fill-red-400;
+}
+
+.chf-mark-cross {
+  @apply stroke-white dark:stroke-background;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.chf-mark[data-state="quiet"] .chf-mark-body {
+  @apply opacity-40;
+}
+
+.chf-mark-clock {
+  @apply fill-amber-600 dark:fill-amber-400;
+  stroke: var(--chf-btn-ground);
+  stroke-width: 1.2;
+}
+
+.chf-mark-hands {
+  @apply fill-none stroke-white dark:stroke-background;
+  stroke-width: 0.95;
+  stroke-linecap: round;
+}
+
+/* none of a kind: one faint outline, the number beside it says 0 */
+.chf-tm-empty {
+  @apply size-[11px] shrink-0 overflow-visible text-muted-foreground opacity-70;
+}
+
+.chf-tm-n {
+  @apply inline-flex items-baseline tabular-nums;
+}
+
+.chf-tm-n b {
+  @apply text-foreground;
+  font-weight: 650;
+}
+
+.chf-tm-n[data-failed],
+.chf-tm-n[data-failed] b {
+  @apply text-red-700 dark:text-red-400;
+}
+
+.chf-tm-more {
+  @apply text-[10px] leading-none font-medium tabular-nums;
+}
+
+.chf-tm-dot {
+  @apply opacity-60;
+}
+
+.chf-tm-sep {
+  @apply h-3.5 w-px shrink-0 bg-border;
+}
+
+/* a mark's tooltip: the name, then its role, model, state and since when */
+.chf-tm-tip {
+  @apply flex flex-col gap-0.5;
+}
+
+.chf-tm-tip b {
+  @apply font-semibold;
+}
+
+@keyframes chf-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.5;
+    transform: scale(0.8);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chf-mark[data-state="running"] {
+    animation: chf-breathe 2.4s ease-in-out infinite;
+    animation-delay: calc(var(--i, 0) * -0.37s);
+  }
+}
+
+@media (forced-colors: active) {
+  .chf-mark {
+    forced-color-adjust: none;
+    --mk: CanvasText;
+  }
 }
 
 .chf-team {
@@ -399,6 +566,42 @@
 
 .chf-pill-sm {
   @apply h-4 px-1.5 text-[10px];
+}
+
+/*
+ * A thread at work (workingNow): a 10 px ring before the pill's words, a quarter arc in the pill's ink over a 25% track,
+ * turning once in 1.6 s (the Agents overlay's team-spin), transform only, so nothing is laid out again while it turns.
+ * The owner's pick of six (proposal 1). Still under reduced motion: the arc stays, so a working pill still reads apart
+ * from the others. At the row's right, amber, a ring: never the blue "new" dot at its left.
+ */
+.chf-spin {
+  @apply -ml-0.5 mr-1 size-2.5 flex-none rounded-full;
+  border: 1.5px solid color-mix(in oklab, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  transform: rotate(45deg);
+}
+
+@keyframes chf-spin {
+  from {
+    transform: rotate(45deg);
+  }
+  to {
+    transform: rotate(405deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chf-spin {
+    animation: chf-spin 1.6s linear infinite;
+  }
+}
+
+@media (forced-colors: active) {
+  .chf-spin {
+    forced-color-adjust: none;
+    border-color: GrayText;
+    border-top-color: CanvasText;
+  }
 }
 
 /* the chief's card in the main chat pointing into a thread */

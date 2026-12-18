@@ -344,6 +344,16 @@ describe("chief chat api: what the page gets", () => {
     assert.equal(page.chief.problem, null);
   });
 
+  it("a pointer card and a message's threads carry their staff live, for the working spinner", async () => {
+    await api().post(req("/api/chief/chat", "POST", { thread: null, body: "battles, please" }));
+    store.threads[1].fromMessageId = 1;
+    store.messages.push({ ...store.messages[0], id: 2, author: "chief", kind: "pointer", body: "", bySubject: null, byUserId: null, byName: null, byAdmin: null, refThreadId: 2 });
+    const page = (await (await api().page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;
+    const [asked, card] = page.main.messages;
+    assert.deepEqual(asked.threads, [{ id: 2, title: "Battles", view: "working", liveWorkers: 1 }]);
+    assert.deepEqual([card.refThread?.view, card.refThread?.liveWorkers], ["working", 1]);
+  });
+
   it("marks a thread seen for the person who asks", async () => {
     viewer = IOANA;
     assert.equal((await api().seen(req("/api/chief/chat/seen", "POST", { thread: 1 }))).status, 200);

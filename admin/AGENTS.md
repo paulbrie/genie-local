@@ -1356,8 +1356,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   with a fake recognizer only; real speech not yet. A server-side transcription (MediaRecorder, then a speech-to-text
   call) would cover Firefox for Android and iOS's other browsers and keep audio off the browser vendors, at a cost.
 - **The team at a glance** (`GET /api/chief/team`, `team-core.ts` pure and tested, the button and panel in
-  `chief-extras.tsx`): "3 staff · 1 advisor active" in the header (on a phone too), opening a panel: name, what it's
-  doing, since when, its state, the ones ended in the last 30 minutes after. Sources: the agent-team reader the
+  `chief-extras.tsx`): a roll call and "3 staff · 1 advisor" in the header (below; on a phone too), opening a panel:
+  name, what it's doing, since when, its state, the ones ended in the last 30 minutes after. Sources: the agent-team
+  reader the
   sidebar's Chief of Staff group and the Agents overlay use (`getTeam` on the chief's session, `sessionOfTerminal`,
   kept 10 s, never a terminal's screen) and the threads' staff live or changed in the last hour (`teamWorkers`). A
   thread's staffer reported with `--agent <id>` is that sub-agent, one entry (the thread's name and note on it);
@@ -1366,6 +1367,41 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   and every thread staffer, is staff): reliable for Claude sub-agents, blind to an advisor run another way unless it is
   reported. Active: running, quiet (mid-task, nothing written for 5 minutes) or waiting. No chief terminal, or its
   session not found: "team unknown", never 0.
+- **The header's button is a roll call** (the owner: "could we have some icons here? it's hard to 'proportionally'
+  visualize what's happening on the server"; P1 of five on the team-icons prototype): one mark per active member,
+  staff circles and advisor hexagons filled with the model's colour exactly as the Agents overlay draws them (its
+  `FAMILY`, exported: `to` on light, `glow` on dark; its slate for a model not known, as a thread's staffer reported
+  without `--agent` is), then the counts in words with bold numbers ("3 staff · 0 advisors"). Running: full,
+  breathing (opacity and transform, 2.4 s, each a little apart); quiet: dimmed, a small amber clock at its foot;
+  waiting: hollow; failed in the last 30 minutes: red with a cross, after a divider, "1 failed" in red. Finished and
+  stopped ones aren't drawn (the panel has them). None of a kind: one faint outline (a circle, a hexagon) and "0".
+  Within a kind: running, then waiting, then quiet, the longest at it first, so a newcomer joins at the end. One row
+  of 11 px marks up to 8, two rows of 8 px (8 columns, the same height) up to 16, then "+N". On a phone (under 640 px)
+  the words go and the numbers stay, one row up to 5, then two rows of 4 columns whose last fades (the prototype's
+  phone form: the number says the rest; a "+N" there pushed the header to three lines with a failure shown), a little
+  tighter, no divider: the header keeps its two lines. The button's name is the sentence (`teamLabel`: "3 staff, 0
+  advisors active", ", 1 failed in the last 30 minutes"); the marks are `aria-hidden`, each with the shared tooltip
+  (never `title`, the button has none any more): its name, then "staff · Opus · running for 14 min", "quiet: nothing
+  written for 5 min or more, started 20 min ago", "waiting, started 40 min ago · T-4", "failed 12 min ago"
+  (`markTip`). A click still opens the panel; "team unknown" is the dashed button with a dashed "?", unchanged in
+  meaning. Pure and tested: `teamMarks` (order, kinds, families, folding, "+N", the failed group, none for an unknown
+  team), `markFamily`, `teamLabel`, `markTip` in `team-core.ts`. CSS only (`.chf-tm-*`, `.chf-mark` in
+  `chief-chat.css`): nothing re-renders while they breathe; under `prefers-reduced-motion: reduce` nothing moves, shape
+  and opacity say the state. No new data. What the team data can't tell: how long a quiet one has been quiet (a member
+  has its start, not its last activity: agent-team's `lastAt` isn't passed through), "waiting" for a Claude sub-agent
+  (only a thread's reported staffer waits), the model of a staffer reported in a thread without `--agent`, how much
+  work rather than how many (no tokens or tool calls per member), and an advisor run another way unless reported.
+- **A thread at work turns a small ring** (the owner: "could we have slightly animate icon showing working?", his pick
+  of six, proposal 1): in its amber pill, before the words, a 10 px ring (a quarter arc in the pill's ink over a 25%
+  track) turning once in 1.6 s, the Agents overlay's spin, transform only, `aria-hidden` (the words, the rail's
+  "Working" heading, say the state); at the row's right, amber, a ring: never the blue "new" dot at its left. Wherever
+  the page shows a thread: its rail row ("◌ 14 min"), the open thread's header ("◌ working"), pointer cards and a
+  message's thread links in the chat. Only a thread really at work (`workingNow` in `chat-core.ts`, tested): working
+  with staff running or waiting in it (`liveWorkers`); never needs you, done or closed, and not a thread set working
+  with nobody reported live in it (its pill says "working" with no ring). `ThreadLink` (pointer cards, a message's
+  threads) carries `liveWorkers` for it, additive. Under reduced motion the ring stands still with its arc, so a
+  working pill still reads apart; in forced colours it is drawn in system colours. The pill is 12 px wider while it
+  has the ring; nothing moves while it turns.
 - **Tickets of the starred projects** (`GET /api/chief/tickets`, `tickets.ts`, grouping, stale rule, ages and counts in
   `tickets-core.ts`, tested in `tickets-core.test.ts`; the owner's pick of three designs, "A: compact rows under each
   project"): the viewer's own stars (`project_stars`), every project not archived with its tickets not done (tasks have

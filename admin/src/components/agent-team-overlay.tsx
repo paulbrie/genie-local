@@ -33,7 +33,8 @@ type TeamAnswer = {
   terminal?: { name: string; session: string | null; hasAgents: boolean };
 };
 
-const FAMILY: Record<ModelFamily, { label: string; from: string; to: string; glow: string }> = {
+/** The model families' colours; the Chief of Staff page's roll call takes them too (`to` on light, `glow` on dark). */
+export const FAMILY: Record<ModelFamily, { label: string; from: string; to: string; glow: string }> = {
   fable: { label: "Fable", from: "#e9d5ff", to: "#7c3aed", glow: "#c084fc" },
   opus: { label: "Opus", from: "#fed7aa", to: "#ea580c", glow: "#fb923c" },
   sonnet: { label: "Sonnet", from: "#bae6fd", to: "#0284c7", glow: "#38bdf8" },

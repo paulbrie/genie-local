@@ -156,6 +156,15 @@ export function changedSinceSeen(changedAt: Date, seenAt: Date | null, closedAt:
   return changedAt.getTime() > seenAt.getTime();
 }
 
+/**
+ * Whether the page draws a thread as at work (the spinner in its pill): working, with staff running or waiting on it.
+ * Never needs you, done or closed; nor a thread set working with no staffer reported live in it (nothing says anyone
+ * is on it; its pill says "working" without the spinner). `liveWorkers` absent (an older server's answer): no.
+ */
+export function workingNow(t: { view: ThreadView; liveWorkers?: number }): boolean {
+  return t.view === "working" && (t.liveWorkers ?? 0) > 0;
+}
+
 /** The rail's groups: needs you, working, done (closed ones too, the latest first). */
 export function railGroup(v: ThreadView): "needs_you" | "working" | "done" {
   return v === "needs_you" ? "needs_you" : v === "working" ? "working" : "done";

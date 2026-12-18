@@ -276,7 +276,7 @@ function RailItem({ t, current, onOpen }: { t: ThreadSummary; current: boolean; 
           </span>
         )}
       </span>
-      <ThreadPill view={t.view} text={t.badge} />
+      <ThreadPill view={t.view} text={t.badge} liveWorkers={t.liveWorkers} />
     </button>
   );
 }
@@ -491,7 +491,7 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
         <div className="chf-thread-titles">
           <h2 className="chf-thread-title">{t.title}</h2>
           <div className="chf-thread-meta">
-            <ThreadPill view={t.view} />
+            <ThreadPill view={t.view} liveWorkers={t.liveWorkers} />
             <span className="chf-mono">T-{t.id}</span>
             {t.projectTag && t.project && t.projectTag.known && (
               <Link className="chf-ptag chf-ptag-link" data-known="" href={`/projects/${encodeURIComponent(t.project)}`}>

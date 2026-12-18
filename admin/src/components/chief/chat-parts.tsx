@@ -7,7 +7,7 @@ import { Wisp } from "@/components/brand/wisp";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { MessageView, ProjectTagView, ThreadLink } from "@/lib/chief/chat-api";
-import { THREAD_LABEL, type MessageDelivery, type ThreadView } from "@/lib/chief/chat-core";
+import { THREAD_LABEL, workingNow, type MessageDelivery, type ThreadView } from "@/lib/chief/chat-core";
 import { BASE_PATH } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 
@@ -18,13 +18,22 @@ import "./chief-chat.css";
 
 const VIEW_TONE: Record<ThreadView, string> = { needs_you: "need", working: "work", done: "done", closed: "idle" };
 
-/** A thread's state as a pill: needs you (red), working (amber), done (green), closed (grey). */
-export function ThreadPill({ view, text }: { view: ThreadView; text?: string }) {
+/**
+ * A thread's state as a pill: needs you (red), working (amber), done (green), closed (grey). A thread at work (working
+ * with staff live in it, workingNow) has a small ring turning before its words: decorative, the words say the state.
+ */
+export function ThreadPill({ view, text, liveWorkers }: { view: ThreadView; text?: string; liveWorkers?: number }) {
   return (
     <span className="chf-pill" data-tone={VIEW_TONE[view]}>
+      {workingNow({ view, liveWorkers }) && <WorkingSpin />}
       {text ?? THREAD_LABEL[view]}
     </span>
   );
+}
+
+/** The working ring: a quarter arc in the pill's ink over a faint track, turning once in 1.6 s (still when motion is reduced). */
+export function WorkingSpin() {
+  return <span className="chf-spin" aria-hidden />;
 }
 
 /** Where a person's message is with the chief, in words. */
@@ -61,7 +70,7 @@ export function ProjectTag({ tag }: { tag: ProjectTagView }) {
 export function PointerCard({ t, at, onOpen }: { t: ThreadLink & { line: string; badge: string; projectTag?: ProjectTagView | null }; at: string; onOpen: (id: number) => void }) {
   return (
     <button type="button" className="chf-pointer" onClick={() => onOpen(t.id)} title={`Thread T-${t.id}, opened ${formatDateTime(at)}`}>
-      <ThreadPill view={t.view} />
+      <ThreadPill view={t.view} liveWorkers={t.liveWorkers} />
       <span className="chf-pointer-text">
         <strong>{t.title}</strong>
         {t.projectTag && (
@@ -174,7 +183,7 @@ export function MessageItem({ m, chiefProblem, onOpenThread, onSplit, follows = 
         <div className="chf-msg-threads">
           {m.threads.map((t) => (
             <button key={t.id} type="button" className="chf-msg-thread" onClick={() => onOpenThread(t.id)}>
-              <span aria-hidden>→</span> T-{t.id} {t.title} <ThreadPill view={t.view} />
+              <span aria-hidden>→</span> T-{t.id} {t.title} <ThreadPill view={t.view} liveWorkers={t.liveWorkers} />
             </button>
           ))}
         </div>

@@ -98,7 +98,8 @@ export type TicketsData = { starred: number; projects: TicketProject[]; now: str
 
 // ─── What the page gets ─────────────────────────────────────────────────────
 
-export type ThreadLink = { id: number; title: string; view: ThreadView };
+/** A thread named elsewhere (a pointer card, a message's threads); `liveWorkers` for the working spinner (workingNow). */
+export type ThreadLink = { id: number; title: string; view: ThreadView; liveWorkers: number };
 
 /** A thread's project as the page tags it (see projectTag), or null. */
 export type ProjectTagView = { slug: string; label: string; known: boolean };
@@ -227,7 +228,12 @@ const tagOf = (project: string | null, known: ReadonlyMap<string, string | null>
   return t && project ? { slug: project, ...t } : null;
 };
 
-const link = (f: ThreadFacts): ThreadLink => ({ id: f.id, title: f.title, view: threadView({ state: f.state, closedAt: f.closedAt, waitingDecisions: f.waitingDecisions }) });
+const link = (f: ThreadFacts): ThreadLink => ({
+  id: f.id,
+  title: f.title,
+  view: threadView({ state: f.state, closedAt: f.closedAt, waitingDecisions: f.waitingDecisions }),
+  liveWorkers: f.liveWorkers,
+});
 
 /** Messages as the page shows them, with the threads they point to or were made into, and the messages splits name. */
 async function messageViews(store: ChatApiStore, list: ChatMessage[], me: Viewer, now: Date): Promise<MessageView[]> {

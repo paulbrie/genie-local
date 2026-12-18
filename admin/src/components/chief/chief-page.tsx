@@ -65,6 +65,8 @@ export function ChiefPage() {
   const mobile = useIsMobile("(max-width: 1023px)");
   // (three panes from 1280 px: the main chat stays beside a thread)
   const wide = useIsMobile("(min-width: 1280px)");
+  // (a phone: the header's roll call keeps its numbers and drops its words, so the header keeps two lines)
+  const narrow = useIsMobile("(max-width: 639px)");
   const team = useTeam();
   const [teamOpen, setTeamOpen] = useState(false);
   const [tick, setTick] = useState(0);
@@ -173,7 +175,7 @@ export function ChiefPage() {
             {pill.text}
           </span>
         )}
-        <TeamButton team={team?.team ?? null} open={teamOpen} onToggle={() => setTeamOpen((v) => !v)} />
+        <TeamButton team={team?.team ?? null} now={team?.now ?? ""} compact={narrow} open={teamOpen} onToggle={() => setTeamOpen((v) => !v)} />
         <div className="chf-tabs" role="tablist" aria-label="Chief of Staff">
           {tabs.map((t) => (
             <button key={t.key} type="button" role="tab" className="chf-tab" aria-selected={current === t.key} onClick={() => go(t.key)}>

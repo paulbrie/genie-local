@@ -2,16 +2,16 @@
 
 import { ArrowRight, ChevronDown, ChevronRight, Crown, Paperclip, Send, Star, TriangleAlert, Users } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 
-import { openAgentTeam } from "@/components/agent-team-overlay";
+import { FAMILY, openAgentTeam } from "@/components/agent-team-overlay";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { attachmentsLine } from "@/lib/chief/attach-core";
 import type { ChatData, MessageView, TeamData, TicketsData } from "@/lib/chief/chat-api";
 import { CHAT_LIMITS, elapsed } from "@/lib/chief/chat-core";
 import { plainLine } from "@/lib/chief/light-text";
-import { teamLine, type TeamMember, type TeamView } from "@/lib/chief/team-core";
+import { markTip, teamLabel, teamLine, teamMarks, type MarkGroup, type TeamMark, type TeamMember, type TeamView } from "@/lib/chief/team-core";
 import { compactAge, countsLine, countsOf, emptyProjects, nothingOpen, ticketTotals, ticketWords, type TicketView } from "@/lib/chief/tickets-core";
 import { CHIEF_TITLE } from "@/lib/chief-of-staff";
 import { formatDateTime } from "@/lib/format";
@@ -62,14 +62,137 @@ export function useTeam() {
   return usePolled<TeamData>("/api/chief/team", 15_000).data;
 }
 
-/** "3 workers · 1 advisor active" in the header; opens the panel. "team unknown" when the chief's agents can't be read. */
-export function TeamButton({ team, open, onToggle }: { team: TeamView | null; open: boolean; onToggle: () => void }) {
-  const line = team ? teamLine(team) : "team…";
+/**
+ * The team at a glance in the header, as a roll call (the owner's pick): one mark per member at work, staff circles and
+ * advisor hexagons in the model's colour (the Agents overlay's), the counts beside them ("3 staff · 0 advisors"), the
+ * ones failed in the last 30 min after a divider. Its name is the sentence (teamLabel); the marks are decorative, each
+ * with the shared tooltip. On a phone (`compact`) the numbers stay and the words go. "team unknown" when the chief's
+ * agents can't be read, never 0. Opens the panel.
+ */
+export function TeamButton({ team, now, compact = false, open, onToggle }: { team: TeamView | null; now: string; compact?: boolean; open: boolean; onToggle: () => void }) {
+  if (!team) {
+    return (
+      <button type="button" className="chf-team-btn" onClick={onToggle} aria-expanded={open}>
+        <Users aria-hidden />
+        <span>team…</span>
+      </button>
+    );
+  }
+  const marks = teamMarks(team, compact);
+  // (the team's own answer says when it was read: its "now")
+  const t = Date.parse(now);
   return (
-    <button type="button" className="chf-team-btn" onClick={onToggle} aria-expanded={open} data-unknown={team && !team.known ? "" : undefined} title="The chief's staff and advisors">
-      <Users aria-hidden />
-      <span>{line}</span>
+    <button type="button" className="chf-team-btn" onClick={onToggle} aria-expanded={open} aria-label={teamLabel(team)} data-unknown={marks.known ? undefined : ""} data-compact={compact ? "" : undefined}>
+      {!marks.known ? (
+        <>
+          <svg className="chf-tm-empty" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray="1.6 1.6" aria-hidden>
+            <circle cx="6" cy="6" r="5" />
+            <text x="6" y="6.4" textAnchor="middle" dominantBaseline="central" fontSize="7" fontWeight="700" fill="currentColor" stroke="none">
+              ?
+            </text>
+          </svg>
+          <span>team unknown</span>
+        </>
+      ) : (
+        <>
+          <Roll group={marks.staff} kind="worker" word="staff" compact={compact} now={t} />
+          <span className="chf-tm-dot" aria-hidden>
+            ·
+          </span>
+          <Roll group={marks.advisors} kind="advisor" word={marks.advisors.count === 1 ? "advisor" : "advisors"} compact={compact} now={t} />
+          {marks.failed.count > 0 && (
+            <>
+              {!compact && <span className="chf-tm-sep" aria-hidden />}
+              <Roll group={marks.failed} kind="worker" word="failed" compact={compact} now={t} failed />
+            </>
+          )}
+        </>
+      )}
     </button>
+  );
+}
+
+// a hexagon's corners in the marks' 12 × 12 box (the overlay's advisor shape): full, as a ring, as the empty outline
+const HEX_FULL = "3.05,0.69 8.95,0.69 11.9,6 8.95,11.31 3.05,11.31 0.1,6";
+const HEX_RING = "3.45,1.41 8.55,1.41 11.1,6 8.55,10.59 3.45,10.59 0.9,6";
+const HEX_EMPTY = "3.35,1.23 8.65,1.23 11.3,6 8.65,10.77 3.35,10.77 0.7,6";
+
+/**
+ * One group of the roll call: its marks (or the empty outline), "+N" past what fits, its number and word. On a phone
+ * the last column fades instead of "+N" (the prototype's phone form: the number beside it says how many), so the
+ * header keeps its two lines.
+ */
+function Roll({ group, kind, word, compact, now, failed = false }: { group: MarkGroup; kind: "advisor" | "worker"; word: string; compact: boolean; now: number; failed?: boolean }) {
+  return (
+    <span className="chf-tm-grp">
+      {group.count ? (
+        <span className="chf-tm-grid" data-small={group.small ? "" : undefined} data-fade={compact && group.more ? "" : undefined} style={{ "--cols": group.cols } as CSSProperties} aria-hidden>
+          {group.marks.map((m, i) => (
+            <Mark key={m.key} m={m} i={i} now={now} />
+          ))}
+        </span>
+      ) : (
+        <svg className="chf-tm-empty" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" aria-hidden>
+          {kind === "advisor" ? <polygon points={HEX_EMPTY} /> : <circle cx="6" cy="6" r="4.8" />}
+        </svg>
+      )}
+      {group.more > 0 && !compact && (
+        <span className="chf-tm-more" aria-hidden>
+          +{group.more}
+        </span>
+      )}
+      <span className="chf-tm-n" data-failed={failed ? "" : undefined}>
+        <b>{group.count}</b>
+        {!compact && <>&nbsp;{word}</>}
+      </span>
+    </span>
+  );
+}
+
+/** One member's mark, with the shared tooltip: its name, role, model when known, state and since when. */
+function Mark({ m, i, now }: { m: TeamMark; i: number; now: number }) {
+  const f = FAMILY[m.family];
+  const hex = m.kind === "advisor";
+  const tip = markTip(m.member, now);
+  const full = (cls: string) => (hex ? <polygon className={cls} points={HEX_FULL} /> : <circle className={cls} cx="6" cy="6" r="5.2" />);
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="chf-mark" data-state={m.state} style={{ "--i": i, "--mk-l": f.to, "--mk-d": f.glow } as CSSProperties} />}>
+        <svg viewBox="0 0 12 12" aria-hidden>
+          <g className="chf-mark-body">
+            {m.state === "waiting" ? (
+              hex ? (
+                <polygon className="chf-mark-ring" points={HEX_RING} />
+              ) : (
+                <circle className="chf-mark-ring" cx="6" cy="6" r="4.45" />
+              )
+            ) : m.state === "failed" ? (
+              <>
+                {full("chf-mark-fail")}
+                <path className="chf-mark-cross" d="M4.1 4.1l3.8 3.8M7.9 4.1l-3.8 3.8" />
+              </>
+            ) : (
+              <>
+                {full("chf-mark-fill")}
+                <circle className="chf-mark-shine" cx="4.3" cy="4" r="1.45" />
+              </>
+            )}
+          </g>
+          {m.state === "quiet" && (
+            <>
+              <circle className="chf-mark-clock" cx="10.3" cy="10.3" r="3.5" />
+              <path className="chf-mark-hands" d="M10.3 8.7v1.75l1.15.7" />
+            </>
+          )}
+        </svg>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        <span className="chf-tm-tip">
+          <b>{plainLine(tip.name, 100)}</b>
+          <span>{tip.line}</span>
+        </span>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

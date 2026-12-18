@@ -17,6 +17,7 @@ import {
   threadBadge,
   threadTitleRefusal,
   threadView,
+  workingNow,
   type CloseFacts,
 } from "./chat-core";
 
@@ -174,6 +175,20 @@ describe("chief chat: what the page shows", () => {
     assert.equal(threadBadge({ view: "done", waitingDecisions: 0, liveWorkers: 0, lastOutcome: "pushed", startedLive: null }, T0), "pushed");
     assert.equal(threadBadge({ view: "closed", waitingDecisions: 0, liveWorkers: 0, lastOutcome: null, startedLive: null }, T0), "closed");
     assert.equal(elapsed(min(-3 * 24 * 60), T0), "3 days");
+  });
+
+  it("the working spinner: only a thread working with staff live in it", () => {
+    assert.equal(workingNow({ view: "working", liveWorkers: 2 }), true);
+    // (set working, nobody reported at it: the pill says "working", nothing turns)
+    assert.equal(workingNow({ view: "working", liveWorkers: 0 }), false);
+    // (staff still live, but it waits on a decision, it's done or closed: not "at work" as the page says it)
+    assert.equal(workingNow({ view: "needs_you", liveWorkers: 1 }), false);
+    assert.equal(workingNow({ view: "done", liveWorkers: 1 }), false);
+    assert.equal(workingNow({ view: "closed", liveWorkers: 1 }), false);
+    // (an older server's answer without the count)
+    assert.equal(workingNow({ view: "working" }), false);
+    const v = threadView({ state: "working", closedAt: null, waitingDecisions: 1 });
+    assert.equal(workingNow({ view: v, liveWorkers: 3 }), false);
   });
 });
 
