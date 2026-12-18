@@ -891,6 +891,75 @@ export const mailReplies = pgTable(
   ],
 );
 
+/*
+ * Peers (src/lib/peers; migration 0042): outside agents holding an API key, each with one thread with the Chief of
+ * Staff. Two new tables, declared here as mail_work and mail_replies are (nothing a build before 0042 reads selects
+ * them), but read and written only with SQL in src/lib/peers/store.ts, which says "not ready" (the API's 503) while
+ * they're missing.
+ */
+
+/** A peer's API key: only its SHA-256 is kept; `public_id` is the 8 characters after `spk_` that find it. */
+export const peerKeys = pgTable(
+  "peer_keys",
+  {
+    id: serial("id").primaryKey(),
+    publicId: text("public_id").notNull(),
+    keyHash: text("key_hash").notNull(),
+    // [a-z0-9-]{2,32}: the only string of a peer's that is ever typed into the chief's terminal
+    name: text("name").notNull(),
+    note: text("note"),
+    // what it may do beyond talking ('frontier': the bridge to the frontier workers); empty: talk only
+    scopes: text("scopes").array().notNull().default(sql`'{}'::text[]`),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // none by default: a key lasts until it's revoked
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    paused: boolean("paused").notNull().default(false),
+    // the last line typed to the chief about its messages (at most one every 2 minutes), the claim of one being typed,
+    // and why the last try didn't go (no chief, a prompt on its screen)
+    nudgedAt: timestamp("nudged_at", { withTimezone: true }),
+    nudgeUntil: timestamp("nudge_until", { withTimezone: true }),
+    nudgeError: text("nudge_error"),
+  },
+  (t) => [
+    uniqueIndex("peer_keys_public_id").on(t.publicId),
+    // one live key per name (`reply <name>` finds it); a revoked one keeps its name and its thread
+    uniqueIndex("peer_keys_live_name").on(t.name).where(sql`${t.revokedAt} is null`),
+    check("peer_keys_name_shape", sql`${t.name} ~ '^[a-z0-9-]{2,32}$'`),
+  ],
+);
+
+/**
+ * A key's thread: what the peer wrote and what the chief answered. A peer's message is `delivered` once the chief was
+ * told (the line typed into its terminal) and `read` once it read it; the chief's, delivered at once and read once
+ * the peer fetched it.
+ */
+export const peerMessages = pgTable(
+  "peer_messages",
+  {
+    id: serial("id").primaryKey(),
+    keyId: integer("key_id")
+      .notNull()
+      .references(() => peerKeys.id, { onDelete: "cascade" }),
+    // 'peer' | 'chief'
+    author: text("author").notNull(),
+    body: text("body").notNull(),
+    idempotencyKey: text("idempotency_key"),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("peer_messages_idempotency").on(t.keyId, t.idempotencyKey).where(sql`${t.idempotencyKey} is not null`),
+    index("peer_messages_thread").on(t.keyId, t.id),
+    index("peer_messages_limits").on(t.keyId, t.author, t.createdAt),
+    index("peer_messages_pending").on(t.keyId).where(sql`${t.author} = 'peer' and ${t.deliveredAt} is null`),
+    check("peer_messages_author", sql`${t.author} in ('peer', 'chief')`),
+  ],
+);
+
 export type Connection = typeof connections.$inferSelect;
 export type SavedQuery = typeof savedQueries.$inferSelect;
 export type Diagram = typeof diagrams.$inferSelect;

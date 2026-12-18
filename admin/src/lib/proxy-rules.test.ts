@@ -65,3 +65,21 @@ describe("isPublicPath", () => {
     assert.equal(skipsOriginCheck("/api/portal/tickets", "POST"), false);
   });
 });
+
+describe("the peers' API (src/lib/peers)", () => {
+  it("is public and skips the origin check, every method: a key in a header, never a cookie", () => {
+    for (const p of ["/api/peer", "/api/peer/messages", "/api/peer/frontier", "/api/peer/frontier/t1/v1/battle", "/api/peer/x"]) {
+      for (const m of ["GET", "POST", "DELETE"]) {
+        assert.equal(isPublicPath(p, m), true, `${m} ${p}`);
+        assert.equal(skipsOriginCheck(p, m), true, `${m} ${p}`);
+      }
+    }
+  });
+
+  it("only that prefix", () => {
+    for (const p of ["/api/peers", "/api/peer-x", "/api/peerx/messages", "/api/pee", "/peer", "/api/peer_x", "/api/boards/peer"]) {
+      assert.equal(isPublicPath(p, "POST"), false, p);
+      assert.equal(skipsOriginCheck(p, "POST"), false, p);
+    }
+  });
+});

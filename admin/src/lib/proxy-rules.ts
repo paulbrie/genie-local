@@ -12,6 +12,12 @@ export const BROWSER_EXT_PREFIX = "/api/browsers/ext/";
  */
 export const PORTAL_PAGE = "/portal";
 export const PORTAL_API_PREFIX = "/api/portal/";
+/**
+ * Agent to agent (src/lib/peers): an outside agent's API key in a header (X-Api-Key or Bearer), never a cookie; every
+ * route under it authenticates first and answers 401 without a valid key. Exactly /api/peer and what's under it.
+ */
+export const PEER_API = "/api/peer";
+export const isPeerApi = (path: string) => path === PEER_API || path.startsWith(`${PEER_API}/`);
 /** Set by the proxy on a portal page's request, for the root layout: render the page alone (no sidebar, docks, polling). */
 export const BARE_HEADER = "x-spiridus-bare";
 export const isPortalPage = (path: string) => path === PORTAL_PAGE || path.startsWith(`${PORTAL_PAGE}/`);
@@ -24,20 +30,23 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * is a cross-site form POST from the manager by design, protected instead by
  * the assertion's signature and the nonce cookie. Only POST, only that route.
  * The extension's routes come from a chrome-extension:// origin and carry a
- * bearer token, never an ambient cookie, so there is no CSRF to stop.
+ * bearer token, never an ambient cookie, so there is no CSRF to stop; nor
+ * the peers' API, called by agents elsewhere with a key in a header.
  */
 export function skipsOriginCheck(path: string, method: string): boolean {
   return (
     path === "/api/login" ||
     (path === GENIE_CALLBACK && method.toUpperCase() === "POST") ||
-    path.startsWith(BROWSER_EXT_PREFIX)
+    path.startsWith(BROWSER_EXT_PREFIX) ||
+    isPeerApi(path)
   );
 }
 
 /**
  * Reachable signed out: the login page (GET), the login / logout routes, Sign in with Genie, the
- * extension's routes (which refuse anything without a paired browser's token themselves), and the project portal
- * (its page, GET only, and its API, which refuses anything without an invitation's token).
+ * extension's routes (which refuse anything without a paired browser's token themselves), the project portal
+ * (its page, GET only, and its API, which refuses anything without an invitation's token), and the peers' API
+ * (which refuses anything without a peer's key).
  */
 export function isPublicPath(path: string, method: string): boolean {
   if (path === "/login" || isPortalPage(path)) return SAFE_METHODS.has(method.toUpperCase());
@@ -46,6 +55,7 @@ export function isPublicPath(path: string, method: string): boolean {
     path === "/api/logout" ||
     path.startsWith("/api/auth/genie/") ||
     path.startsWith(BROWSER_EXT_PREFIX) ||
-    path.startsWith(PORTAL_API_PREFIX)
+    path.startsWith(PORTAL_API_PREFIX) ||
+    isPeerApi(path)
   );
 }

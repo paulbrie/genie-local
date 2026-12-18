@@ -85,6 +85,12 @@ export class RateLimiter {
     return (this.hits.get(key) ?? []).filter((t) => now - t < windowMs).length >= max;
   }
 
+  /** How long until `key` has room again (0: it has now), for a Retry-After. */
+  waitMs(key: string, [max, windowMs]: [number, number], now = Date.now()): number {
+    const recent = (this.hits.get(key) ?? []).filter((t) => now - t < windowMs).sort((a, b) => a - b);
+    return recent.length < max ? 0 : recent[recent.length - max] + windowMs - now;
+  }
+
   private sweep(now: number, windowMs: number) {
     for (const [k, ts] of this.hits) if (!ts.some((t) => now - t < windowMs)) this.hits.delete(k);
   }

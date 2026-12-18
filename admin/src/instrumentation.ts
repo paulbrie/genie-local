@@ -58,6 +58,12 @@ export async function register() {
     const { startMailPoller } = await import("./lib/mail-requests");
     startMailPoller();
   }
+  // Peers (src/lib/peers): the sweep that tells the Chief of Staff of outside agents' messages, the live admin's, whose
+  // terminals it types into (PEERS_ON_DEV=1 for a test instance; PEERS=off stops it).
+  if ((process.env.NODE_ENV === "production" || process.env.PEERS_ON_DEV === "1") && process.env.PEERS !== "off") {
+    const { startPeerSweeper } = await import("./lib/peers");
+    startPeerSweeper();
+  }
   if (process.env.NODE_ENV !== "production" && process.env.SLACK_ON_DEV !== "1") return;
   // Should ws ever be bundled again (next.config.ts), its bufferutil stub would break every frame the bot sends:
   // this makes ws skip bufferutil altogether. Read when ws loads, so before the import.
