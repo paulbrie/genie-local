@@ -870,7 +870,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `zone`). Null, or one Intl doesn't know (`knownZone`), is the server's zone (UTC on this box), read at each step.
 - Replies: one `mail_replies` row per reply, its words written once (`ready`), then our limits counted under an
   advisory lock (6 an hour and 20 a day a person, 12 and 60 for the server; `skipped` past them), then `mail_respond`
-  (genie-mcp, to the verified sender, in the thread of the mail answered) with the key `mr4.<manager id>.<kind>`: a
+  (genie-mcp, to the verified sender, in the thread of the mail answered, `signature: "chief_of_staff"` on every reply so the manager adds the Spiridush signature itself; the stored text has none and the key does not change; a manager without it ignores the argument and sends unsigned) with the key `mr4.<manager id>.<kind>`: a
   retry or a crash sends the same key, which the manager answers once. A question back or an answer that can't go
   leaves the mail held. The words of every reply are `replyText` (act-core.ts) and `answerMail` (digest-core.ts).
   `MAIL_REQUESTS_MODEL` picks the model (sonnet by default), one call at a time in the process.

@@ -65,6 +65,7 @@ function fakeManager() {
     if (state.mode === "limit") return { kind: "refused", refused: "recipient_limit", reason: "6 answers an hour to one address" };
     if (state.mode === "crash_before_send") throw new Error("the admin stopped here");
     if (!/^[A-Za-z0-9._:-]{8,200}$/.test(a.idempotency_key)) return { kind: "refused", refused: "bad_input", reason: "key" };
+    if (a.signature !== "chief_of_staff") return { kind: "refused", refused: "bad_input", reason: "unsigned reply" };
     const before = keys.get(a.idempotency_key);
     if (before) {
       if (before.text !== a.text || before.message_id !== a.message_id) return { kind: "refused", refused: "key_reused", reason: "another answer under that key" };
@@ -512,6 +513,15 @@ describe("acting on mail", { skip: !URL && "no MAIL_TEST_ACT_DATABASE_URL" }, ()
     assert.equal((await row(m)).trial, true, "received after acting began, read after it ended: only logged");
     const p = new MailPoller({ store: pgPollerStore(db), inbox: async () => Promise.reject(new InboxError("timeout")), holder: "prod", work: async () => assert.fail("no work") });
     assert.equal((await p.tick()).status, "error");
+  });
+
+  it("every reply the suite sent (ticket filed, which project, moved, answers, held) asked the manager for the Chief of Staff signature, under its key and with the stored words unchanged", async () => {
+    assert.ok(mgr.calls.length >= 8, `only ${mgr.calls.length} replies`);
+    for (const c of mgr.calls) assert.equal(c.signature, "chief_of_staff");
+    for (const c of mgr.sent) {
+      const [r] = (await q("select text from mail_replies where idem_key = $1", [c.idempotency_key])) as { text: string }[];
+      assert.equal(r?.text, c.text, "the stored copy is the text sent, without the signature");
+    }
   });
 });
 

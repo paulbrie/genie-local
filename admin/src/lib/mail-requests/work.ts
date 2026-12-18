@@ -48,7 +48,8 @@ import { loadPeople, loadProjects, readMode, type Db } from "./store";
 
 // ─── What's handed in ───────────────────────────────────────────────────────
 
-export type RespondArgs = { message_id: string; to: string; text: string; idempotency_key: string };
+/** `signature` has the manager sign the reply as the Chief of Staff (its words and image, so the text carries no sign-off of ours). */
+export type RespondArgs = { message_id: string; to: string; text: string; idempotency_key: string; signature: "chief_of_staff" };
 /** mail_respond's outcome: sent (again, for a key used before), refused by the manager (its reason), or not reached. */
 export type RespondResult = { kind: "sent"; repeated: boolean } | { kind: "refused"; refused: string; reason: string } | { kind: "error"; reason: string };
 export type RespondCaller = (args: RespondArgs) => Promise<RespondResult>;
@@ -741,7 +742,7 @@ export class MailWorker {
       });
     }
     if (r.state === "sending") {
-      const res = await this.d.respond({ message_id: messageId, to, text: r.text, idempotency_key: key });
+      const res = await this.d.respond({ message_id: messageId, to, text: r.text, idempotency_key: key, signature: "chief_of_staff" });
       let state: string;
       let reason: string | null = null;
       if (res.kind === "sent") {
