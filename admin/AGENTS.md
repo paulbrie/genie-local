@@ -31,6 +31,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   buffer's last row and 2048 characters each way: xterm's `getLine()` past the end goes round its circular list instead
   of answering undefined, and while a terminal is narrower than tmux last drew it (being narrowed) every row is wrapped,
   so a hover there looped for ever and froze the tab ("Page Unresponsive" on resizing, 2026-12-17).
+  The terminals are drawn by xterm 6's own DOM renderer. `@xterm/addon-canvas` 0.7, made for xterm 5, went on
+  2026-12-18: at pixel density 2 it blanked the whole pane for a frame or more at every change of the grid's rows or
+  columns (it clears its canvases and draws again a frame later; 11 of 12 changes, 0 with the DOM renderer). A renderer
+  addon must be one made for xterm 6, and checked for blank frames while the pane is resized at a real density of 2.
 - **Two instances**, differing by per-unit env (`APP_BASE_PATH` / `NEXT_PUBLIC_BASE_PATH` /
   `APP_DIST_DIR`, see `next.config.ts`) and by where they run from:
   - **`admin.service`** — PROD at **`/admin`** on **:3002**: the live site, run from a **release** of a

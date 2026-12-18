@@ -96,8 +96,6 @@ interface Instance {
   slowTimer: ReturnType<typeof setTimeout> | null;
   /** Tries that failed since the socket was last open. */
   failures: number;
-  /** The canvas renderer loaded (else xterm's DOM renderer). */
-  canvas: boolean;
   /** Output since the hang watch last asked (takeTerminalStats): base64 characters, messages, the largest. */
   rx: number;
   msgs: number;
@@ -114,7 +112,7 @@ export function takeTerminalStats(): TermStat[] {
       size: `${inst.terminal.cols}x${inst.terminal.rows}`,
       shown: isLaidOut(inst.terminal.element?.parentElement),
       open: inst.ws?.readyState === WebSocket.OPEN,
-      renderer: inst.canvas ? "canvas" : "dom",
+      renderer: "dom",
       rx: inst.rx,
       msgs: inst.msgs,
       maxMsg: inst.maxMsg,
@@ -358,12 +356,10 @@ export function createTerminal(
   });
   terminal.open(container);
 
-  // Canvas renderer: ~10× faster than DOM for chatty TUI output. Async because
-  // the addon touches `self` at eval time, which crashes Next's SSR prerender if
-  // imported statically. Falls back to the DOM renderer if it fails.
-  void import("@xterm/addon-canvas")
-    .then(({ CanvasAddon }) => { try { terminal.loadAddon(new CanvasAddon()); inst.canvas = true; } catch { /* DOM fallback */ } })
-    .catch(() => { /* ignore */ });
+  // xterm 6's own DOM renderer draws it. The canvas addon (@xterm/addon-canvas 0.7, written for xterm 5) blanked the
+  // whole pane for a frame or more at every change of the grid's rows or columns at pixel density 2 (it cleared its
+  // canvases and drew again a frame later: 11 of 12 changes; 0 of 12 with the DOM renderer), 2026-12-18. A renderer
+  // addon put back must be one made for xterm 6, checked for that while resizing at a real density of 2.
 
   // OSC 52 → system clipboard (tmux/Claude can write selections).
   terminal.parser.registerOscHandler(52, (data) => {
@@ -380,7 +376,7 @@ export function createTerminal(
 
   const inst: Instance = {
     terminal, fit, ws: null, name, onConn, disposed: false, reconnectTimer: null, slowTimer: null, failures: 0,
-    canvas: false, rx: 0, msgs: 0, maxMsg: 0,
+    rx: 0, msgs: 0, maxMsg: 0,
     resizeObserver: { disconnect() {} },
   };
 

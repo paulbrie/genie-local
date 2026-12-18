@@ -21,7 +21,7 @@ const ctx: HangContext = {
   uptimeS: 42,
   dpr: 2,
   terms: [
-    { name: "Chief of Staff", size: "126x34", shown: true, open: true, renderer: "canvas", rx: 86_000, msgs: 40, maxMsg: 9000 },
+    { name: "Chief of Staff", size: "126x34", shown: true, open: true, renderer: "dom", rx: 86_000, msgs: 40, maxMsg: 9000 },
     { name: "tui", size: "235x50", shown: false, open: true, renderer: "dom", rx: 0, msgs: 0, maxMsg: 0 },
   ],
 };
@@ -117,6 +117,8 @@ describe("hang-watch-core", () => {
     assert.ok(hangNoteSchema.safeParse({ kind: "stalled", ms: 5000, ctx }).success);
     assert.ok(hangNoteSchema.safeParse({ kind: "recovered", ms: 18_000, ctx: null }).success);
     assert.ok(hangNoteSchema.safeParse({ kind: "long-frame", ms: 1200, ctx, scripts: frameScripts([{ invoker: "a", duration: 1200 }]) }).success);
+    // a tab still on a build from before the canvas addon went
+    assert.ok(hangNoteSchema.safeParse({ kind: "stalled", ms: 5000, ctx: { ...ctx, terms: [{ ...ctx.terms[0], renderer: "canvas" }] } }).success);
     for (const bad of [
       null,
       {},
@@ -147,7 +149,7 @@ describe("hang-watch-core", () => {
     assert.equal(
       line,
       "[client-hang] page stalled 5.2 s so far (Chrome 159 · macOS) on /projects/admin-v3/tasks, 42 s after load, dpr 2; " +
-        "terminals: evil name 126x34 canvas rx 86000/40 max 9000, tui 235x50 dom hidden rx 0/0 max 0",
+        "terminals: evil name 126x34 dom rx 86000/40 max 9000, tui 235x50 dom hidden rx 0/0 max 0",
     );
     assert.equal(noteLine({ kind: "recovered", ms: 18_250, ctx: null }, "unknown"), "[client-hang] page answered again after 18.3 s (unknown)");
     assert.match(

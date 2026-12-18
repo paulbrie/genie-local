@@ -25,7 +25,8 @@ export type TermStat = {
   shown: boolean;
   /** its socket open */
   open: boolean;
-  renderer: "canvas" | "dom";
+  /** xterm's DOM renderer, the only one since the canvas addon went (2026-12-18) */
+  renderer: "dom";
   /** base64 characters of output received in the last RECENT_S seconds, in how many messages, the largest */
   rx: number;
   msgs: number;
@@ -124,6 +125,7 @@ const termSchema = z.object({
   size: z.string().max(16),
   shown: z.boolean(),
   open: z.boolean(),
+  // ("canvas" from a tab still on a build from before the canvas addon went)
   renderer: z.enum(["canvas", "dom"]),
   rx: count,
   msgs: count,
