@@ -5,6 +5,7 @@ import { type CSSProperties, type RefObject, useEffect, useRef } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { insertPhrase } from "@/lib/speech-input-core";
 import { SPEECH_LANGS, type SpeechInput, useSpeechInput } from "@/lib/use-speech-input";
 import { cn } from "@/lib/utils";
 
@@ -49,21 +50,29 @@ const isField = (el: unknown): el is Field =>
   (el instanceof HTMLInputElement && ["text", "search", ""].includes(el.type));
 
 /**
- * Type `text` into a field at its cursor (replacing any selection), spaced off
- * the word before it. Goes through `setRangeText` + an `input` event, so React's
- * onChange fires for controlled fields and uncontrolled ones just keep the text.
+ * Type a dictated phrase into a field at its cursor (replacing any selection), spaced off its neighbours and
+ * capitalised at a sentence's start (`insertPhrase`, tested). Focused, it goes through `execCommand("insertText")`, so
+ * Undo takes it back; otherwise `setRangeText`. Either fires an `input` event, so React's onChange fires for controlled
+ * fields and uncontrolled ones just keep the text. Returns where the caret is after it.
  */
-function insertAtCursor(el: Field, text: string) {
-  const start = el.selectionStart ?? el.value.length;
-  const end = el.selectionEnd ?? start;
-  const before = el.value.slice(0, start);
-  let chunk = text.trim();
-  if (!chunk) return;
-  if (before && !/\s$/.test(before)) chunk = " " + chunk;
-  if (el.maxLength > 0) chunk = chunk.slice(0, Math.max(0, el.maxLength - (el.value.length - (end - start))));
-  if (!chunk) return;
-  el.setRangeText(chunk, start, end, "end");
-  el.dispatchEvent(new Event("input", { bubbles: true }));
+export function insertAtCursor(el: Field, text: string): number | null {
+  const ins = insertPhrase(el.value, el.selectionStart, el.selectionEnd, text, el.maxLength);
+  if (!ins) return null;
+  let done = false;
+  if (document.activeElement === el) {
+    el.setSelectionRange(ins.start, ins.end);
+    try {
+      // deprecated, but every browser keeps it for this: the one way into the field's undo history
+      done = document.execCommand("insertText", false, ins.chunk);
+    } catch {
+      done = false;
+    }
+  }
+  if (!done) {
+    el.setRangeText(ins.chunk, ins.start, ins.end, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  return el.selectionEnd ?? ins.caret;
 }
 
 /**

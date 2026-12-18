@@ -530,6 +530,50 @@
   @apply min-h-9 min-w-0 flex-1 resize-none rounded-md border bg-background px-2.5 py-2 text-sm leading-5 outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring;
 }
 
+/*
+ * The box and, while dictating, the words not final yet drawn over it at the caret (chat-dictation.tsx): both in one
+ * grid cell, so the box grows with the words drawn (up to its 5 lines) as it would with them typed.
+ */
+.chf-bar-field {
+  @apply grid min-w-0 flex-1;
+}
+
+.chf-bar-field > * {
+  @apply col-start-1 row-start-1 min-w-0;
+}
+
+.chf-bar-field > .chf-bar-input {
+  @apply w-full self-stretch;
+}
+
+.chf-bar-field[data-interim] > .chf-bar-input {
+  @apply text-transparent [caret-color:var(--foreground)] placeholder:text-transparent;
+}
+
+.chf-bar-ghost {
+  @apply pointer-events-none max-h-[calc(7.25rem+2px)] overflow-hidden rounded-md border border-transparent px-2.5 py-2 text-sm leading-5 [overflow-wrap:break-word] whitespace-pre-wrap text-foreground;
+}
+
+.chf-bar-interim {
+  @apply text-muted-foreground underline decoration-muted-foreground/50 decoration-dotted underline-offset-2;
+}
+
+.chf-bar-mic {
+  @apply shrink-0;
+}
+
+.chf-bar-mic[data-on] {
+  @apply border-red-600 bg-red-600 text-white hover:bg-red-600/90 hover:text-white dark:border-red-500 dark:bg-red-500 dark:hover:bg-red-500/90;
+}
+
+.chf-bar-mic[data-on] svg {
+  @apply motion-safe:animate-pulse;
+}
+
+.chf-bar-mic[aria-disabled="true"] {
+  @apply cursor-not-allowed text-muted-foreground opacity-60;
+}
+
 .chf-bar-send {
   @apply h-9 shrink-0;
 }
@@ -540,4 +584,34 @@
 
 .chf-bar-hint {
   @apply hidden items-center gap-1 sm:inline-flex [&_svg]:size-3;
+}
+
+/* dictation's line in the bar's foot */
+.chf-dict-live {
+  @apply inline-flex items-center gap-1 rounded-full bg-red-600/10 px-1.5 py-0.5 font-medium text-red-700 dark:bg-red-500/15 dark:text-red-300;
+}
+
+.chf-dict-dot {
+  @apply size-1.5 shrink-0 rounded-full bg-red-600 motion-safe:animate-pulse dark:bg-red-400;
+}
+
+.chf-dict-pick {
+  @apply inline-flex items-center gap-0.5 [&_svg]:size-3;
+}
+
+.chf-dict-lang {
+  @apply h-5 max-w-36 cursor-pointer truncate rounded border bg-background px-1 text-[11px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.chf-dict-why,
+.chf-dict-notice {
+  @apply basis-full sm:basis-auto;
+}
+
+.chf-dict-error {
+  @apply inline-flex basis-full items-start gap-1 text-red-700 dark:text-red-300;
+}
+
+.chf-dict-error button {
+  @apply mt-px shrink-0 rounded opacity-70 hover:opacity-100 [&_svg]:size-3;
 }

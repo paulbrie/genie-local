@@ -13,9 +13,11 @@ import { plainLine } from "@/lib/chief/light-text";
 import { teamLine, type TeamMember, type TeamView } from "@/lib/chief/team-core";
 import type { TicketView } from "@/lib/chief/tickets-core";
 import { formatDateTime } from "@/lib/format";
+import { DICTATE_KEYS } from "@/lib/speech-input-core";
 
 import { deliveryWords } from "./chat-parts";
 import { call, keepPicture, sendMessage } from "./chat-client";
+import { DictateButton, DictationLine, InterimGhost, useChatDictation } from "./chat-dictation";
 import { ago, agoText } from "./decision-card";
 import "./chief.css";
 import "./chief-chat.css";
@@ -232,7 +234,9 @@ type BarProps = {
  * thread open ("to:" says which, and switches), Enter sends, Shift+Enter a new line. When that stream isn't on screen, a
  * strip above it shows the last exchange there (your last message, where it is with the chief, and the chief's answer
  * after it), so an answer is seen without changing view. Beside it, the chief's state: whether to expect an answer.
- * A pasted picture is kept on the server (where the terminals keep theirs) and its path put in the message.
+ * A pasted picture is kept on the server (where the terminals keep theirs) and its path put in the message. The
+ * microphone dictates into the box (chat-dictation.tsx): words at the caret, never sent by themselves; sending while
+ * it listens keeps the words heard so far and stops it.
  */
 export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOpenThread }: BarProps) {
   // where it goes: the thread open, unless switched while that thread is open (a thread opened or left: back to it)
@@ -244,6 +248,8 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
   const [sent, setSent] = useState<{ id: number; target: number | null } | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const dict = useChatDictation(box, !!chat);
+  const { speech } = dict;
   // its height, for what sticks above it on a phone (a decision's buttons: chief.css' .chf-answer)
   useEffect(() => {
     const el = bar.current;
@@ -258,7 +264,9 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
   const stream: MessageView[] = target === null ? (chat?.main.messages ?? []) : (thread?.messages ?? []);
 
   const send = async () => {
-    const body = text.trim();
+    // dictating: the words heard so far go in first, and the microphone stops (a message is done)
+    if (speech.phase !== "idle" || speech.listening) speech.flush();
+    const body = (box.current?.value ?? text).trim();
     if (!body || busy || !chat) return;
     setBusy(true);
     try {
@@ -324,30 +332,43 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
             {threadId !== null && <option value={String(threadId)}>{`T-${threadId} ${threadTitle && target === threadId ? threadTitle : (chat?.threads.find((t) => t.id === threadId)?.title ?? "")}`.slice(0, 60)}</option>}
           </select>
         </label>
-        <textarea
-          ref={box}
-          className="chf-bar-input"
-          rows={Math.min(5, Math.max(1, text.split("\n").length))}
-          value={text}
-          maxLength={CHAT_LIMITS.body}
-          placeholder={target === null ? "Message the chief…" : "Reply in this thread…"}
-          aria-label={target === null ? "Message to the main chat" : `Message to thread T-${target}`}
-          disabled={!chat}
-          onChange={(e) => setText(e.target.value)}
-          onPaste={(e) => void paste(e)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void send();
-            }
-            if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur();
-          }}
-        />
-        <Button className="chf-bar-send" disabled={busy || !text.trim() || !chat} onClick={() => void send()} aria-label="Send">
+        <div className="chf-bar-field" data-interim={speech.interim ? "" : undefined}>
+          <textarea
+            ref={box}
+            className="chf-bar-input"
+            rows={Math.min(5, Math.max(1, text.split("\n").length))}
+            value={text}
+            maxLength={CHAT_LIMITS.body}
+            placeholder={speech.listening ? "Listening… speak, then Enter sends" : target === null ? "Message the chief…" : "Reply in this thread…"}
+            aria-label={target === null ? "Message to the main chat" : `Message to thread T-${target}`}
+            disabled={!chat}
+            onChange={(e) => {
+              setText(e.target.value);
+              dict.track(e.target);
+            }}
+            onSelect={(e) => dict.track(e.currentTarget)}
+            onPaste={(e) => void paste(e)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void send();
+              }
+              if (e.key === "Escape") {
+                // listening: Esc stops it and the box keeps the focus; else it leaves the box
+                if (speech.listening) speech.stop();
+                else (e.target as HTMLTextAreaElement).blur();
+              }
+            }}
+          />
+          {speech.interim && <InterimGhost box={box} text={text} sel={dict.sel} interim={speech.interim} />}
+        </div>
+        <DictateButton speech={speech} disabled={!chat} onPress={dict.press} />
+        <Button className="chf-bar-send" disabled={busy || !(text.trim() || speech.interim) || !chat} onClick={() => void send()} aria-label="Send">
           <Send /> <span className="chf-hide-phone">{busy ? "Sending…" : "Send"}</span>
         </Button>
       </div>
       <p className="chf-bar-meta">
+        <DictationLine speech={speech} />
         {chief && (
           <span className="chf-pill chf-pill-sm" data-tone={chief.tone} title="The chief now">
             chief: {chief.text}
@@ -359,7 +380,7 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
           </span>
         )}
         <span className="chf-bar-hint">
-          <ImageIcon aria-hidden /> Enter sends, Shift+Enter a new line; a pasted picture is kept and its path sent. {problem ? "Kept until the chief can be told." : "The chief is told a message waits, never its words."}
+          <ImageIcon aria-hidden /> Enter sends, Shift+Enter a new line; a pasted picture is kept and its path sent{speech.supported && !speech.unsupported ? `; ${DICTATE_KEYS} dictates` : ""}. {problem ? "Kept until the chief can be told." : "The chief is told a message waits, never its words."}
         </span>
       </p>
     </div>

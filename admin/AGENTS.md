@@ -1309,6 +1309,28 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   (`GET /api/terminals/pastes/[file]`). Not attachments: no other files, no kept list, the pastes folder is /tmp.
   Real attachments would take a table (message, name, type, size, a path under a kept folder), an upload route with
   limits and type checks, a cleanup, and `chat read` naming the files.
+- **Dictation in the chat bar** (the owner: "in the main chat add support for dictating"; `chat-dictation.tsx`): a
+  microphone button (`aria-pressed`) beside Send in every view's bar, and **Ctrl+Shift+Space** (⌃⇧Space on a Mac)
+  anywhere on the page but a terminal or a dialog; again, or Esc, stops it. The browser's Web Speech API, the same as
+  the terminals' Talk and the task forms' Voice: one hook (`use-speech-input.ts`), its state machine, languages, text
+  rules and error words in `speech-input-core.ts` (pure, tested with a fake recognizer). Continuous with interim
+  results, started again when the browser stops by itself (Chrome on Android ignores `continuous`), three quick ends
+  with nothing heard give up, off by itself after 2 minutes without a word. Words not final yet are drawn muted at the
+  caret over the box (its value untouched, the box growing with them); a final phrase goes in at the caret, spaced and
+  capitalised, through `execCommand("insertText")` so Undo takes it back. It never sends: Enter or Send does, keeping
+  the words heard so far and stopping it. "Listening… · ro-RO", a language picker (the browser's languages, then en-US,
+  en-GB, ro-RO; kept in this browser's localStorage `admin-term-speech-lang`, shared with the terminals), errors in
+  plain words (a blocked microphone and where to allow it, none found, the network, a language not available), a live
+  region for on and off. Where it can't work (no API: Firefox for Android, Firefox before 160; a plain http page) the
+  button is `aria-disabled` and a line says why and points to the keyboard's microphone key. **Privacy:** Chrome and
+  Edge send the audio to their vendor's online speech service; Safari uses Apple's speech recognition; Firefox (160+,
+  computers) works on the device, its language pack fetched once (`SpeechRecognition.install`) when it refuses a
+  language; the admin records and keeps no audio, only the text sent (the microphone's tooltip says so). Support, as
+  documented (MDN's browser-compat-data, 2026-11; WebKit bug 239816): Chrome and Edge 33+ (unprefixed from 139),
+  Safari 14.1+ on macOS and iOS (`continuous` whole from 17), other iOS browsers expose the API but WebKit refuses
+  them (`service-not-allowed`, said in those words), Firefox 160+ on computers only. Checked in headless Chromium
+  with a fake recognizer only; real speech not yet. A server-side transcription (MediaRecorder, then a speech-to-text
+  call) would cover Firefox for Android and iOS's other browsers and keep audio off the browser vendors, at a cost.
 - **The team at a glance** (`GET /api/chief/team`, `team-core.ts` pure and tested, the button and panel in
   `chief-extras.tsx`): "3 staff · 1 advisor active" in the header (on a phone too), opening a panel: name, what it's
   doing, since when, its state, the ones ended in the last 30 minutes after. Sources: the agent-team reader the

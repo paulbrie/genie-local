@@ -1,136 +1,87 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import {
+  DictationController,
+  type DictationPhase,
+  type DictationSnapshot,
+  initialSpeechLang,
+  loadSpeechLang,
+  recognitionCtorOf,
+  saveSpeechLang,
+  speechEnv,
+  speechLangChoices,
+  unsupportedReason,
+} from "@/lib/speech-input-core";
 
 /**
- * Voice dictation via the browser's Web Speech API (Chrome exposes it as
- * `webkitSpeechRecognition`; it isn't in the standard TS DOM lib, hence the
- * minimal typings below). Used to "talk" text into a terminal: each finalized
- * phrase is handed to `onText`, which the caller forwards to tmux.
+ * Voice dictation via the browser's Web Speech API (Chrome and Edge, Safari on macOS and iOS, Firefox 160+ on a
+ * computer; see speech-input-core.ts for what each does). Each finalized phrase is handed to `onText`: the terminals
+ * forward it to tmux, the task forms and the Chief of Staff page's chat bar put it at the caret. The state machine
+ * (restarts after the browser's own stops, errors in plain words, the on-device fallback) is `DictationController`,
+ * tested with a fake recognizer; this hook holds one per component.
  *
- * Only Chromium-based browsers ship this today — callers should gate the mic UI
- * on `supported`.
+ * Callers gate the mic UI on `supported` (or show `unsupported`, the reason in a line, as the chat bar does).
  */
 
-interface SpeechAlternative {
-  transcript: string;
-}
-interface SpeechResult {
-  isFinal: boolean;
-  length: number;
-  [index: number]: SpeechAlternative;
-}
-interface SpeechResultList {
-  length: number;
-  [index: number]: SpeechResult;
-}
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: SpeechResultList;
-}
-interface SpeechErrorEventLike {
-  error: string;
-}
-interface SpeechRecognitionLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  start(): void;
-  stop(): void;
-  abort(): void;
-  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((e: SpeechErrorEventLike) => void) | null;
-  onend: (() => void) | null;
-}
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
-
-function getCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === "undefined") return null;
-  const w = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
-/** A curated set of BCP-47 language tags offered in the voice-input picker. */
-export const SPEECH_LANGS: { value: string; label: string }[] = [
-  { value: "en-US", label: "English (US)" },
-  { value: "en-GB", label: "English (UK)" },
-  { value: "ro-RO", label: "Română" },
-  { value: "fr-FR", label: "Français" },
-  { value: "de-DE", label: "Deutsch" },
-  { value: "es-ES", label: "Español (ES)" },
-  { value: "es-MX", label: "Español (MX)" },
-  { value: "it-IT", label: "Italiano" },
-  { value: "pt-BR", label: "Português (BR)" },
-  { value: "pt-PT", label: "Português (PT)" },
-  { value: "nl-NL", label: "Nederlands" },
-  { value: "pl-PL", label: "Polski" },
-  { value: "ru-RU", label: "Русский" },
-  { value: "uk-UA", label: "Українська" },
-  { value: "ja-JP", label: "日本語" },
-  { value: "ko-KR", label: "한국어" },
-  { value: "zh-CN", label: "中文 (简体)" },
-  { value: "zh-TW", label: "中文 (繁體)" },
-  { value: "hi-IN", label: "हिन्दी" },
-  { value: "ar-SA", label: "العربية" },
-];
-
-const LANG_KEY = "admin-term-speech-lang";
-
-function loadLang(): string | null {
-  try {
-    return localStorage.getItem(LANG_KEY);
-  } catch {
-    return null;
-  }
-}
-function saveLang(lang: string) {
-  try {
-    localStorage.setItem(LANG_KEY, lang);
-  } catch {
-    /* private mode / no storage */
-  }
-}
+export { SPEECH_LANGS } from "@/lib/speech-input-core";
 
 export type SpeechInput = {
   /** Whether this browser exposes the Web Speech API at all. */
   supported: boolean;
-  /** True while the mic is actively listening. */
+  /** Why dictation can't be offered here (no API, plain http), in a line; null when it can be tried. */
+  unsupported: string | null;
+  /** True while the person wants it on (from the press that starts it to the one that stops it). */
   listening: boolean;
+  /** Where the recognizer is: starting (a permission prompt may show), listening, installing a language, stopping. */
+  phase: DictationPhase;
   /** The BCP-47 language tag being recognized (e.g. "en-US"). */
   lang: string;
   /** Change the recognition language (persisted; restarts if mid-session). */
   setLang: (lang: string) => void;
+  /** The picker's choices: the browser's languages, then en-US, en-GB, ro-RO. */
+  langChoices: { value: string; label: string }[];
   /** Live, not-yet-finalized transcript (for an on-screen "…heard so far" hint). */
   interim: string;
+  /** The last error in plain words (cleared by the next start), and a notice that isn't one. */
+  error: string | null;
+  notice: string | null;
   start: () => void;
   stop: () => void;
   toggle: () => void;
+  /** Keep the words heard so far as a phrase now and stop at once (before sending a message). */
+  flush: () => void;
+  clearMessage: () => void;
 };
+
+const IDLE: DictationSnapshot = { phase: "idle", on: false, interim: "", lang: "", error: null, notice: null, local: false };
+
+const getCtor = () => (typeof window === "undefined" ? null : recognitionCtorOf(window));
 
 export function useSpeechInput({
   onText,
   onError,
+  keepInterimOnEnd = false,
+  idleStopMs = 0,
 }: {
   /** Called once per finalized phrase, in order. */
   onText: (text: string) => void;
   onError?: (message: string) => void;
+  /** Words still interim when a session ends without a final are kept as a phrase. */
+  keepInterimOnEnd?: boolean;
+  /** Stop by itself after this long without a word (0: never). */
+  idleStopMs?: number;
 }): SpeechInput {
-  const [supported, setSupported] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [lang, setLangState] = useState("");
-  const [interim, setInterim] = useState("");
-  const recRef = useRef<SpeechRecognitionLike | null>(null);
-  // Mirror the language in a ref so the recognizer (created outside render) and
-  // the auto-restart path always read the current value, not a stale closure.
-  const langRef = useRef("");
-  // `want` tracks the user's intent independently of the engine: Chrome stops on
-  // silence and fires `onend`, and we restart while the user still wants to talk.
-  const want = useRef(false);
+  const [snap, setSnap] = useState<DictationSnapshot>(IDLE);
+  const [env, setEnv] = useState<{ supported: boolean; unsupported: string | null; browserLangs: string[] }>({
+    supported: false,
+    unsupported: null,
+    browserLangs: [],
+  });
+  const ctl = useRef<DictationController | null>(null);
 
-  // Keep the latest callbacks without re-creating the recognizer each render.
+  // Keep the latest callbacks without re-creating the controller each render.
   const onTextRef = useRef(onText);
   const onErrorRef = useRef(onError);
   useEffect(() => {
@@ -138,133 +89,62 @@ export function useSpeechInput({
     onErrorRef.current = onError;
   }, [onText, onError]);
 
+  // One controller per mount, made in the browser (the options are read once).
+  const opts = useRef({ keepInterimOnEnd, idleStopMs });
   useEffect(() => {
-    setSupported(getCtor() !== null);
-    // Persisted choice wins; otherwise fall back to the browser's locale.
-    const initial = loadLang() || navigator.language || "en-US";
-    langRef.current = initial;
-    setLangState(initial);
-  }, []);
-
-  const stop = useCallback(() => {
-    want.current = false;
-    setListening(false);
-    setInterim("");
-    recRef.current?.stop();
-  }, []);
-
-  const start = useCallback(() => {
-    if (recRef.current) return; // already running
-    const Ctor = getCtor();
-    if (!Ctor) return;
-    const rec = new Ctor();
-    rec.lang = langRef.current || navigator.language || "en-US";
-    rec.continuous = true;
-    rec.interimResults = true;
-    if (process.env.NODE_ENV !== "production")
-      console.debug("[speech] start", { lang: rec.lang });
-
-    rec.onresult = (e) => {
-      let live = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const r = e.results[i];
-        const text = r[0]?.transcript ?? "";
-        if (r.isFinal) onTextRef.current(text);
-        else live += text;
-      }
-      if (process.env.NODE_ENV !== "production")
-        console.debug("[speech] result", { interim: live });
-      setInterim(live);
-    };
-    rec.onerror = (e) => {
-      if (process.env.NODE_ENV !== "production")
-        console.debug("[speech] error", e.error);
-      switch (e.error) {
-        // Routine between phrases — leave the session running so `onend` restarts.
-        case "no-speech":
-        case "aborted":
-          return;
-        // Fatal for this session — stop and tell the user what went wrong.
-        case "not-allowed":
-        case "service-not-allowed":
-          want.current = false;
-          onErrorRef.current?.(
-            "Microphone access is blocked — allow it to use voice input",
-          );
-          return;
-        case "audio-capture":
-          want.current = false;
-          onErrorRef.current?.("No microphone found — check your input device");
-          return;
-        case "network":
-          want.current = false;
-          onErrorRef.current?.(
-            "Voice recognition can't reach the network service — check your connection",
-          );
-          return;
-        case "language-not-supported":
-          want.current = false;
-          onErrorRef.current?.(
-            `Voice input isn't available for language "${rec.lang}"`,
-          );
-          return;
-        default:
-          want.current = false;
-          onErrorRef.current?.(`Voice input failed (${e.error})`);
-      }
-    };
-    rec.onend = () => {
-      setInterim("");
-      // Restart if the user hasn't toggled off; otherwise tear down. Re-apply the
-      // current language so a switch made mid-session takes effect on restart.
-      if (want.current) {
-        try {
-          rec.lang = langRef.current || rec.lang;
-          rec.start();
-          return;
-        } catch {
-          /* fall through to teardown */
-        }
-      }
-      recRef.current = null;
-      setListening(false);
-    };
-
-    want.current = true;
-    recRef.current = rec;
-    try {
-      rec.start();
-      setListening(true);
-    } catch {
-      recRef.current = null;
-      want.current = false;
-      onErrorRef.current?.("Could not start voice input");
-    }
-  }, []);
-
-  const toggle = useCallback(() => {
-    if (want.current) stop();
-    else start();
-  }, [start, stop]);
-
-  const setLang = useCallback((next: string) => {
-    if (!next || next === langRef.current) return;
-    langRef.current = next;
-    setLangState(next);
-    saveLang(next);
-    // If mid-session, bounce the recognizer so the new language applies now —
-    // `onend`'s restart path re-reads `langRef` and comes back up in `next`.
-    if (want.current) recRef.current?.stop();
-  }, []);
-
-  // Stop listening if the component unmounts (window closed).
-  useEffect(() => {
+    const browserLangs = [...(navigator.languages?.length ? navigator.languages : [navigator.language || "en-US"])];
+    const e = speechEnv({ ua: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints, secure: window.isSecureContext, hasApi: getCtor() !== null });
+    const lang = initialSpeechLang(loadSpeechLang(localStorage), browserLangs);
+    const c = new DictationController({
+      getCtor,
+      env: e,
+      lang,
+      onFinal: (t) => onTextRef.current(t),
+      onChange: setSnap,
+      onError: (m) => onErrorRef.current?.(m),
+      keepInterimOnEnd: opts.current.keepInterimOnEnd,
+      idleStopMs: opts.current.idleStopMs,
+    });
+    ctl.current = c;
+    // the browser is only known once mounted (the server's render, and the first in the browser, say "not yet")
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setEnv({ supported: e.hasApi, unsupported: unsupportedReason(e), browserLangs });
+    setSnap(c.snapshot);
     return () => {
-      want.current = false;
-      recRef.current?.abort();
-      recRef.current = null;
+      c.dispose();
+      ctl.current = null;
     };
   }, []);
 
-  return { supported, listening, lang, setLang, interim, start, stop, toggle };
+  const start = useCallback(() => ctl.current?.start(), []);
+  const stop = useCallback(() => ctl.current?.stop(), []);
+  const toggle = useCallback(() => ctl.current?.toggle(), []);
+  const flush = useCallback(() => ctl.current?.flush(), []);
+  const clearMessage = useCallback(() => ctl.current?.clearMessage(), []);
+  const setLang = useCallback((next: string) => {
+    if (!next) return;
+    saveSpeechLang(localStorage, next);
+    // If mid-session, the recognizer ends and comes back up in `next`.
+    ctl.current?.setLang(next);
+  }, []);
+
+  const langChoices = useMemo(() => speechLangChoices(env.browserLangs, snap.lang), [env.browserLangs, snap.lang]);
+
+  return {
+    supported: env.supported,
+    unsupported: env.unsupported,
+    listening: snap.on,
+    phase: snap.phase,
+    lang: snap.lang,
+    setLang,
+    langChoices,
+    interim: snap.interim,
+    error: snap.error,
+    notice: snap.notice,
+    start,
+    stop,
+    toggle,
+    flush,
+    clearMessage,
+  };
 }
