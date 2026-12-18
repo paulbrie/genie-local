@@ -1,7 +1,9 @@
-// The tickets of the projects a person starred, for the Chief of Staff page (the db handed in; the grouping is
-// tickets-core.ts). Read only. Stars are per session subject (project_stars, lib/project-stars.ts): a person sees only
-// the projects they starred themselves; every signed-in user of the admin sees every project, so starring is the only
-// filter. Archived projects and done tickets are left out.
+// The tickets of the projects a person starred, for the Chief of Staff page (the db handed in; the grouping, the stale
+// rule and the counts are tickets-core.ts). Read only. Stars are per session subject (project_stars,
+// lib/project-stars.ts): a person sees only the projects they starred themselves; every signed-in user of the admin sees
+// every project, so starring is the only filter. Archived projects and done tickets are left out. A ticket's last
+// activity is the later of tasks.updated_at (every change through the board or the MCP: status, fields, a claim, a
+// release; not a reorder, not a lease renewed) and its last comment.
 import { sql, type SQL } from "drizzle-orm";
 
 import type { Db } from "./store";
@@ -40,11 +42,14 @@ export async function starredTickets(db: Db, subject: string): Promise<StarredTi
     position: number;
     created_at: Date;
     assigned_at: Date | null;
+    active_at: Date | null;
   }>(
     db,
-    sql`select t.id, p.slug, p.name, t.title, t.status, t.assignee, t.claimed_until, t.position, t.created_at, t.assigned_at
+    sql`select t.id, p.slug, p.name, t.title, t.status, t.assignee, t.claimed_until, t.position, t.created_at, t.assigned_at,
+               greatest(t.updated_at, c.last_at) as active_at
         from project_stars s join projects p on p.id = s.project_id and not p.archived
         join tasks t on t.project_id = p.id and t.status <> 'done'
+        left join (select task_id, max(created_at) as last_at from task_comments group by task_id) c on c.task_id = t.id
         where s.subject = ${subject}
         order by p.slug, case when t.status = 'in_progress' then 0 else 1 end, t.position, t.id limit 500`,
   );
@@ -56,13 +61,14 @@ export async function starredTickets(db: Db, subject: string): Promise<StarredTi
   const links: TicketLink[] = [];
   const add = async (kind: "thread" | "decision", q: SQL) => {
     try {
-      for (const r of await rows<{ id: number; title: string; project: string; ticket: number }>(db, q)) links.push({ kind, id: r.id, title: r.title, projectSlug: r.project, ticket: r.ticket });
+      for (const r of await rows<{ id: number; title: string; project: string; ticket: number; state?: string }>(db, q))
+        links.push({ kind, id: r.id, title: r.title, projectSlug: r.project, ticket: r.ticket, ...(r.state ? { state: r.state } : {}) });
     } catch (e) {
       if (!missing(e)) throw e;
     }
   };
   await add("thread", sql`select id, title, project, ticket from chief_threads where closed_at is null and ticket is not null and project in (${slugList}) order by id`);
-  await add("decision", sql`select id, title, project, ticket from chief_decisions where state in ('open', 'answered') and ticket is not null and project in (${slugList}) order by id`);
+  await add("decision", sql`select id, title, project, ticket, state from chief_decisions where state in ('open', 'answered') and ticket is not null and project in (${slugList}) order by id`);
   return {
     projects,
     rows: tickets.map((r) => ({
@@ -76,6 +82,7 @@ export async function starredTickets(db: Db, subject: string): Promise<StarredTi
       position: r.position,
       createdAt: date(r.created_at)!,
       assignedAt: date(r.assigned_at),
+      activeAt: date(r.active_at),
     })),
     links,
   };

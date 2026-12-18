@@ -100,7 +100,7 @@ describe("the starred projects' tickets", () => {
       T0,
     );
     assert.deepEqual(g.map((p) => p.slug), ["b", "a"]);
-    assert.deepEqual(g[0].inProgress.map((t) => [t.id, t.holder, t.claimed, t.since, t.links]), [[4, "b-4", true, ago(5), [{ kind: "decision", id: 12, title: "Push b #4" }]]]);
+    assert.deepEqual(g[0].inProgress.map((t) => [t.id, t.holder, t.claimed, t.since, t.links]), [[4, "b-4", true, ago(5), [{ kind: "decision", id: 12, title: "Push b #4", open: false }]]]);
     assert.deepEqual([g[0].open.map((t) => t.id), g[0].moreOpen], [[1, 2, 3], 1]);
     assert.deepEqual([g[1].open.map((t) => [t.id, t.holder, t.claimed]), g[1].moreOpen], [[[9, null, false]], 0]);
   });

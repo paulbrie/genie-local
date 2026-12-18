@@ -415,10 +415,43 @@ describe("chief chat api: the team and the starred tickets", () => {
         ["quiet", [], [], 0],
       ],
     );
+    // (no terminals to read here: claims unknown, nothing stale)
+    assert.deepEqual([r.terminals, r.staleDays, r.projects[0].inProgress[0].claim, r.projects[0].counts], [false, 7, "unknown", { inProgress: 1, open: 4, stale: 0 }]);
     viewer = IOANA;
     const mine = (await (await api().tickets(req("/api/chief/tickets"))).json()) as TicketsData;
     assert.deepEqual(mine.projects.map((p) => p.slug), ["acccess"]);
     viewer = null;
     assert.equal((await api().tickets(req("/api/chief/tickets"))).status, 401);
+  });
+
+  it("the holders' terminals: the chief's crown, a lapsed claim, stale after 7 days without activity; read only when someone holds one", async () => {
+    const days = (n: number) => new Date(T0.getTime() - n * 24 * 60 * 60_000);
+    const row = (id: number, status: string, over: Partial<StarredTickets["rows"][number]> = {}) => ({ id, projectSlug: "genie", projectName: null, title: `Ticket ${id}`, status, assignee: null, claimedUntil: null, position: id, createdAt: days(60), assignedAt: null, ...over });
+    store.stars.set(PAUL.subject, {
+      projects: [{ slug: "genie", name: null }],
+      rows: [row(102, "in_progress", { assignee: "genie-92", assignedAt: days(50), activeAt: days(50) }), row(103, "in_progress", { assignee: "Chief of Staff", assignedAt: days(1), activeAt: days(1) })],
+      links: [{ projectSlug: "genie", ticket: 103, kind: "decision", id: 21, title: "Push it", state: "open" }],
+    });
+    let asked = 0;
+    const withTerms = (terms: { names: string[]; chief: string | null } | null) =>
+      chatApi({ store, who: async () => viewer, chief: async () => ({ name: "Chief of Staff", status: "claude-working" }), team: async () => team, now: () => T0, terminals: async () => (asked++, terms) });
+    const r = (await (await withTerms({ names: ["Chief of Staff", "spiri-14"], chief: "Chief of Staff" }).tickets(req("/api/chief/tickets"))).json()) as TicketsData;
+    assert.equal(r.terminals, true);
+    assert.deepEqual(
+      r.projects[0].inProgress.map((t) => [t.id, t.claim, t.stale, t.chief, t.links.map((l) => l.open)]),
+      [
+        [102, "lapsed", true, false, []],
+        [103, "live", false, true, [true]],
+      ],
+    );
+    assert.equal(r.projects[0].counts.stale, 1);
+    // tmux not answering: unknown, nothing stale
+    const u = (await (await withTerms(null).tickets(req("/api/chief/tickets"))).json()) as TicketsData;
+    assert.deepEqual([u.terminals, u.projects[0].inProgress.map((t) => [t.claim, t.stale])], [false, [["unknown", false], ["unknown", false]]]);
+    // nothing in progress or held: the terminals aren't asked
+    store.stars.set(PAUL.subject, { projects: [{ slug: "genie", name: null }], rows: [row(5, "open")], links: [] });
+    asked = 0;
+    await withTerms({ names: [], chief: null }).tickets(req("/api/chief/tickets"));
+    assert.equal(asked, 0);
   });
 });

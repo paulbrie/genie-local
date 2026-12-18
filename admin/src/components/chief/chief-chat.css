@@ -714,41 +714,278 @@
 
 /* ─── Tickets of starred projects (the rail's foot) ────────────────────── */
 
+/* Design A (the owner's pick): per project its name and counts, its tickets on a thin line with a dot each, one line a
+   title (the owner: "title on one single line pls with ..."; the whole of it in the tooltip). A container, so the rows
+   follow the rail's width (220 to 520 px, the phone's Threads tab), not the window's. Meta text is foreground at 60% in
+   light (muted-foreground is under 4.5:1 on a hovered row there), muted-foreground in dark; focus rings are foreground
+   at 60% (--ring is 2.6:1 on white). */
 .chf-tickets {
   @apply flex flex-col border-t lg:max-h-[45%] lg:min-h-0;
+  container: chf-tk / inline-size;
 }
 
+/* the head never wraps: the label gives way (an ellipsis, the whole in the tooltip), the pills keep their size and go
+   compact ("● 3", "⚠ 1") where both wouldn't fit */
 .chf-tickets-head {
-  @apply flex items-center gap-1.5 px-3 py-2 text-left hover:bg-accent/50 [&_svg]:size-3.5 [&_svg]:text-muted-foreground;
+  @apply flex min-h-9 w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden px-3 py-2 text-left outline-none hover:bg-accent/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground/60 [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground;
+}
+
+.chf-tk-label {
+  @apply min-w-0 truncate;
+}
+
+.chf-tickets-head > .chf-tk-star {
+  @apply size-3 fill-current stroke-[1.5] text-amber-500;
+}
+
+.chf-tk-counts {
+  @apply ml-auto flex shrink-0 gap-1;
+}
+
+.chf-tk-counts .chf-pill {
+  @apply gap-1;
+}
+
+.chf-tk-cmark {
+  @apply hidden size-3 shrink-0;
+}
+
+.chf-tk-cdot {
+  @apply size-2 rounded-full bg-amber-600 dark:bg-amber-400;
+}
+
+@container chf-tk (max-width: 255px) {
+  .chf-tk-long {
+    @apply sr-only;
+  }
+
+  .chf-tk-cmark {
+    @apply inline-block;
+  }
+
+  .chf-tk-counts .chf-pill {
+    @apply px-1.5;
+  }
 }
 
 .chf-tickets-body {
-  @apply flex flex-col gap-3 px-3.5 pb-3 text-sm lg:min-h-0 lg:overflow-y-auto;
+  @apply flex flex-col gap-1.5 pb-2.5 lg:min-h-0 lg:overflow-y-auto;
 }
 
-.chf-tproject {
-  @apply flex flex-col gap-1;
+.chf-tk-note {
+  @apply px-3.5 text-xs;
 }
 
-.chf-tproject-name {
-  @apply text-xs font-semibold hover:underline;
+/* a project: its name (a link to its board, one line) and its counts at the right */
+.chf-tk-phead {
+  @apply flex min-w-0 items-baseline gap-2 px-3 py-0.5;
 }
 
-.chf-tproject-none,
-.chf-tproject-more {
-  @apply text-xs;
+/* (the name keeps its room, the counts give way first) */
+.chf-tk-pname {
+  @apply max-w-full min-w-0 shrink-0 truncate rounded-sm py-[3px] text-[13px] leading-[18px] font-semibold outline-none hover:underline hover:underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground/60;
 }
 
-.chf-ticket {
-  @apply flex flex-col gap-0.5 py-0.5;
+.chf-tk-pcount {
+  @apply ml-auto min-w-0 truncate text-[11px] whitespace-nowrap text-foreground/60 tabular-nums dark:text-muted-foreground;
 }
 
-.chf-ticket-title {
-  @apply truncate text-sm hover:underline;
+/* its tickets on a thin line, a dot each on it */
+.chf-tk-list {
+  @apply mr-2 ml-4 border-l border-foreground/15;
 }
 
-.chf-ticket-meta {
-  @apply flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground;
+.chf-tk-row {
+  @apply relative grid min-h-[26px] grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-px rounded-r-md py-1 pr-1.5 pl-3 hover:bg-accent/70;
+  grid-template-areas: "title age" "sub sub";
+}
+
+.chf-tk-mark {
+  @apply absolute top-[9px] -left-[5px] size-[9px] rounded-full;
+  /* (cut out of the line: the rail's own ground, bg-muted/30 over the background) */
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-muted) 30%, var(--color-background));
+}
+
+.chf-tk-row[data-st="ip"] .chf-tk-mark {
+  @apply bg-amber-600 dark:bg-amber-400;
+}
+
+.chf-tk-row[data-st="todo"] .chf-tk-mark {
+  @apply border-[1.5px] border-muted-foreground;
+  background: color-mix(in oklab, var(--color-muted) 30%, var(--color-background));
+}
+
+.chf-tk-row[data-stale] .chf-tk-mark {
+  @apply border-0 bg-red-600 dark:bg-red-400;
+}
+
+/* the row's link covers the row (its ::after); the chips sit above it, buttons of their own */
+.chf-tk-link {
+  grid-area: title;
+  @apply min-w-0 text-[13px] leading-[18px] text-foreground outline-none;
+}
+
+.chf-tk-link::after {
+  @apply absolute inset-y-0 right-0 left-[7px] rounded-r-md content-[''];
+}
+
+.chf-tk-link:focus-visible::after {
+  @apply outline-2 -outline-offset-2 outline-foreground/60;
+}
+
+.chf-tk-title {
+  @apply block truncate;
+}
+
+.chf-tk-num {
+  @apply font-mono text-[11px] text-foreground/60 tabular-nums dark:text-muted-foreground;
+}
+
+.chf-tk-age {
+  grid-area: age;
+  @apply inline-flex items-center gap-[3px] self-start justify-self-end text-[11px] leading-[18px] whitespace-nowrap text-foreground/60 tabular-nums dark:text-muted-foreground [&_svg]:size-3;
+}
+
+.chf-tk-age[data-stale] {
+  @apply font-semibold text-red-700 dark:text-red-300;
+}
+
+/* the second line, only when there's something to say: the holder, a warning, the T-/D- chips */
+.chf-tk-sub {
+  grid-area: sub;
+  @apply flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-[18px];
+}
+
+.chf-tk-who {
+  @apply inline-flex max-w-full min-w-0 items-baseline gap-x-[5px];
+}
+
+.chf-tk-holder {
+  @apply min-w-0 truncate text-foreground/60 dark:text-muted-foreground;
+}
+
+.chf-tk-chief {
+  @apply inline-flex shrink-0 items-center gap-[3px] font-medium text-indigo-800 dark:text-indigo-300 [&_svg]:size-3 [&_svg]:self-center [&_svg]:text-indigo-600 dark:[&_svg]:text-indigo-400;
+}
+
+.chf-tk-warn {
+  @apply shrink-0 whitespace-nowrap text-amber-700 dark:text-amber-300;
+}
+
+.chf-tk-warn[data-stale] {
+  @apply font-medium text-red-700 dark:text-red-300;
+}
+
+.chf-tk-holder + .chf-tk-warn::before,
+.chf-tk-chief + .chf-tk-warn::before {
+  @apply mr-[5px] font-normal text-foreground/60 content-['·'] dark:text-muted-foreground;
+}
+
+.chf-tk-chips {
+  @apply inline-flex flex-wrap gap-1;
+}
+
+.chf-tk-chip {
+  @apply relative z-1 inline-flex h-[18px] items-center rounded border bg-background px-[5px] font-mono text-[10.5px] font-medium whitespace-nowrap text-secondary-foreground outline-none hover:border-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground/60;
+}
+
+/* (a 24 px tall target around an 18 px chip) */
+.chf-tk-chip::before {
+  @apply absolute -inset-x-0.5 -inset-y-[3px] content-[''];
+}
+
+.chf-tk-chip[data-open] {
+  @apply border-transparent bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300;
+}
+
+.chf-tk-more-li {
+  @apply pt-0.5 pl-3;
+}
+
+.chf-tk-more {
+  @apply inline-flex min-h-6 items-center gap-1 rounded-sm text-xs text-foreground/60 outline-none hover:text-foreground hover:underline hover:underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground/60 dark:text-muted-foreground [&_svg]:size-3;
+}
+
+/* the projects with nothing open: one sentence at the end, each name one line */
+.chf-tk-empty {
+  @apply mx-3 mt-1 border-t pt-2 text-xs leading-5 text-muted-foreground;
+}
+
+/* a name and the comma or full stop after it, never apart */
+.chf-tk-ename {
+  @apply whitespace-nowrap;
+}
+
+/* (4 px taller to the pointer than to the line: the padding is taken back by the margins, so the text sits on the
+   sentence's baseline) */
+.chf-tk-empty a {
+  @apply -my-0.5 inline-block max-w-[calc(100%-0.5rem)] truncate rounded-sm py-0.5 align-bottom leading-[inherit] text-secondary-foreground outline-none hover:underline hover:underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground/60;
+}
+
+/* the tooltip: the whole title, then the row's words */
+.chf-tk-tip {
+  @apply flex flex-col gap-0.5;
+}
+
+.chf-tk-tip-meta {
+  @apply opacity-80;
+}
+
+/* from 380 px the holder goes beside the title, the chips under it */
+@container chf-tk (min-width: 380px) {
+  .chf-tk-row {
+    @apply grid-cols-[minmax(0,1fr)_auto_auto];
+    grid-template-areas: "title who age" "chips chips chips";
+  }
+
+  .chf-tk-sub {
+    @apply contents;
+  }
+
+  .chf-tk-who {
+    grid-area: who;
+    @apply self-start justify-self-end text-[11px] leading-[18px] whitespace-nowrap;
+  }
+
+  .chf-tk-chips {
+    grid-area: chips;
+  }
+}
+
+/* touch: rows 44 px, chips 24 px */
+@media (pointer: coarse) {
+  .chf-tickets-head {
+    @apply min-h-11;
+  }
+
+  /* (13 px above the title whatever follows, so the dot stays on its line; less under a second line) */
+  .chf-tk-row {
+    @apply min-h-11 py-[13px];
+  }
+
+  .chf-tk-row:has(.chf-tk-sub) {
+    @apply pb-2;
+  }
+
+  .chf-tk-mark {
+    @apply top-[17.5px];
+  }
+
+  .chf-tk-chip {
+    @apply h-6 px-[7px] text-[11px];
+  }
+
+  .chf-tk-chip::before {
+    @apply -inset-y-1;
+  }
+
+  .chf-tk-more {
+    @apply min-h-8;
+  }
+
+  .chf-tk-empty {
+    @apply leading-7;
+  }
 }
 
 /* ─── The chat bar (every view's foot; sticky on a phone) ──────────────── */

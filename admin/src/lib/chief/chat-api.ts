@@ -35,7 +35,7 @@ import { ChatError, closeFactsOf, type ChatMessage, type OpenThreadInput, type T
 import { plainLine } from "./light-text";
 import { ChiefNotReady, type Decision, type DecisionEvent, type DeliveryState } from "./store";
 import { teamView, type TeamSource, type TeamView, type ThreadWorkerIn } from "./team-core";
-import { groupTickets, type TicketProject } from "./tickets-core";
+import { groupTickets, STALE_DAYS, type TicketProject } from "./tickets-core";
 import type { StarredTickets } from "./tickets";
 
 export type ChatApiStore = {
@@ -80,13 +80,21 @@ export type ChatApiDeps = {
   posted?: () => void;
   /** the chief's sub-agents (lib/agent-team.ts for its terminal's session), or why they can't be known */
   team(): Promise<TeamSource>;
+  /**
+   * The admin's terminals open now, by name, and which is the Chief of Staff's (one tmux list of its sessions, never a
+   * screen); null when they can't be read: a holder's claim is then "unknown", never stale for it.
+   */
+  terminals?(): Promise<{ names: string[]; chief: string | null } | null>;
   now?: () => Date;
 };
 
 /** GET /api/chief/team */
 export type TeamData = { team: TeamView; now: string };
-/** GET /api/chief/tickets */
-export type TicketsData = { starred: number; projects: TicketProject[]; now: string };
+/**
+ * GET /api/chief/tickets. `terminals`: whether the holders' terminals could be read (false: no claim is "lapsed", none
+ * stale for it); `staleDays`: the stale rule's days (tickets-core.ts isStale).
+ */
+export type TicketsData = { starred: number; projects: TicketProject[]; now: string; terminals?: boolean; staleDays?: number };
 
 // ─── What the page gets ─────────────────────────────────────────────────────
 
@@ -512,16 +520,20 @@ export function chatApi(d: ChatApiDeps) {
       return json(200, { team: teamView(source, workers, t), now: t.toISOString() } satisfies TeamData);
     },
 
-    /** GET: the tickets not done of the projects this person starred (theirs only), grouped; read only. */
+    /**
+     * GET: the tickets not done of the projects this person starred (theirs only), grouped, with which are stale; a
+     * starred project with nothing open still listed (at the end). Read only. The holders' terminals are read only when
+     * something is in progress or held.
+     */
     async tickets(req: Request): Promise<NextResponse> {
       const me = await d.who(req);
       if (!me) return fail(401, "Sign in first.");
       const t = now();
       const s = await d.store.starredTickets(me.subject);
-      const projects = groupTickets(s.rows, s.links, t);
-      // a starred project with nothing open still shows, saying so
-      for (const p of s.projects) if (!projects.some((x) => x.slug === p.slug)) projects.push({ slug: p.slug, name: p.name || p.slug, inProgress: [], open: [], moreOpen: 0 });
-      return json(200, { starred: s.projects.length, projects, now: t.toISOString() } satisfies TicketsData);
+      const held = s.rows.some((r) => r.assignee || r.status === "in_progress");
+      const terms = held && d.terminals ? await d.terminals().catch(() => null) : null;
+      const projects = groupTickets(s.rows, s.links, t, { live: terms ? new Set(terms.names) : null, chief: terms?.chief ?? null, starred: s.projects });
+      return json(200, { starred: s.projects.length, projects, now: t.toISOString(), terminals: !!terms, staleDays: STALE_DAYS } satisfies TicketsData);
     },
 
     /** PATCH {action: close|reopen}: an admin's only (403 otherwise, nothing changed). */

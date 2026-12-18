@@ -44,7 +44,12 @@ import {
 // and "…, step 3".
 
 type State = { delivery: ChiefDelivery; timer: NodeJS.Timeout | null; run: () => void };
-const g = globalThis as unknown as { __chiefSweeper?: State; __chiefNow?: { at: number; value: Promise<ChiefNow> }; __chiefTeam?: { at: number; value: Promise<TeamSource> } };
+const g = globalThis as unknown as {
+  __chiefSweeper?: State;
+  __chiefNow?: { at: number; value: Promise<ChiefNow> };
+  __chiefTeam?: { at: number; value: Promise<TeamSource> };
+  __chiefTerms?: { at: number; value: Promise<Terms> };
+};
 
 /** Every 10 s, a sweep when anything waits: never throws, never holds the process up. */
 export function startChiefSweeper(): void {
@@ -160,6 +165,23 @@ function chiefTeam(): Promise<TeamSource> {
     return { known: true, terminal: name, agents: (team?.agents ?? []).map((a) => ({ id: a.id, title: a.title, role: a.role, family: a.family, state: a.state, startedAt: a.startedAt, lastAt: a.lastAt, doing: a.doing })) };
   })().catch((): TeamSource => ({ known: false, why: "The chief's agents couldn't be read." }));
   g.__chiefTeam = { at: Date.now(), value };
+  return value;
+}
+
+type Terms = { names: string[]; chief: string | null } | null;
+
+/**
+ * The admin's terminals open now, by name, and the Chief of Staff's among them, for the tickets' claims: one tmux list
+ * of the sessions (chiefSessions: names and marks, never a screen), kept 10 s whoever looks; null when tmux can't be
+ * asked (a claim is then "unknown", never stale for it).
+ */
+function terminalsNow(): Promise<Terms> {
+  const c = g.__chiefTerms;
+  if (c && Date.now() - c.at < 10_000) return c.value;
+  const value = chiefSessions()
+    .then((list): Terms => ({ names: list.map((t) => t.name), chief: chiefOf(list) }))
+    .catch((): Terms => null);
+  g.__chiefTerms = { at: Date.now(), value };
   return value;
 }
 
@@ -293,6 +315,7 @@ export function chatRoutes(): ChatApi {
     chief: chiefNow,
     posted: kickChiefSweeper,
     team: chiefTeam,
+    terminals: terminalsNow,
   });
 }
 

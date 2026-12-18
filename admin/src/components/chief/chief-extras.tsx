@@ -1,17 +1,19 @@
 "use client";
 
-import { ChevronDown, ChevronRight, Paperclip, Send, Users } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, Crown, Paperclip, Send, Star, TriangleAlert, Users } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 
 import { openAgentTeam } from "@/components/agent-team-overlay";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { attachmentsLine } from "@/lib/chief/attach-core";
 import type { ChatData, MessageView, TeamData, TicketsData } from "@/lib/chief/chat-api";
 import { CHAT_LIMITS, elapsed } from "@/lib/chief/chat-core";
 import { plainLine } from "@/lib/chief/light-text";
 import { teamLine, type TeamMember, type TeamView } from "@/lib/chief/team-core";
-import type { TicketView } from "@/lib/chief/tickets-core";
+import { compactAge, countsLine, countsOf, emptyProjects, nothingOpen, ticketTotals, ticketWords, type TicketView } from "@/lib/chief/tickets-core";
+import { CHIEF_TITLE } from "@/lib/chief-of-staff";
 import { formatDateTime } from "@/lib/format";
 import { DICTATE_KEYS } from "@/lib/speech-input-core";
 
@@ -19,7 +21,7 @@ import { useAttachDraft } from "./attachments";
 import { deliveryWords } from "./chat-parts";
 import { call, sendMessage } from "./chat-client";
 import { DictateButton, DictationLine, InterimGhost, useChatDictation } from "./chat-dictation";
-import { ago, agoText } from "./decision-card";
+import { agoText } from "./decision-card";
 import "./chief.css";
 import "./chief-chat.css";
 
@@ -142,7 +144,24 @@ export function TeamPanel({ team, now, chiefName, onOpenThread, onClose }: { tea
 
 const OPEN_KEY = "admin.chief.tickets";
 
-/** The tickets not done of the projects this person starred, grouped; folded or not as this browser left it. */
+/** A tooltip of the block (the shared one, never the browser's `title`): its trigger is `children`'s own element. */
+function Tip({ text, children }: { text: ReactNode; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={children} />
+      <TooltipContent side="top">{text}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * The tickets not done of the projects this person starred (design A, the owner's pick): a head that never wraps
+ * (Tickets, the star, "N in progress" and "N stale" pills, compact below 256 px), then per project its name and counts
+ * and its tickets on a thin line, a dot each (filled: in progress, hollow: to do, red: stale), one line per title with
+ * the whole of it in the tooltip, and a second line only when there's something to say (the holder, "no live claim",
+ * the threads and decisions naming it). Projects with nothing open are one sentence at the end. Folded or not as this
+ * browser left it.
+ */
 export function TicketsBlock({ onOpenThread, onFullCard }: { onOpenThread: (id: number) => void; onFullCard: (n: number) => void }) {
   // (the page draws this only in the browser, once its data came: no server render to match)
   const [open, setOpen] = useState(() => typeof window === "undefined" || localStorage.getItem(OPEN_KEY) !== "0");
@@ -152,67 +171,171 @@ export function TicketsBlock({ onOpenThread, onFullCard }: { onOpenThread: (id: 
       localStorage.setItem(OPEN_KEY, v ? "0" : "1");
       return !v;
     });
-  const inProgress = data?.projects.reduce((n, p) => n + p.inProgress.length, 0) ?? 0;
-  const row = (slug: string, t: TicketView) => (
-    <li key={t.id} className="chf-ticket">
-      <Link className="chf-ticket-title" href={`/projects/${encodeURIComponent(slug)}/tasks?task=${t.id}`} title="Open the ticket on its board">
-        <span className="chf-mono">#{t.id}</span> {t.title}
-      </Link>
-      <span className="chf-ticket-meta">
-        <span className="chf-pill" data-tone={t.status === "in_progress" ? "work" : "idle"}>
-          {t.status === "in_progress" ? "in progress" : "to do"}
-        </span>
-        <span title={t.claimed ? "an agent's claim on it is live" : undefined}>{t.holder ? `${t.holder}${t.claimed ? " ●" : ""}` : "nobody"}</span>
-        <span title={formatDateTime(t.since)}>{ago(t.since)}</span>
-        {t.links.map((l) =>
-          l.kind === "thread" ? (
-            <button key={`t${l.id}`} type="button" className="chf-link" onClick={() => onOpenThread(l.id)} title={l.title}>
-              T-{l.id}
-            </button>
-          ) : (
-            <button key={`d${l.id}`} type="button" className="chf-link" onClick={() => onFullCard(l.id)} title={l.title}>
-              D-{l.id}
-            </button>
-          ),
-        )}
-      </span>
-    </li>
-  );
+  const projects = data?.projects ?? [];
+  const totals = ticketTotals(projects);
+  const busy = projects.filter((p) => !nothingOpen(p));
+  const empty = emptyProjects(projects);
+  const now = data?.now ?? "";
+  const headTip = `Tickets of the projects you starred${totals.inProgress ? `: ${totals.inProgress} in progress` : ""}${totals.stale ? `, ${totals.stale} stale (in progress, nothing done for ${data?.staleDays ?? 7} days or more, nobody holding it)` : ""}`;
   return (
     <section className="chf-tickets" aria-label="Tickets of starred projects">
-      <button type="button" className="chf-tickets-head" onClick={toggle} aria-expanded={open}>
-        {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
-        <span className="chf-h">Starred projects&apos; tickets</span>
-        {inProgress > 0 && <span className="chf-pill" data-tone="work">{inProgress} in progress</span>}
-      </button>
+      <Tip text={headTip}>
+        <button type="button" className="chf-tickets-head" onClick={toggle} aria-expanded={open}>
+          {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+          <span className="chf-h chf-tk-label">
+            Tickets<span className="sr-only"> of starred projects</span>
+          </span>
+          <Star aria-hidden className="chf-tk-star" />
+          <span className="chf-tk-counts">
+            {totals.inProgress > 0 && (
+              <span className="chf-pill" data-tone="work">
+                <span className="chf-tk-cmark chf-tk-cdot" aria-hidden />
+                {totals.inProgress}
+                <span className="chf-tk-long"> in progress</span>
+              </span>
+            )}
+            {totals.stale > 0 && (
+              <span className="chf-pill" data-tone="need">
+                <TriangleAlert aria-hidden className="chf-tk-cmark" />
+                {totals.stale}
+                <span className="chf-tk-long"> stale</span>
+              </span>
+            )}
+          </span>
+        </button>
+      </Tip>
       {open && (
         <div className="chf-tickets-body">
-          {error && <p className="chf-muted">{error}</p>}
-          {!data && !error && <p className="chf-muted">Reading…</p>}
-          {data && !data.starred && <p className="chf-muted">Star a project to see its tickets here: the star by its name in the sidebar (on hover), or in the project&apos;s header.</p>}
-          {data?.projects.map((p) => (
-            <div key={p.slug} className="chf-tproject">
-              <Link className="chf-tproject-name" href={`/projects/${encodeURIComponent(p.slug)}/tasks`}>
-                {p.name}
-              </Link>
-              {!p.inProgress.length && !p.open.length ? (
-                <p className="chf-muted chf-tproject-none">Nothing open.</p>
-              ) : (
-                <ul>
-                  {p.inProgress.map((t) => row(p.slug, t))}
-                  {p.open.map((t) => row(p.slug, t))}
+          {error && <p className="chf-muted chf-tk-note">{error}</p>}
+          {!data && !error && <p className="chf-muted chf-tk-note">Reading…</p>}
+          {data && !data.starred && <p className="chf-muted chf-tk-note">Star a project to see its tickets here: the star by its name in the sidebar (on hover), or in the project&apos;s header.</p>}
+          {busy.map((p) => {
+            const board = `/projects/${encodeURIComponent(p.slug)}/tasks`;
+            return (
+              <div key={p.slug} className="chf-tk-proj">
+                <div className="chf-tk-phead">
+                  <Tip text={p.name !== p.slug ? `${p.name} · ${p.slug}` : p.name}>
+                    <Link className="chf-tk-pname" href={board}>
+                      {p.name}
+                    </Link>
+                  </Tip>
+                  <span className="chf-tk-pcount">{countsLine(countsOf(p))}</span>
+                </div>
+                <ul className="chf-tk-list" aria-label={p.name}>
+                  {[...p.inProgress, ...p.open].map((t) => (
+                    <TicketLine key={t.id} slug={p.slug} t={t} now={now} onOpenThread={onOpenThread} onFullCard={onFullCard} />
+                  ))}
+                  {p.moreOpen > 0 && (
+                    <li className="chf-tk-more-li">
+                      <Link className="chf-tk-more" href={board}>
+                        +{p.moreOpen} more to do <ArrowRight aria-hidden />
+                      </Link>
+                    </li>
+                  )}
                 </ul>
-              )}
-              {p.moreOpen > 0 && (
-                <Link className="chf-link chf-muted chf-tproject-more" href={`/projects/${encodeURIComponent(p.slug)}/tasks`}>
-                  +{p.moreOpen} more to do
-                </Link>
-              )}
-            </div>
-          ))}
+              </div>
+            );
+          })}
+          {empty.length > 0 && (
+            <p className="chf-tk-empty">
+              Nothing open in{" "}
+              {empty.map((p, i) => (
+                <Fragment key={p.slug}>
+                  <span className="chf-tk-ename">
+                    <Link href={`/projects/${encodeURIComponent(p.slug)}/tasks`}>{p.name}</Link>
+                    {i < empty.length - 1 ? "," : "."}
+                  </span>
+                  {i < empty.length - 1 && " "}
+                </Fragment>
+              ))}
+            </p>
+          )}
         </div>
       )}
     </section>
+  );
+}
+
+/** One ticket: its dot on the line, #number and title (one line), age; under them the holder and the T-/D- chips. */
+function TicketLine({ slug, t, now, onOpenThread, onFullCard }: { slug: string; t: TicketView; now: string; onOpenThread: (id: number) => void; onFullCard: (n: number) => void }) {
+  const ip = t.status === "in_progress";
+  // (an older server's view has no claim: nothing said about it)
+  const warn = ip && t.holder && t.claim === "lapsed" ? "no live claim" : ip && !t.holder ? "nobody on it" : null;
+  const words = ticketWords(t, now, CHIEF_TITLE);
+  const who = t.holder || warn;
+  return (
+    <li className="chf-tk-row" data-st={ip ? "ip" : "todo"} data-stale={t.stale ? "" : undefined}>
+      <span className="chf-tk-mark" aria-hidden />
+      <Tip
+        text={
+          <span className="chf-tk-tip">
+            <span>
+              #{t.id} {t.title}
+            </span>
+            <span className="chf-tk-tip-meta">{words.slice(2, 3).toUpperCase() + words.slice(3)}</span>
+          </span>
+        }
+      >
+        <Link className="chf-tk-link" href={`/projects/${encodeURIComponent(slug)}/tasks?task=${t.id}`}>
+          <span className="chf-tk-title">
+            <span className="chf-tk-num">#{t.id}</span> {t.title}
+          </span>
+          <span className="sr-only">{words}</span>
+        </Link>
+      </Tip>
+      <span className="chf-tk-age" aria-hidden data-stale={t.stale ? "" : undefined}>
+        {t.stale && <TriangleAlert />}
+        {now ? compactAge(t.since, now) : ""}
+      </span>
+      {(who || t.links.length > 0) && (
+        <span className="chf-tk-sub">
+          {who && (
+            <span className="chf-tk-who" aria-hidden>
+              {t.holder &&
+                (t.chief ? (
+                  <span className="chf-tk-chief">
+                    <Crown />
+                    {CHIEF_TITLE}
+                  </span>
+                ) : (
+                  <span className="chf-tk-holder">{t.holder}</span>
+                ))}
+              {warn && (
+                <span className="chf-tk-warn" data-stale={t.stale ? "" : undefined}>
+                  {warn}
+                </span>
+              )}
+            </span>
+          )}
+          {t.links.length > 0 && (
+            <span className="chf-tk-chips">
+              {t.links.map((l) =>
+                l.kind === "thread" ? (
+                  <Tip key={`t${l.id}`} text={`T-${l.id} ${l.title}`}>
+                    <button type="button" className="chf-tk-chip" onClick={() => onOpenThread(l.id)} aria-label={`Open thread T-${l.id}: ${l.title}`}>
+                      T-{l.id}
+                    </button>
+                  </Tip>
+                ) : (
+                  <Tip key={`d${l.id}`} text={`D-${l.id}, ${l.open ? "waiting for an answer" : "answered, with the chief"}: ${l.title}`}>
+                    <button
+                      type="button"
+                      className="chf-tk-chip"
+                      data-open={l.open ? "" : undefined}
+                      onClick={() => onFullCard(l.id)}
+                      aria-label={`Open decision D-${l.id}, ${l.open ? "waiting for an answer" : "answered"}: ${l.title}`}
+                    >
+                      D-{l.id}
+                      {l.open ? " open" : ""}
+                    </button>
+                  </Tip>
+                ),
+              )}
+            </span>
+          )}
+        </span>
+      )}
+    </li>
   );
 }
 

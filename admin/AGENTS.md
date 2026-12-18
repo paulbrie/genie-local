@@ -1354,11 +1354,34 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   and every thread staffer, is staff): reliable for Claude sub-agents, blind to an advisor run another way unless it is
   reported. Active: running, quiet (mid-task, nothing written for 5 minutes) or waiting. No chief terminal, or its
   session not found: "team unknown", never 0.
-- **Tickets of the starred projects** (`GET /api/chief/tickets`, `tickets.ts`, grouping in `tickets-core.ts`, tested):
-  the viewer's own stars (`project_stars`), every project not archived with its tickets not done (tasks have no
-  "review" status): in progress first, then to do (the first 3, "+N more to do" linking to the board), each with its
-  number, title, status, holder, age and a link to it (`/projects/<slug>/tasks?task=<id>`), and the open threads and
-  decisions naming it. Read only; folds (`admin.chief.tickets`). None starred: how to star one.
+- **Tickets of the starred projects** (`GET /api/chief/tickets`, `tickets.ts`, grouping, stale rule, ages and counts in
+  `tickets-core.ts`, tested in `tickets-core.test.ts`; the owner's pick of three designs, "A: compact rows under each
+  project"): the viewer's own stars (`project_stars`), every project not archived with its tickets not done (tasks have
+  no "review" status). The head never wraps: chevron, "Tickets" and the star (the label truncates, the shared tooltip
+  says the rest), "N in progress" and, when any, "N stale" pills that keep their size and turn compact ("● 3", "⚠ 1")
+  where the block is under 256 px wide. Per project with something open: its name (a link to the board, one line; the
+  counts beside it give way first) and "2 in progress · 7 to do"; its tickets on a thin line, a dot each (filled amber:
+  in progress, hollow: to do, red: stale), in progress first, then the first 3 to do and "+N more to do →". A row is
+  one link to the ticket (`/projects/<slug>/tasks?task=<id>`, the link's `::after` covers the row, a visible focus ring,
+  26 px, 44 on touch): muted `#n`, the title on ONE line with an ellipsis (the owner: "title on one single line pls
+  with ..."; the whole title and the row's words in the shared tooltip, never `title`), the age right-aligned and
+  compact (`compactAge`: "now", "45m", "2h", "3d", "12d", "1y"; since it was given when in progress, else made). A
+  second line only when there's something to say: the holder (the Chief of Staff's terminal as "Chief of Staff" with
+  the crown), "no live claim" (amber; red when stale) or "nobody on it" for one in progress, and chips for the open
+  threads ("T-4") and the open or answered decisions ("D-21 open" in red, "D-19") naming it, buttons that open them on
+  this page; from 380 px the holder sits beside the title. The starred projects with nothing open are one sentence at
+  the end ("Nothing open in acccess, admin-v3, armata.", each name a link). Screen readers get each row's words
+  (`ticketWords`: ", in progress, held by genie-92, for 50 days, stale: no live claim"). **Stale** (`isStale`): in
+  progress, no activity for `STALE_DAYS` (7) days or more, and nobody holding it: its holder's terminal gone and its
+  lease run out (`claimOf`, the local-genie MCP's `claimState` rule), or no holder at all. Activity is the later of
+  `tasks.updated_at` (every change through the board or the MCP: status, fields, a claim, a release; not a reorder,
+  not a lease renewed) and its last comment. The terminals are one `tmux list-sessions` (`chiefSessions`: names and
+  the chief's mark, never a screen), kept 10 s, asked only when a ticket is in progress or held; unreadable: claims
+  "unknown", never stale for it. The answer is additive (`counts`, and per ticket `claim`, `chief`, `activeAt`,
+  `stale`, a decision link's `open`; `terminals`, `staleDays`), the empty projects still in `projects` (last, by name)
+  for an older page. Projects with the most in progress first, then by name. Read only; folds
+  (`admin.chief.tickets`). None starred: how to star one. The look is `.chf-tk-*` in `chief-chat.css` (a container,
+  so it follows the rail's width from 220 to 520 px and the phone's Threads tab).
 - **The browser tab** (`title-badge.ts` pure and tested, `use-title-badge.ts`, called by the sidebar on every page):
   "(3) <title>" and a red badge on the favicon (drawn on a canvas over the icon; the original put back at 0 or when
   the sidebar goes; where it can't be drawn, the title alone). For those who see the Chief of Staff entry: an admin,
@@ -1380,9 +1403,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `chief_thread_seen`, and `chief_decisions.thread_id`; none declared in schema.ts. Decisions read the thread through
   `to_jsonb(d)->>'thread_id'`, so this build runs on a database before 0047 (the chat says "not ready", decisions work
   as in step 1) and a build before it runs on one after. Tests: `chat-core.test.ts`, `light-text.test.ts`,
-  `chat-print.test.ts`, `team-core.test.ts`, `chat-api.test.ts` (a store in memory: authorisation, a member's close,
-  the team and tickets), `title-badge.test.ts`; `chat-store.test.ts` needs `CHIEF_CHAT_TEST_DATABASE_URL` (migrated)
-  and `CHIEF_TEST_PRE47_DATABASE_URL` (migrated to 0044). Not built yet: notifications, a page to answer the chief's
+  `chat-print.test.ts`, `team-core.test.ts`, `tickets-core.test.ts`, `chat-api.test.ts` (a store in memory:
+  authorisation, a member's close, the team and tickets with and without the terminals), `title-badge.test.ts`;
+  `chat-store.test.ts` needs `CHIEF_CHAT_TEST_DATABASE_URL` (migrated) and `CHIEF_TEST_PRE47_DATABASE_URL` (migrated
+  to 0044). Not built yet: notifications, a page to answer the chief's
   permission prompts.
 - **For the chief's rule** (with step 1's, above; for the skill once this is live):
 
