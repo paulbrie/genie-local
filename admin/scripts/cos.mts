@@ -30,6 +30,7 @@
 //   … thread open --title "…" [--project <slug>] [--ticket <n>] [--summary "…"] [--from <M-n>]   prints T-n
 //   … thread post <T-n> [--attach <path> …] "…" | thread summary <T-n> "…" | thread state <T-n> working|needs_you|done
 //   … thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
+//   … thread project <T-n> <slug|none>      (set or clear a thread's project afterwards)
 //   … thread staff <T-n> --name "…" --state running|waiting|finished|failed [--note "…"] [--agent <sub-agent id>]
 //     (the agents the chief delegates to are "staff" on the page; `thread worker` is the same command, kept)
 //
@@ -100,6 +101,7 @@ import {
   readStream,
   reportWorker,
   setSummary,
+  setThreadProject,
   setThreadState,
   unreadForChief,
   workersOf,
@@ -117,6 +119,7 @@ const USAGE = `usage: cos decide open --kind <${DECISION_KINDS.join("|")}> --tit
           | thread open --title "…" [--project <slug>] [--ticket <n>] [--summary "…"] [--from <M-n>]
           | thread post <T-n> [--attach <path> …] "…" | thread summary <T-n> "…" | thread state <T-n> <${THREAD_STATES.join("|")}>
           | thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
+          | thread project <T-n> <slug|none>
           | thread staff <T-n> --name "…" --state <${WORKER_STATES.join("|")}> [--note "…"] [--agent <its id>]`;
 
 class Usage extends Error {}
@@ -645,6 +648,16 @@ async function thread(db: Db, command: string | undefined, rest: string[], value
     console.log(`${threadRef(id)} is ${THREAD_LABEL[threadView(t)]}${threadView(t) !== state ? ` (a decision of its waits: it shows as needing you until it's answered)` : ""}.`);
     return;
   }
+  if (command === "project") {
+    const id = tRef(rest[0]);
+    const word = rest[1];
+    if (!word) throw new Usage("thread project <T-n> <project's folder name | none>");
+    const clear = word === "none";
+    if (!clear && !PROJECT_RE.test(word)) throw new Usage("a project is its folder name (or none to clear it)");
+    const t = await setThreadProject(db, id, clear ? null : word);
+    console.log(t.project ? `${threadRef(id)}: project ${t.project}.` : `${threadRef(id)}: no project.`);
+    return;
+  }
   if (command === "close") {
     const id = tRef(rest[0]);
     const why = typeof values.why === "string" ? keptText(values.why) : null;
@@ -677,7 +690,7 @@ async function thread(db: Db, command: string | undefined, rest: string[], value
     const id = tRef(rest[0]);
     const t = await getThread(db, id);
     if (!t) throw new ChiefError(`No thread T-${id}.`);
-    console.log(`${threadRef(t.id)} "${neutralLine(t.title, 120)}" · ${THREAD_LABEL[threadView(t)]}${t.project ? ` · ${t.project}` : ""}${t.ticket ? ` #${t.ticket}` : ""}`);
+    console.log(`${threadRef(t.id)} "${neutralLine(t.title, 120)}" · ${THREAD_LABEL[threadView(t)]}${t.project ? ` · project ${t.project}` : ""}${t.ticket ? ` #${t.ticket}` : ""}`);
     console.log(`opened ${at(t.createdAt)} by ${t.origin === "chief" ? "you" : neutralLine(t.createdByName ?? "someone", 40)}${t.fromMessageId ? ` from ${messageRef(t.fromMessageId)}` : ""}${t.closedAt ? ` · closed ${at(t.closedAt)} (${t.closedHow}${t.closedByName ? `, ${neutralLine(t.closedByName, 40)}` : ""})` : ""}`);
     console.log(t.summary ? `where it stands (${at(t.summaryAt ?? t.createdAt)}):\n${t.summary.split("\n").map((l) => `  ${l}`).join("\n")}` : "where it stands: not said yet");
     const numbers = await decisionsOfThread(db, id);

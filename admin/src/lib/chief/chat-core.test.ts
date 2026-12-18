@@ -10,6 +10,7 @@ import {
   deliveryLine,
   elapsed,
   messageDelivery,
+  projectTag,
   parseRef,
   railGroup,
   standingOf,
@@ -173,5 +174,22 @@ describe("chief chat: what the page shows", () => {
     assert.equal(threadBadge({ view: "done", waitingDecisions: 0, liveWorkers: 0, lastOutcome: "pushed", startedLive: null }, T0), "pushed");
     assert.equal(threadBadge({ view: "closed", waitingDecisions: 0, liveWorkers: 0, lastOutcome: null, startedLive: null }, T0), "closed");
     assert.equal(elapsed(min(-3 * 24 * 60), T0), "3 days");
+  });
+});
+
+describe("a thread's project tag", () => {
+  const known = new Map<string, string | null>([["acccess", "Acccess app"], ["admin", null]]);
+  it("is the display name of a known project, else its folder name, and can be linked", () => {
+    assert.deepEqual(projectTag("acccess", known), { label: "Acccess app", known: true });
+    assert.deepEqual(projectTag("admin", known), { label: "admin", known: true });
+  });
+  it("is the stored text neutralised for a project the server doesn't know, and not linked", () => {
+    assert.deepEqual(projectTag("old-thing", known), { label: "old-thing", known: false });
+    assert.deepEqual(projectTag("a\u202eb\u0000\n c\u200bd", new Map()), { label: "a b c d", known: false });
+    assert.equal(projectTag("x".repeat(100), new Map())!.label.length, 60);
+  });
+  it("is nothing without a project", () => {
+    assert.equal(projectTag(null, known), null);
+    assert.equal(projectTag("", known), null);
   });
 });

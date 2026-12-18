@@ -210,7 +210,25 @@
 }
 
 .chf-rail-line {
-  @apply truncate text-xs text-muted-foreground;
+  @apply min-w-0 flex-1 truncate text-xs text-muted-foreground;
+}
+
+/* the second line: the project's tag (it gives way, 45% at most), then where it stands */
+.chf-rail-sub {
+  @apply flex min-w-0 items-center gap-1.5;
+}
+
+/* a thread's project, a small quiet chip (the rail's rows, pointer cards, the thread's header) */
+.chf-ptag {
+  @apply inline-block max-w-[45%] shrink-0 truncate rounded border bg-muted/50 px-1 text-[10px] leading-4 font-medium align-middle text-muted-foreground;
+}
+
+.chf-ptag-link {
+  @apply max-w-full hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none;
+}
+
+.chf-new-project {
+  @apply h-8 w-full rounded-md border bg-background px-2 text-sm;
 }
 
 .chf-rail-none {
@@ -901,4 +919,8 @@
 
 .chf-dict-error button {
   @apply mt-px shrink-0 rounded opacity-70 hover:opacity-100 [&_svg]:size-3;
+}
+
+.chf-thread-meta .chf-ptag {
+  @apply max-w-[16rem] text-xs;
 }

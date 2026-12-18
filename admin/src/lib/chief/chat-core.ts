@@ -32,6 +32,28 @@ export const CHAT_LIMITS = {
 /** Text as kept: no NUL, CRLF as LF, trimmed (core's `kept`, for chat text). */
 export const keptText = (s: string) => s.replace(/\u0000/g, "").replace(/\r\n?/g, "\n").trim();
 
+/** A project the server knows: its folder name and its display name (null when it has none). */
+export type ProjectChoice = { slug: string; name: string | null };
+
+/**
+ * A thread's project as the page tags it: the display name when the slug is a known project (its name, else its
+ * slug), else the stored text as written, neutralised (controls, hidden and bidi characters dropped, whitespace
+ * folded, 60 characters). `known` is whether the page may link to it. Null: no project.
+ */
+export function projectTag(project: string | null | undefined, known: ReadonlyMap<string, string | null>): { label: string; known: boolean } | null {
+  if (!project) return null;
+  if (known.has(project)) return { label: neutralTag(known.get(project) || project), known: true };
+  return { label: neutralTag(project), known: false };
+}
+
+function neutralTag(s: string): string {
+  const t = s
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return t.length > 60 ? `${t.slice(0, 59)}…` : t;
+}
+
 /** A client's key for a message (a retried POST is one message): letters, digits, - and _, 8 to 64. */
 export const CLIENT_KEY_RE = /^[\w-]{8,64}$/;
 

@@ -273,9 +273,37 @@ describe("chief chat api: what's sent", () => {
     assert.deepEqual(page.main.messages[0].attachments, [view]);
   });
 
+  it("tags a thread with its project: the display name when the server knows it, else the stored text; the page carries the choices", async () => {
+    store.threads[0] = facts(1, { title: "Invite links expire", project: "acccess", ticket: 964 });
+    store.threads[1] = facts(2, { title: "Battles", project: "gone\u202e-project" });
+    let page = (await (await api().page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.equal(page.threads[0].projectTag?.label, "acccess", "no names known: the slug as written");
+    assert.deepEqual(page.projects, []);
+    Object.assign(store, { projects: async () => [{ slug: "acccess", name: "Acccess app" }] });
+    page = (await (await api().page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.deepEqual(page.threads[0].projectTag, { slug: "acccess", label: "Acccess app", known: true });
+    assert.deepEqual(page.threads[1].projectTag, { slug: "gone\u202e-project", label: "gone -project", known: false });
+    assert.equal(page.threads[0].line, "#964", "the project is in the tag, not in the line");
+    assert.deepEqual(page.projects, [{ slug: "acccess", name: "Acccess app" }]);
+    const found = (await (await api().search(req("/api/chief/threads?q=invite"))).json()) as { threads: { projectTag: { label: string } | null }[] };
+    assert.equal(found.threads[0].projectTag?.label, "Acccess app");
+    delete (store as { projects?: unknown }).projects;
+  });
+
+  it("a thread opened on the page keeps its project", async () => {
+    viewer = IOANA;
+    const res = await api().create(req("/api/chief/threads", "POST", { title: "Battles again", body: "x", project: "acccess" }));
+    assert.equal(res.status, 201);
+    assert.equal(store.opened.at(-1)?.project, "acccess");
+    assert.equal((await api().create(req("/api/chief/threads", "POST", { title: "Battles again", body: "x", project: "a b" }))).status, 400);
+  });
+
   it("checks a new thread: a title, and a first message or a main-chat message", () => {
-    assert.deepEqual(parseNewThread({ title: " Map  editor undo ", body: "it loses a stroke" }), { ok: true, title: "Map editor undo", body: "it loses a stroke", fromMessage: null, note: null });
-    assert.deepEqual(parseNewThread({ title: "Battles", fromMessage: 12 }), { ok: true, title: "Battles", body: null, fromMessage: 12, note: null });
+    assert.deepEqual(parseNewThread({ title: " Map  editor undo ", body: "it loses a stroke" }), { ok: true, title: "Map editor undo", body: "it loses a stroke", fromMessage: null, note: null, project: null });
+    assert.deepEqual(parseNewThread({ title: "Battles", fromMessage: 12 }), { ok: true, title: "Battles", body: null, fromMessage: 12, note: null, project: null });
+    assert.equal((parseNewThread({ title: "Battles", body: "x", project: "acccess" }) as { project: string }).project, "acccess");
+    assert.equal((parseNewThread({ title: "Battles", body: "x", project: "" }) as { project: null }).project, null);
+    for (const bad of ["a b", "../x", 12, "x".repeat(81)]) assert.equal(parseNewThread({ title: "Battles", body: "x", project: bad }).ok, false, String(bad));
     assert.match((parseNewThread({ title: "Battles" }) as { message: string }).message, /first message/);
     assert.match((parseNewThread({ title: "ab", body: "x" }) as { message: string }).message, /3 characters/);
     assert.equal(parseNewThread({ title: "Battles", fromMessage: "12" }).ok, false);

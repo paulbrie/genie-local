@@ -37,7 +37,9 @@ import {
   teamWorkers,
   unseenAnswers,
   sentRecently,
+  projectChoices,
   setSummary,
+  setThreadProject,
   setThreadState,
   threadsFrom,
   unreadForChief,
@@ -236,6 +238,24 @@ describe("chief chat's database", { skip: !URL && "no CHIEF_CHAT_TEST_DATABASE_U
     assert.equal(await reopenThread(db, busy.thread.id, "Paul"), false);
     const words = (await listStream(db, busy.thread.id)).messages.filter((m) => m.kind === "event").map((m) => m.body);
     assert.ok(words.includes("Closed by Paul.") && words.includes("Opened again: Ioana wrote in it."), words.join(" | "));
+  });
+
+  it("a thread's project: set and cleared afterwards, found by search (its folder name and its display name), the server's projects listed", async () => {
+    await q("delete from projects where slug like 'chat-test-p%'");
+    await q("insert into projects (slug, path, name) values ('chat-test-pa', '/tmp/pa', 'Zebra Quest'), ('chat-test-pb', '/tmp/pb', null), ('chat-test-pc', '/tmp/pc', 'Hidden Away')");
+    await q("update projects set archived = true where slug = 'chat-test-pc'");
+    const choices = (await projectChoices(db)).filter((p) => p.slug.startsWith("chat-test-p"));
+    assert.deepEqual(choices, [{ slug: "chat-test-pa", name: "Zebra Quest" }, { slug: "chat-test-pb", name: null }]);
+    const t = await openThread(db, { title: "Tagged thing", origin: "chief" });
+    assert.equal(t.thread.project, null);
+    assert.deepEqual((await searchThreads(db, "zebra")).map((x) => x.id), []);
+    assert.equal((await setThreadProject(db, t.thread.id, "chat-test-pa")).project, "chat-test-pa");
+    assert.deepEqual((await searchThreads(db, "zebra")).map((x) => x.id), [t.thread.id], "its display name");
+    assert.deepEqual((await searchThreads(db, "CHAT-test-pa tagged")).map((x) => x.id), [t.thread.id], "its folder name with a title word");
+    assert.equal((await setThreadProject(db, t.thread.id, null)).project, null);
+    assert.deepEqual((await searchThreads(db, "zebra")).map((x) => x.id), []);
+    await assert.rejects(setThreadProject(db, 999999, "x"), (e: unknown) => e instanceof ChatError && e.status === 404);
+    await q("delete from projects where slug like 'chat-test-p%'");
   });
 
   it("the rail: open threads and those closed lately, search by title, who looked when", async () => {

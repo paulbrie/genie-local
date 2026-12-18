@@ -528,7 +528,12 @@ export async function searchThreads(db: Db, q: string, limit = 30): Promise<Thre
     const words = q.trim().split(/\s+/).filter(Boolean).slice(0, 6);
     if (!words.length) return [];
     const like = (w: string) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const where = sql.join(words.map((w) => sql`(t.title ilike ${like(w)} or coalesce(t.summary, '') ilike ${like(w)})`), sql` and `);
+    // (also the project's folder name, and its display name when the server knows one)
+    const where = sql.join(
+      words.map((w) => sql`(t.title ilike ${like(w)} or coalesce(t.summary, '') ilike ${like(w)} or coalesce(t.project, '') ilike ${like(w)}
+        or exists (select 1 from projects p where p.slug = t.project and coalesce(p.name, '') ilike ${like(w)}))`),
+      sql` and `,
+    );
     return facts(db, where, sql`t.changed_at desc`, limit);
   });
 }
@@ -618,6 +623,26 @@ export async function setSummary(db: Db, id: number, text: string): Promise<Thre
     if (!done.length) throw new ChatError(`There's no thread T-${id}.`, 404);
     return (await getThread(db, id))!;
   });
+}
+
+/** A thread's project set (a folder name) or cleared (null), afterwards; its own change, not news to anyone's rail dot. */
+export async function setThreadProject(db: Db, id: number, project: string | null): Promise<ThreadFacts> {
+  return ready(async () => {
+    const done = await rows(db, sql`update chief_threads set project = ${project} where id = ${id} returning id`);
+    if (!done.length) throw new ChatError(`There's no thread T-${id}.`, 404);
+    return (await getThread(db, id))!;
+  });
+}
+
+/** The server's projects (not archived) for naming and choosing: none where the table isn't there. */
+export async function projectChoices(db: Db): Promise<{ slug: string; name: string | null }[]> {
+  try {
+    return await rows<{ slug: string; name: string | null }>(db, sql`select slug, name from projects where not archived order by slug`);
+  } catch (e) {
+    const code = (e as { code?: string; cause?: { code?: string } })?.code ?? (e as { cause?: { code?: string } })?.cause?.code;
+    if (code === "42P01" || code === "42703") return [];
+    throw e;
+  }
 }
 
 const STATE_WORDS: Record<ThreadState, string> = { working: "working", needs_you: "needing you", done: "done" };

@@ -5,7 +5,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 
 import { Wisp } from "@/components/brand/wisp";
 import { Button } from "@/components/ui/button";
-import type { MessageView, ThreadLink } from "@/lib/chief/chat-api";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { MessageView, ProjectTagView, ThreadLink } from "@/lib/chief/chat-api";
 import { THREAD_LABEL, type MessageDelivery, type ThreadView } from "@/lib/chief/chat-core";
 import { BASE_PATH } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
@@ -43,13 +44,32 @@ function DeliveryTag({ d, chiefProblem }: { d: MessageDelivery; chiefProblem: st
   );
 }
 
+/**
+ * A thread's project as a small quiet tag (React text only): it truncates, and the shared tooltip has the whole name
+ * (and the folder name when the display name differs). Not a link here: the rail's rows and pointer cards are buttons.
+ */
+export function ProjectTag({ tag }: { tag: ProjectTagView }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="chf-ptag" data-known={tag.known ? "" : undefined} />}>{tag.label}</TooltipTrigger>
+      <TooltipContent side="top">{tag.known && tag.label !== tag.slug ? `${tag.label} · ${tag.slug}` : tag.label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** The chief's card in the main chat pointing into a thread it opened, with the thread's state now. */
-export function PointerCard({ t, at, onOpen }: { t: ThreadLink & { line: string; badge: string }; at: string; onOpen: (id: number) => void }) {
+export function PointerCard({ t, at, onOpen }: { t: ThreadLink & { line: string; badge: string; projectTag?: ProjectTagView | null }; at: string; onOpen: (id: number) => void }) {
   return (
     <button type="button" className="chf-pointer" onClick={() => onOpen(t.id)} title={`Thread T-${t.id}, opened ${formatDateTime(at)}`}>
       <ThreadPill view={t.view} />
       <span className="chf-pointer-text">
         <strong>{t.title}</strong>
+        {t.projectTag && (
+          <>
+            {" "}
+            <ProjectTag tag={t.projectTag} />
+          </>
+        )}
         {t.line && <span className="chf-muted"> · {t.line}</span>}
       </span>
       <ChevronRight className="chf-pointer-go" aria-hidden />

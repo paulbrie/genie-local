@@ -1273,7 +1273,19 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   gets a pointer card); a user's thread reaches the chief through the same line. The CLI: `thread post T-n "…"`,
   `thread summary T-n "…"`, `thread state T-n working|needs_you|done`, `thread staff T-n --name … --state
   running|waiting|finished|failed [--note …] [--agent <the id its Agent tool gave>]` (`thread worker` is the same,
-  kept as an alias), `thread close T-n [--why …]`, `thread list [--all]`, `thread show T-n`; each says what to do next.
+  kept as an alias), `thread close T-n [--why …]`, `thread list [--all]`, `thread show T-n` (both print the project),
+  `thread project T-n <slug|none>` (set or clear the project afterwards; the folder-name rule `--project` has,
+  `PROJECT_RE`); each says what to do next. **A thread's project is a tag** (`chief_threads.project`, no migration):
+  the rail's row has it as a small quiet chip at the start of the second line (`.chf-ptag`, 45% of the row at most,
+  truncated, so the state pill is never pushed out; the shared tooltip has the whole name and the folder name), the
+  open thread's header has it too, a link to `/projects/<slug>` when the server has a project of that slug and plain
+  text otherwise, and so do pointer cards. `projectTag` (pure, in `chat-core.ts`) gives the display name of a known
+  project (its folder name when it has none), else the stored text neutralised (controls, hidden and bidi characters
+  dropped, 60 characters); the page is React text throughout. The server's projects (not archived) ride in the chat's
+  read (`projects`, `chat-store.projectChoices`: none where the table isn't there) for the names and for New thread's
+  optional project select; `POST /api/chief/threads` takes `project` (a folder name). The rail's search matches the
+  project's folder name and display name, on the page and on the server (`searchThreads`); the row's line no longer
+  repeats the project (a ticket still shows as `#n` when there is no summary).
   States: working, needs you (the chief said so, or a decision of it waits: one put off doesn't count), done, closed. A
   thread closes itself 30 minutes after its last outcome (a decision's outcome, or done) and anything said after it,
   only while nothing is open in it (no decision open or being carried out, no staffer running or waiting, no person's

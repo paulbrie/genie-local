@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { DecisionView } from "@/lib/chief/api";
 import type { ChatData, MessageView, ThreadDetail, ThreadSummary, WorkerView } from "@/lib/chief/chat-api";
-import { AUTO_CLOSE_MS, CHAT_LIMITS, elapsed, railGroup, type WorkerState } from "@/lib/chief/chat-core";
+import { AUTO_CLOSE_MS, CHAT_LIMITS, elapsed, railGroup, type ProjectChoice, type WorkerState } from "@/lib/chief/chat-core";
 import { isYesNo, optionsOf, YES_VERB, type OutcomeKind } from "@/lib/chief/core";
 import { plainLine } from "@/lib/chief/light-text";
 import { confirmDialog, promptDialog } from "@/lib/ask";
@@ -20,7 +20,7 @@ import { CHIEF_RECOUNT_EVENT } from "@/lib/use-nav-badges";
 
 import { postAnswers } from "./answers-client";
 import { call, errorOf } from "./chat-client";
-import { MessageList, ThreadPill } from "./chat-parts";
+import { MessageList, ProjectTag, ThreadPill } from "./chat-parts";
 import { TicketsBlock } from "./chief-extras";
 import { agoText, clock, DeliveryPill, KindChip, OutcomePill } from "./decision-card";
 import { LightText } from "./light-text";
@@ -198,7 +198,8 @@ function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle }: 
 
   const local = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return words.length ? chat.threads.filter((t) => words.every((w) => t.title.toLowerCase().includes(w))) : chat.threads;
+    // (a word may be in the title or in the project's name or folder name; the server's answer does the same, and the summary too)
+    return words.length ? chat.threads.filter((t) => words.every((w) => `${t.title} ${t.projectTag?.label ?? ""} ${t.project ?? ""}`.toLowerCase().includes(w))) : chat.threads;
   }, [q, chat.threads]);
   const list = found && found.q === q.trim() ? found.list : local;
   const groups = GROUPS.map((g) => ({ ...g, items: list.filter((t) => railGroup(t.view) === g.key) }));
@@ -223,6 +224,7 @@ function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle }: 
       </div>
       {making && (
         <NewThread
+          projects={chat.projects}
           onDone={(id) => {
             setMaking(false);
             reload();
@@ -250,7 +252,7 @@ function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle }: 
             </section>
           ) : null,
         )}
-        {!list.length && <p className="chf-rail-none">{q.trim() ? "No thread has those words in its title." : "No threads yet. The chief opens one for work that takes a while; you can too."}</p>}
+        {!list.length && <p className="chf-rail-none">{q.trim() ? "No thread has those words in its title or project." : "No threads yet. The chief opens one for work that takes a while; you can too."}</p>}
       </div>
       <TicketsBlock onOpenThread={(id) => onThread(id)} onFullCard={onFullCard} />
       <p className="chf-rail-foot">
@@ -267,21 +269,27 @@ function RailItem({ t, current, onOpen }: { t: ThreadSummary; current: boolean; 
       <span className="chf-dot" data-on={t.unread ? "" : undefined} aria-label={t.unread ? "new since you looked" : undefined} />
       <span className="chf-rail-main">
         <span className="chf-rail-title">{t.title}</span>
-        {t.line && <span className="chf-rail-line">{t.line}</span>}
+        {(t.projectTag || t.line) && (
+          <span className="chf-rail-sub">
+            {t.projectTag && <ProjectTag tag={t.projectTag} />}
+            {t.line && <span className="chf-rail-line">{t.line}</span>}
+          </span>
+        )}
       </span>
       <ThreadPill view={t.view} text={t.badge} />
     </button>
   );
 }
 
-function NewThread({ onDone }: { onDone: (id: number | null) => void }) {
+function NewThread({ onDone, projects }: { onDone: (id: number | null) => void; projects: ProjectChoice[] }) {
   const [title, setTitle] = useState("");
+  const [project, setProject] = useState("");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const make = async () => {
     setBusy(true);
     try {
-      const r = await call("/api/chief/threads", "POST", { title: title.trim(), body: body.trim() });
+      const r = await call("/api/chief/threads", "POST", { title: title.trim(), body: body.trim(), project: project || null });
       if (!r.ok) {
         toast.error(errorOf(r));
         return;
@@ -303,6 +311,16 @@ function NewThread({ onDone }: { onDone: (id: number | null) => void }) {
     >
       <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Its title: what it's about" maxLength={CHAT_LIMITS.titleMax} autoFocus aria-label="The thread's title" />
       <Textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} placeholder="The first message: what you'd like done" maxLength={CHAT_LIMITS.body} aria-label="The first message" />
+      {projects.length > 0 && (
+        <select className="chf-new-project" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Its project (optional)">
+          <option value="">No project</option>
+          {projects.map((p) => (
+            <option key={p.slug} value={p.slug}>
+              {p.name || p.slug}
+            </option>
+          ))}
+        </select>
+      )}
       <div className="chf-new-row">
         <Button size="sm" type="submit" disabled={busy || title.trim().length < CHAT_LIMITS.titleMin || !body.trim()}>
           Open the thread
@@ -475,13 +493,21 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
           <div className="chf-thread-meta">
             <ThreadPill view={t.view} />
             <span className="chf-mono">T-{t.id}</span>
-            {t.project && (
-              <Link className="chf-link chf-muted" href={t.ticket ? `/projects/${encodeURIComponent(t.project)}/tasks?task=${t.ticket}` : `/projects/${encodeURIComponent(t.project)}`}>
-                {t.project}
-                {t.ticket ? ` · #${t.ticket}` : ""}
+            {t.projectTag && t.project && t.projectTag.known && (
+              <Link className="chf-ptag chf-ptag-link" data-known="" href={`/projects/${encodeURIComponent(t.project)}`}>
+                {t.projectTag.label}
               </Link>
             )}
-            {!t.project && t.ticket ? <span className="chf-muted">#{t.ticket}</span> : null}
+            {t.projectTag && !t.projectTag.known && <span className="chf-ptag">{t.projectTag.label}</span>}
+            {t.ticket ? (
+              t.project && t.projectTag?.known ? (
+                <Link className="chf-link chf-muted" href={`/projects/${encodeURIComponent(t.project)}/tasks?task=${t.ticket}`}>
+                  #{t.ticket}
+                </Link>
+              ) : (
+                <span className="chf-muted">#{t.ticket}</span>
+              )
+            ) : null}
             <span className="chf-muted" title={formatDateTime(t.createdAt)}>
               opened by {t.createdBy ?? "someone"}, {agoText(t.createdAt)}
             </span>

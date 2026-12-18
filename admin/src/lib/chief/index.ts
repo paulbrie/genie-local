@@ -287,6 +287,7 @@ export function chatRoutes(): ChatApi {
       teamWorkers: () => chat.teamWorkers(db),
       starredTickets: (subject) => starredTickets(db, subject),
       attachmentsOf,
+      projects: () => chat.projectChoices(db),
     },
     who: viewerOfRequest,
     chief: chiefNow,

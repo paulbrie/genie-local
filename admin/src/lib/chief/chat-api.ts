@@ -17,10 +17,12 @@ import {
   CLIENT_KEY_RE,
   keptText,
   messageDelivery,
+  projectTag,
   threadBadge,
   threadTitleRefusal,
   threadView,
   type MessageAuthor,
+  type ProjectChoice,
   type MessageDelivery,
   type MessageKind,
   type ThreadOrigin,
@@ -28,6 +30,7 @@ import {
   type ThreadView,
   type WorkerState,
 } from "./chat-core";
+import { PROJECT_RE } from "./core";
 import { ChatError, closeFactsOf, type ChatMessage, type OpenThreadInput, type ThreadFacts, type Worker, type Writer } from "./chat-store";
 import { plainLine } from "./light-text";
 import { ChiefNotReady, type Decision, type DecisionEvent, type DeliveryState } from "./store";
@@ -65,6 +68,8 @@ export type ChatApiStore = {
   teamWorkers(): Promise<ThreadWorkerIn[]>;
   /** this subject's starred projects and their tickets not done */
   starredTickets(subject: string): Promise<StarredTickets>;
+  /** the server's projects, to name a thread's project and to choose one (none where unknown) */
+  projects?(): Promise<ProjectChoice[]>;
 };
 
 export type ChatApiDeps = {
@@ -87,6 +92,9 @@ export type TicketsData = { starred: number; projects: TicketProject[]; now: str
 
 export type ThreadLink = { id: number; title: string; view: ThreadView };
 
+/** A thread's project as the page tags it (see projectTag), or null. */
+export type ProjectTagView = { slug: string; label: string; known: boolean };
+
 export type MessageView = {
   id: number;
   threadId: number | null;
@@ -102,7 +110,7 @@ export type MessageView = {
   /** where a person's message is with the chief */
   delivery: MessageDelivery | null;
   /** a pointer card's thread */
-  refThread: (ThreadLink & { line: string; badge: string }) | null;
+  refThread: (ThreadLink & { line: string; badge: string; projectTag: ProjectTagView | null }) | null;
   /** a split's main-chat message */
   ref: { id: number; by: string | null; text: string } | null;
   /** the threads made from it */
@@ -118,6 +126,8 @@ export type ThreadSummary = {
   state: ThreadState;
   origin: ThreadOrigin;
   project: string | null;
+  /** its tag: the project's name when known, else the stored text neutralised; null without a project */
+  projectTag: ProjectTagView | null;
   ticket: number | null;
   /** one line under the title: where it stands, else its project and ticket, else who opened it */
   line: string;
@@ -159,6 +169,8 @@ export type ChatData =
       now: string;
       me: { name: string; admin: boolean };
       threads: ThreadSummary[];
+      /** the server's projects, for New thread's choice */
+      projects: ProjectChoice[];
       closedThisWeek: number;
       main: { messages: MessageView[]; hasMore: boolean; unread: boolean };
       thread: ThreadDetail | null;
@@ -170,12 +182,12 @@ export type ChatData =
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
-export function threadSummary(f: ThreadFacts, seen: Map<number, Date> | null, now: Date): ThreadSummary {
+export function threadSummary(f: ThreadFacts, seen: Map<number, Date> | null, now: Date, projects: ReadonlyMap<string, string | null> = new Map()): ThreadSummary {
   const view = threadView({ state: f.state, closedAt: f.closedAt, waitingDecisions: f.waitingDecisions });
   const line = f.summary
     ? plainLine(f.summary.split("\n").find((l) => l.trim()) ?? "", 120)
-    : f.project || f.ticket
-      ? [f.project, f.ticket ? `#${f.ticket}` : null].filter(Boolean).join(" ")
+    : f.ticket
+      ? `#${f.ticket}`
       : f.origin === "user" && f.createdByName
         ? `opened by ${f.createdByName}`
         : f.origin === "chief"
@@ -188,6 +200,7 @@ export function threadSummary(f: ThreadFacts, seen: Map<number, Date> | null, no
     state: f.state,
     origin: f.origin,
     project: f.project,
+    projectTag: tagOf(f.project, projects),
     ticket: f.ticket,
     line,
     badge: threadBadge({ view, waitingDecisions: f.waitingDecisions, liveWorkers: f.liveWorkers, lastOutcome: f.lastOutcome, startedLive: iso(f.startedLive) }, now),
@@ -201,10 +214,16 @@ export function threadSummary(f: ThreadFacts, seen: Map<number, Date> | null, no
   };
 }
 
+const tagOf = (project: string | null, known: ReadonlyMap<string, string | null>): ProjectTagView | null => {
+  const t = projectTag(project, known);
+  return t && project ? { slug: project, ...t } : null;
+};
+
 const link = (f: ThreadFacts): ThreadLink => ({ id: f.id, title: f.title, view: threadView({ state: f.state, closedAt: f.closedAt, waitingDecisions: f.waitingDecisions }) });
 
 /** Messages as the page shows them, with the threads they point to or were made into, and the messages splits name. */
 async function messageViews(store: ChatApiStore, list: ChatMessage[], me: Viewer, now: Date): Promise<MessageView[]> {
+  const names = await projectNames(store);
   const from = await store.threadsFrom(list.filter((m) => m.threadId === null).map((m) => m.id));
   const refMessages = await store.messagesByIds([...new Set(list.filter((m) => m.kind === "split" && m.refMessageId).map((m) => m.refMessageId!))]);
   const threadIds = [...new Set([...from.map((f) => f.threadId), ...list.filter((m) => m.refThreadId).map((m) => m.refThreadId!)])];
@@ -225,12 +244,18 @@ async function messageViews(store: ChatApiStore, list: ChatMessage[], me: Viewer
       mine: m.author === "user" && m.bySubject === me.subject,
       at: m.createdAt.toISOString(),
       delivery: m.author === "user" && (m.kind === "text" || m.kind === "split") ? messageDelivery(m) : null,
-      refThread: rt ? { ...link(rt), line: threadSummary(rt, null, now).line, badge: threadSummary(rt, null, now).badge } : null,
+      refThread: rt ? (() => { const s = threadSummary(rt, null, now, names); return { ...link(rt), line: s.line, badge: s.badge, projectTag: s.projectTag }; })() : null,
       ref: ref ? { id: ref.id, by: ref.author === "user" ? ref.byName : ref.author === "chief" ? "the chief" : null, text: plainLine(ref.body, 400) } : null,
       threads: from.filter((f) => f.messageId === m.id && threads.has(f.threadId)).map((f) => link(threads.get(f.threadId)!)),
       attachments: attachments.get(m.id) ?? [],
     };
   });
+}
+
+/** The server's projects by folder name (empty where the store doesn't know them). */
+async function projectNames(store: ChatApiStore): Promise<Map<string, string | null>> {
+  const list = (await store.projects?.().catch(() => [])) ?? [];
+  return new Map(list.map((p) => [p.slug, p.name]));
 }
 
 // ─── Requests' JSON ─────────────────────────────────────────────────────────
@@ -268,7 +293,7 @@ export function parsePost(b: Record<string, unknown>): { ok: true; threadId: num
 }
 
 /** A new thread as asked for on the page: a title, and a first message or a main-chat message to make it from. */
-export function parseNewThread(b: Record<string, unknown>): { ok: true; title: string; body: string | null; fromMessage: number | null; note: string | null } | { ok: false; message: string } {
+export function parseNewThread(b: Record<string, unknown>): { ok: true; title: string; body: string | null; fromMessage: number | null; note: string | null; project: string | null } | { ok: false; message: string } {
   if (typeof b.title !== "string") return { ok: false, message: '"title" is the thread\'s title.' };
   const title = keptText(b.title).replace(/\s+/g, " ");
   const refused = threadTitleRefusal(title);
@@ -280,7 +305,9 @@ export function parseNewThread(b: Record<string, unknown>): { ok: true; title: s
   const note = typeof b.note === "string" ? keptText(b.note) || null : null;
   if (note && note.length > CHAT_LIMITS.splitNote) return { ok: false, message: `A note is ${CHAT_LIMITS.splitNote} characters at most.` };
   if (!body && !fromMessage) return { ok: false, message: "Say what the thread is about: its first message." };
-  return { ok: true, title, body, fromMessage, note };
+  const project = b.project === undefined || b.project === null || b.project === "" ? null : typeof b.project === "string" && PROJECT_RE.test(b.project) ? b.project : undefined;
+  if (project === undefined) return { ok: false, message: '"project" is a project\'s folder name.' };
+  return { ok: true, title, body, fromMessage, note, project };
 }
 
 // ─── The handlers ───────────────────────────────────────────────────────────
@@ -309,7 +336,7 @@ export function chatApi(d: ChatApiDeps) {
     await d.store.closeDue().catch(() => []);
   };
 
-  const detail = async (id: number, me: Viewer, seen: Map<number, Date>, t: Date): Promise<ThreadDetail | null> => {
+  const detail = async (id: number, me: Viewer, seen: Map<number, Date>, t: Date, names: Map<string, string | null>): Promise<ThreadDetail | null> => {
     const [f] = await d.store.threadsByIds([id]);
     if (!f) return null;
     const [stream, workers, numbers] = await Promise.all([d.store.stream(id, {}), d.store.workersOf(id), d.store.decisionsOfThread(id)]);
@@ -319,7 +346,7 @@ export function chatApi(d: ChatApiDeps) {
     const titles = new Map(decisions.map((x) => [x.number, x.title]));
     const auto = autoCloseAt(closeFactsOf(f));
     return {
-      ...threadSummary(f, seen, t),
+      ...threadSummary(f, seen, t, names),
       summary: f.summary,
       summaryAt: iso(f.summaryAt),
       createdAt: f.createdAt.toISOString(),
@@ -348,6 +375,8 @@ export function chatApi(d: ChatApiDeps) {
       const threadId = threadParam(new URL(req.url).searchParams.get("thread"));
       try {
         await closeDue();
+        const projects = (await d.store.projects?.().catch(() => [])) ?? [];
+        const names = new Map(projects.map((p) => [p.slug, p.name] as const));
         const [threads, seen, main, mainAt, closedThisWeek, waiting, delivery, chief] = await Promise.all([
           d.store.listThreads(),
           d.store.seenBy(me.subject),
@@ -362,14 +391,15 @@ export function chatApi(d: ChatApiDeps) {
           ready: true,
           now: t.toISOString(),
           me: meView,
-          threads: threads.map((f) => threadSummary(f, seen, t)),
+          threads: threads.map((f) => threadSummary(f, seen, t, names)),
+          projects,
           closedThisWeek,
           main: {
             messages: await messageViews(d.store, main.messages, me, t),
             hasMore: main.hasMore,
             unread: !!mainAt && changedSinceSeen(mainAt, seen.get(0) ?? null, null, t),
           },
-          thread: threadId ? await detail(threadId, me, seen, t) : null,
+          thread: threadId ? await detail(threadId, me, seen, t, names) : null,
           chief: { ...chief, problem: chiefProblem(chief, delivery) },
           delivery: { waiting, error: delivery.error },
         };
@@ -439,7 +469,8 @@ export function chatApi(d: ChatApiDeps) {
       try {
         const [found, seen] = await Promise.all([d.store.searchThreads(q), d.store.seenBy(me.subject)]);
         const t = now();
-        return json(200, { threads: found.map((f) => threadSummary(f, seen, t)) });
+        const names = await projectNames(d.store);
+        return json(200, { threads: found.map((f) => threadSummary(f, seen, t, names)) });
       } catch (e) {
         return refusal(e);
       }
@@ -455,9 +486,9 @@ export function chatApi(d: ChatApiDeps) {
       if (!p.ok) return fail(400, p.message);
       try {
         if ((await d.store.sentRecently(me.subject)) >= CHAT_LIMITS.perWindow) return fail(429, `${CHAT_LIMITS.perWindow} messages in ${CHAT_LIMITS.windowMs / 60_000} minutes is the most: wait a little.`);
-        const r = await d.store.openThread({ title: p.title, origin: "user", fromMessageId: p.fromMessage, firstBody: p.body, note: p.note, by: me });
+        const r = await d.store.openThread({ title: p.title, origin: "user", fromMessageId: p.fromMessage, firstBody: p.body, note: p.note, project: p.project, by: me });
         d.posted?.();
-        return json(201, { thread: threadSummary(r.thread, null, now()) });
+        return json(201, { thread: threadSummary(r.thread, null, now(), await projectNames(d.store)) });
       } catch (e) {
         return refusal(e);
       }
