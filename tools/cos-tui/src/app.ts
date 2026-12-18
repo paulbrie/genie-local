@@ -28,11 +28,11 @@ import { keepPick, tabIndexes } from "./focus.ts";
 import { ago, duration, gb, stopwatch, tokens } from "./format.ts";
 import { guard } from "./guard.ts";
 import { createInk, createRetone, type Ink, themeOf } from "./ink.ts";
-import { type Layout, layoutFor } from "./layout.ts";
+import { type Layout, layoutFor, stackFor } from "./layout.ts";
 import type { AgentStory, Snapshot, Source, Ticket } from "./model.ts";
 import { chiefMood } from "./moods.ts";
 import { Pane } from "./pane.ts";
-import { answeredBy, answerPrefix, openQuestions, type Question } from "./questions.ts";
+import { answeredBy, answerPrefix, type Kept, markAnswered, openQuestions, type Question, questionId, trackQuestions } from "./questions.ts";
 import { conversationRows, type Row, type RowCache, whoOf } from "./rows.ts";
 import { barCells, boxRows, pct } from "./stats.ts";
 import { HISTORY_MAX, memoryStore, type Store } from "./store.ts";
@@ -62,6 +62,9 @@ export type AppConfig = {
   wisp?: boolean;
   /** how this app was started, for the hint that says how to leave and come back */
   again?: string;
+  /** the name the questions it asked are kept under between runs (one per chief of staff followed); without it they
+   *  are kept for this run only (the demo, fixtures, tests) */
+  questionsKey?: string | null;
 };
 
 type Focus = "composer" | "asks" | "chat" | "team" | "tickets" | "search" | "palette" | "";
@@ -114,7 +117,10 @@ export function createCosApp(cfg: AppConfig) {
     showSteps: saved.showSteps ?? false,
     showEvents: saved.showEvents ?? true,
     history: [...saved.history],
+    /** the questions dismissed here (their wordings' ids; from before questions were kept, the answered ones too) */
     settled: new Set(saved.settled ?? []),
+    /** the questions it asked, kept until answered or dismissed (questions.ts trackQuestions) */
+    kept: (cfg.questionsKey ? (saved.asked?.[cfg.questionsKey] ?? []) : []) as readonly Kept[],
     draft: "",
     focus: "composer" as Focus,
     tab: "chat" as Tab,
@@ -167,6 +173,11 @@ export function createCosApp(cfg: AppConfig) {
   let lastRows: Row[] = [];
   let lastView = { rows: 1, total: 0, y: 0 };
   let questions: Question[] = [];
+  /** what the questions were last worked out from, so a frame doesn't read the conversation again for nothing */
+  let askSig = "";
+  let askMemo = "";
+  /** bumped when a question is answered or dismissed here */
+  let askVersion = 0;
   let snap: Snapshot = source.snapshot();
   const zoneKeeper = cfg.zone ?? { get: (): Zone => ({ name: "UTC", source: "server", viewer: false }) };
   const started = now();
@@ -191,6 +202,7 @@ export function createCosApp(cfg: AppConfig) {
       showSteps: state.showSteps,
       showEvents: state.showEvents,
       settled: [...state.settled],
+      ...(cfg.questionsKey ? { asked: { ...store.load().asked, [cfg.questionsKey]: [...state.kept] } } : {}),
     });
 
   const redraw = () => app?.redraw();
@@ -237,7 +249,10 @@ export function createCosApp(cfg: AppConfig) {
   function dismiss(i: number) {
     const q = questions[i];
     if (!q) return;
+    // every wording it was asked in: asked again in any of them, it stays dismissed
     state.settled.add(q.id);
+    for (const w of state.kept.find((k) => k.id === q.id)?.wordings ?? []) state.settled.add(questionId(w));
+    askVersion++;
     persist();
     toast("Dismissed. It's no longer listed here; the chief of staff wasn't told.", "ok");
   }
@@ -265,8 +280,13 @@ export function createCosApp(cfg: AppConfig) {
     }
     state.sending = true;
     state.composerNote = { text: "Sending…", tone: "warn" };
-    const answered = answeredBy(message, questions);
-    for (const id of answered) state.settled.add(id);
+    const ids = answeredBy(message, questions);
+    const answered = questions.filter((q) => ids.includes(q.id));
+    const was = new Map(state.kept.filter((k) => ids.includes(k.id)).map((k) => [k.id, k.answered]));
+    if (answered.length) {
+      state.kept = markAnswered(state.kept, answered, now());
+      askVersion++;
+    }
     if (state.history[state.history.length - 1] !== message) state.history.push(message);
     historyAt = -1;
     setDraft("");
@@ -278,7 +298,11 @@ export function createCosApp(cfg: AppConfig) {
       state.composerNote = r.note ? { text: r.note, tone: "warn" } : null;
       persist();
     } else {
-      for (const id of answered) state.settled.delete(id);
+      // not sent, so not answered: as it was (one asked in passing stays, kept)
+      if (answered.length) {
+        state.kept = state.kept.map((k) => (ids.includes(k.id) ? { ...k, answered: was.get(k.id) ?? null } : k));
+        askVersion++;
+      }
       if (!state.draft) setDraft(message);
       state.composerNote = { text: `Not sent: ${r.reason}`, tone: "bad" };
     }
@@ -836,24 +860,46 @@ export function createCosApp(cfg: AppConfig) {
     return [head, ...shown, mode === "narrow" ? "Answer it in its terminal." : "Answer it there (the admin's Chief of Staff window)."].map((l) => truncate(l, Math.max(4, w - 3)));
   }
 
+  /** The choice's band in `n` rows: its heading, its first lines, and where to answer it while there's a row for it. */
+  function cutPrompt(lines: string[], n: number): string[] {
+    if (n >= lines.length) return lines;
+    if (n <= 2) return [lines[0], lines[lines.length - 1]].slice(0, n);
+    return [...lines.slice(0, n - 1), lines[lines.length - 1]];
+  }
 
-  /** The questions that wait, pinned above the composer: its own part, so Tab reaches it. */
+
+  /**
+   * The questions that wait, pinned above the composer: its own part, so Tab reaches it. Oldest first (the newest are
+   * in the conversation just above), as many as its rows hold and how many more; the picked one kept in sight. In one
+   * row: one question (the picked one) and how many more.
+   */
   function drawAsks(frame: Frame, r: Rect, k: Ink, focused: boolean, compact: boolean) {
     hit.asks = [];
-    if (!questions.length) return;
+    if (!questions.length || r.rows < 1) return;
     const n = questions.length;
     state.askPick = Math.max(0, Math.min(n - 1, state.askPick));
     fill(frame.cells, r, k.warnBand);
     for (let i = 0; i < r.rows; i++) put(frame, r.x, r.y + i, "▌", k.warnBandLabel);
+    const chip = k.on(k.p.warn, k.p.warnBg, { bold: true });
+    if (r.rows === 1) {
+      const i = focused ? state.askPick : 0;
+      const more = n > 1 ? `+${n - 1} more` : "";
+      let x = focused ? put(frame, r.x + 1, r.y, ` ${i + 1} `, chip) + 1 : put(frame, r.x + 2, r.y, `${i + 1}`, k.warnBandLabel) + 2;
+      const end = r.x + r.columns - 1 - (more ? widthOf(more) + 2 : 0);
+      x = put(frame, x, r.y, fit(questions[i].text, end - x), focused ? k.on(mix(k.p.warnBg, k.p.warn, 0.2), k.p.strong, { bold: true }) : k.warnBand);
+      if (more) rightText(frame, r.x + r.columns - 1, r.y, more, k.warnBandFaint);
+      hit.asks.push({ y: r.y, x0: r.x, x1: r.x + r.columns, q: i });
+      return;
+    }
     const head = `WAITING FOR YOU · ${n}`;
     // focused: the heading as a chip, so which part has the keyboard shows without colour
-    let x = focused ? put(frame, r.x + 1, r.y, ` ${head} `, k.on(k.p.warn, k.p.warnBg, { bold: true })) : put(frame, r.x + 2, r.y, head, k.warnBandLabel);
+    let x = focused ? put(frame, r.x + 1, r.y, ` ${head} `, chip) : put(frame, r.x + 2, r.y, head, k.warnBandLabel);
     const hidden = n - Math.min(n, r.rows - 1);
     const how = focused ? "↵ answer · x dismiss" : n > 1 ? `alt+1…${Math.min(9, n)} answer · tab here` : "alt+1 answer · tab here";
     const keys = compact ? (hidden ? `+${hidden} in Asks` : "alt+1 answer") : hidden ? `+${hidden} more · ${how}` : how;
     // the whole hint, or the count alone where it doesn't fit
     const space = r.columns - (x - r.x) - 4;
-    const said = widthOf(keys) <= space ? keys : hidden && widthOf(`+${hidden} more`) <= space ? `+${hidden} more` : "";
+    const said = widthOf(keys) <= space ? keys : hidden && widthOf(`+${hidden} more`) <= space ? `+${hidden} more` : hidden ? `+${hidden}` : "";
     if (said) rightText(frame, r.x + r.columns - 1, r.y, said, k.warnBandFaint);
     const room = r.rows - 1;
     const shown = Math.min(n, room);
@@ -866,37 +912,49 @@ export function createCosApp(cfg: AppConfig) {
       if (picked) fill(frame.cells, { x: r.x + 1, y, columns: r.columns - 1, rows: 1 }, k.warnBandPick);
       const base = picked ? k.warnBandPick : k.warnBand;
       // the picked one's number as a chip: its place in the same columns
-      if (picked) x = put(frame, r.x + 1, y, ` ${i + 1} `, k.on(k.p.warn, k.p.warnBg, { bold: true })) - 1;
+      if (picked) x = put(frame, r.x + 1, y, ` ${i + 1} `, chip) - 1;
       else x = put(frame, r.x + 2, y, `${i + 1}`, k.warnBandLabel);
       put(frame, x + 2, y, fit(questions[i].text, r.columns - (x - r.x) - 3), picked ? k.on(mix(k.p.warnBg, k.p.warn, 0.2), k.p.strong, { bold: true }) : base);
       hit.asks.push({ y, x0: r.x, x1: r.x + r.columns, q: i });
     }
   }
 
-  /** The Asks tab on a phone: every question, whole. */
+  /** The Asks tab on a phone: every question, whole, as many as the rows hold (the picked one in sight), and how many more. */
   function drawAsksFull(frame: Frame, r: Rect, k: Ink, focused: boolean) {
     hit.asks = [];
     if (!questions.length) {
       put(frame, r.x, r.y, "Nothing waits for you.", k.faint);
       return;
     }
-    let y = r.y;
-    put(frame, r.x, y, fit(`WAITING FOR YOU · ${questions.length}`, r.columns), k.warnBold);
-    y += 2;
-    questions.forEach((q, i) => {
-      const lines = wrap(q.text, Math.max(8, r.columns - 4));
+    const n = questions.length;
+    state.askPick = Math.max(0, Math.min(n - 1, state.askPick));
+    put(frame, r.x, r.y, fit(`WAITING FOR YOU · ${n}`, r.columns), k.warnBold);
+    const lines = questions.map((q) => wrap(q.text, Math.max(8, r.columns - 4)));
+    // the rows between the heading (and a blank row) and the hint at the foot; each question takes its lines and a gap
+    const rows = Math.max(1, r.rows - 3);
+    const need = (from: number, to: number) => lines.slice(from, to + 1).reduce((a, l) => a + l.length + 1, -1);
+    let first = 0;
+    while (first < state.askPick && need(first, state.askPick) > rows) first++;
+    let y = r.y + 2;
+    let last = first - 1;
+    for (let i = first; i < n; i++) {
+      const left = r.y + 2 + rows - y;
+      if (left <= 0) break;
       const picked = focused && i === state.askPick;
-      for (const [j, l] of lines.entries()) {
-        if (y >= r.y + r.rows) return;
+      const ls = lines[i].slice(0, left);
+      for (const [j, l] of ls.entries()) {
         if (picked) fill(frame.cells, { x: r.x, y, columns: r.columns, rows: 1 }, k.pick);
         if (j === 0) put(frame, r.x, y, `${i + 1}`, k.warnBold);
-        put(frame, r.x + 3, y, l, picked ? k.pick : k.text);
+        put(frame, r.x + 3, y, j === ls.length - 1 && ls.length < lines[i].length ? fit(`${l} …`, r.columns - 3) : l, picked ? k.pick : k.text);
         hit.asks.push({ y, x0: r.x, x1: r.x + r.columns, q: i });
         y++;
       }
+      last = i;
       y++;
-    });
-    if (y < r.y + r.rows) put(frame, r.x, Math.min(r.y + r.rows - 1, y), fit("↵ answer · x dismiss", r.columns), k.faint);
+    }
+    const hidden = n - (last - first + 1);
+    const hint = hidden ? `+${hidden} more · ↑↓ · ↵ answer · x dismiss` : "↵ answer · x dismiss";
+    put(frame, r.x, r.y + r.rows - 1, fit(hint, r.columns), hidden ? k.warn : k.faint);
   }
 
   /** Under the conversation while the chief of staff works: since when, and its latest step. */
@@ -1510,11 +1568,39 @@ export function createCosApp(cfg: AppConfig) {
     timer = setTimeout(redraw, wait);
   }
 
+  /**
+   * The questions that wait, worked out again when the conversation changed (what it asked, what was answered there;
+   * kept, and saved for the next run), when one was answered or dismissed here, or a minute on (those asked in passing
+   * go after a day).
+   */
+  function workOutQuestions(t: number) {
+    const turns = snap.turns;
+    // its last message is finished once it is no longer at work (or waiting on a choice in the middle of one)
+    const done = !["working", "prompt", "unknown"].includes(snap.cos.status);
+    let revs = 0;
+    for (const x of turns) revs = (revs + x.rev) | 0;
+    const sig = `${turns.length}|${turns[0]?.id ?? ""}|${turns[turns.length - 1]?.id ?? ""}|${revs}|${done}`;
+    if (sig !== askSig) {
+      askSig = sig;
+      const next = trackQuestions(turns, state.kept, { done });
+      if (next !== state.kept) {
+        state.kept = next;
+        askVersion++;
+        if (cfg.questionsKey) persist();
+      }
+    }
+    const memo = `${askSig}|${askVersion}|${Math.floor(t / 60_000)}`;
+    if (memo !== askMemo) {
+      askMemo = memo;
+      questions = openQuestions(turns, state.settled, t, state.kept, { done });
+    }
+  }
+
   function view(frame: Frame) {
     frameRef = frame;
     const t = now();
     snap = source.snapshot();
-    questions = openQuestions(snap.turns, state.settled, t);
+    workOutQuestions(t);
     // the question picked stays picked as others come and go
     const askIds = questions.map((q) => q.id);
     state.askId = keepPick(askIds, state.askId ?? before.asks[state.askPick] ?? null, before.asks);
@@ -1611,25 +1697,29 @@ export function createCosApp(cfg: AppConfig) {
         if (!narrow) drawComposerHint(frame, body.x, composerTop + stripRows, body.columns, k);
       },
     );
-    // above the composer, each with a blank row under it: a choice it waits on, the questions, "working"
-    let stackTop = composerTop;
+    // above the composer, each with a blank row under it: a choice it waits on, the questions, "working"; short of
+    // rows, the questions keep at least one (stackFor)
     const pLines = promptLinesFor(body.columns, L.mode);
-    if (pLines.length) {
-      stackTop -= pLines.length + 1;
-      promptBand(frame, body.x, stackTop, body.columns, k, pLines);
+    const onTeam = narrow && state.tab === "team";
+    const showAsksCard = questions.length > 0 && (!narrow || state.tab !== "asks");
+    const room = composerTop - main.y;
+    // as many as a third of the room holds (a quarter on a phone; one row over a phone's team), the rest counted
+    const askCap = onTeam ? 0 : Math.max(1, Math.min(9, Math.floor(room / (narrow ? 4 : 3)) - 1));
+    const working = snap.cos.status === "working" && (!narrow || state.tab === "chat");
+    const stack = stackFor(room, { prompt: pLines.length, asks: showAsksCard ? 1 + Math.min(questions.length, askCap) : 0, working }, narrow ? 3 : 4);
+    let stackTop = composerTop;
+    if (stack.prompt) {
+      stackTop -= stack.prompt + 1;
+      promptBand(frame, body.x, stackTop, body.columns, k, cutPrompt(pLines, stack.prompt));
     }
-    const showAsksCard = questions.length > 0 && (!narrow || state.tab === "chat");
-    // under a choice in its terminal, the questions give it room: one shown, the rest counted
-    const askMax = narrow || (pLines.length && L.mode !== "wide") ? 1 : L.mode === "wide" ? 4 : 3;
-    const askRows = showAsksCard ? 1 + Math.min(questions.length, askMax) : 0;
-    const asksRect = { x: body.x, y: stackTop - askRows - 1, columns: body.columns, rows: askRows };
-    if (askRows) stackTop = asksRect.y;
-    if (snap.cos.status === "working" && (!narrow || state.tab === "chat")) {
+    const asksRect = { x: body.x, y: Math.max(main.y, stackTop - stack.asks - 1), columns: body.columns, rows: stack.asks };
+    if (stack.asks) stackTop = asksRect.y;
+    if (stack.working) {
       stackTop -= 2;
       drawWorking(frame, body.x, stackTop, body.columns, k, t);
       animating = true;
     }
-    const convo = { x: main.x, y: main.y, columns: main.columns, rows: Math.max(1, stackTop - 1 - main.y) };
+    const convo = { x: main.x, y: main.y, columns: main.columns, rows: Math.max(stack.convo ? 1 : 0, stackTop - 1 - main.y) };
 
     // the parts that take the focus, in Tab order: the questions, the conversation, the team, the tickets; Tab passes
     // over a part with nothing in it
@@ -1642,7 +1732,7 @@ export function createCosApp(cfg: AppConfig) {
     });
     if (showAsksCard || (narrow && state.tab === "asks")) {
       const full = narrow && state.tab === "asks";
-      const r = full ? { x: main.x, y: main.y, columns: main.columns, rows: Math.max(1, (pLines.length ? composerTop - pLines.length - 1 : composerTop) - main.y - 1) } : asksRect;
+      const r = full ? { x: main.x, y: main.y, columns: main.columns, rows: Math.max(1, (stack.prompt ? composerTop - stack.prompt - 1 : composerTop) - main.y - 1) } : asksRect;
       Pane.Root(
         frame,
         {
@@ -1680,7 +1770,7 @@ export function createCosApp(cfg: AppConfig) {
       },
       (root) => Pane.View(root, chatRect),
     );
-    const teamRect = L.rail ? (L.mode === "wide" ? { ...L.rail, rows: Math.max(4, L.rail.rows - (railExtras(L) + 1)) } : { ...L.rail, rows: Math.max(4, L.rail.rows - railExtras(L)) }) : state.tab === "team" ? { x: main.x, y: main.y, columns: main.columns, rows: Math.max(1, composerTop - main.y - 1) } : { x: main.x, y: main.y, columns: 0, rows: 0 };
+    const teamRect = L.rail ? (L.mode === "wide" ? { ...L.rail, rows: Math.max(4, L.rail.rows - (railExtras(L) + 1)) } : { ...L.rail, rows: Math.max(4, L.rail.rows - railExtras(L)) }) : state.tab === "team" ? { x: main.x, y: main.y, columns: main.columns, rows: Math.max(1, stackTop - main.y - 1) } : { x: main.x, y: main.y, columns: 0, rows: 0 };
     Pane.Root(
       frame,
       {

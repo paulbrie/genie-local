@@ -9,6 +9,7 @@ import { createTestApp } from "tui";
 import { createCosApp } from "./app.ts";
 import type { Agent, Snapshot, Source, Turn } from "./model.ts";
 import { emptyBox, emptyTickets } from "./model.ts";
+import { createDemoSource } from "./sources/demo.ts";
 import { memoryStore } from "./store.ts";
 
 const T0 = Date.parse("2026-12-17T10:00:00Z");
@@ -352,6 +353,141 @@ describe("questions", () => {
     app.press("enter");
     app.settle();
     assert.match(text(app), /About “Ship Friday's demo flagged/);
+  });
+});
+
+describe("questions stay on screen", () => {
+  const SIX = turn("c6", "cos", `Six things.\n\n**Waiting for you**\n\n${[1, 2, 3, 4, 5, 6].map((i) => `${i}. Q${i}: shall I do the thing numbered ${i} today?`).join("\n")}\n`, T0 - 2 * MIN);
+  const choice = { name: "Chief of Staff", status: "prompt" as const, since: T0, background: null, prompt: ["Bash command", "  rm -rf build", "  Clean the build", "Do you want to proceed?", "❯ 1. Yes", "  2. Yes, and don't ask again", "  3. No"] };
+
+  it("through later messages and answers to the others, until answered or dismissed (x)", async () => {
+    const commit = turn("c3", "cos", "Built and tested.\n\nShall I commit the payroll fix and push it to evoplayground's main?", T0 - MIN);
+    const { app, cos, fake } = setup(200, 55, { turns: [turn("o1", "owner", "Where's payroll?", T0 - 5 * MIN), QUESTIONS, commit] });
+    assert.equal(cos.questions.length, 3);
+    app.press("alt+1");
+    app.type("ship it flagged");
+    app.press("enter");
+    await flush();
+    fake.set({ turns: [...fake.source.snapshot().turns, turn("o2", "owner", fake.sent[0], T0), turn("c4", "cos", "Noted: we ship it flagged.", T0 + MIN), turn("o3", "owner", "and the tests too", T0 + 2 * MIN), turn("c5", "cos", "Running them.", T0 + 3 * MIN)] });
+    app.settle();
+    assert.deepEqual(
+      cos.questions.map((q) => q.text),
+      ["May I email the customer for a PDF?", "Shall I commit the payroll fix and push it to evoplayground's main?"],
+    );
+    assert.match(text(app), /WAITING FOR YOU · 2/);
+    assert.match(text(app), /Shall I commit the payroll fix/);
+    // dismissed: gone, and asked again in other words it stays gone
+    app.press("tab");
+    app.press("down");
+    app.press("x");
+    app.settle();
+    assert.deepEqual(cos.questions.map((q) => q.text), ["May I email the customer for a PDF?"]);
+    fake.set({ turns: [...fake.source.snapshot().turns, turn("c7", "cos", "Tests pass. Shall I commit the payroll fix and push it to evoplayground's main now?", T0 + 4 * MIN)] });
+    app.settle();
+    assert.deepEqual(cos.questions.map((q) => q.text), ["May I email the customer for a PDF?"]);
+  });
+
+  it("while it works", () => {
+    const { app, fake } = setup(100, 30);
+    fake.set({ cos: { name: "Chief of Staff", status: "working", since: T0 - MIN, background: null, prompt: null } });
+    app.settle();
+    const s = text(app);
+    assert.match(s, /WAITING FOR YOU · 2/);
+    assert.match(s, /1 {2}Ship Friday's demo/);
+    assert.match(s, /working/);
+  });
+
+  for (const [c, r] of [
+    [45, 12],
+    [45, 20],
+    [60, 30],
+    [84, 12],
+    [100, 14],
+    [100, 20],
+    [149, 30],
+    [150, 34],
+    [235, 60],
+    [235, 16],
+  ] as const) {
+    it(`at ${c}x${r}: at least one, and how many more, working or waiting on a choice`, () => {
+      for (const cosNow of [undefined, choice, { ...choice, status: "working" as const, prompt: null }]) {
+        const { app } = setup(c, r, { turns: [turn("o1", "owner", "go", T0 - 5 * MIN), SIX], ...(cosNow ? { cos: cosNow } : {}) });
+        const lines = app.screen();
+        for (const l of lines) assert.ok([...l].length <= c, `too long: ${l}`);
+        const s = lines.join("\n");
+        // in the questions' band (the conversation above shows some too)
+        const band = lines.filter((l) => /▌.*Q\d: shall I/.test(l)).join("\n");
+        const seen = [1, 2, 3, 4, 5, 6].filter((i) => band.includes(`Q${i}: shall I`));
+        assert.ok(seen.length >= 1, `a question in sight at ${c}x${r} (${cosNow?.status ?? "ready"}):\n${s}`);
+        if (seen.length < 6) assert.match(s, new RegExp(`\\+${6 - seen.length} (more|in Asks)`), `how many more at ${c}x${r} (${cosNow?.status ?? "ready"}):\n${s}`);
+        // its band where there's room, else the top bar's words
+        if (cosNow === choice) assert.match(s, /WAITING ON A CHOICE|waiting on a choice in its terminal/);
+      }
+    });
+  }
+
+  it("on a phone's Team tab, one row and how many more; its Asks tab, as many as fit", () => {
+    const { app } = setup(45, 20, { turns: [turn("o1", "owner", "go", T0 - 5 * MIN), SIX] });
+    app.click(app.find("Team")!.x, app.find("Team")!.y);
+    app.settle();
+    let s = text(app);
+    assert.match(s, /▌ 1 {1,2}Q1: shall I do the thing/);
+    assert.match(s, /\+5 more/);
+    assert.match(s, /◑ Agent a1/, "the team is there");
+    app.click(app.find("Asks 6")!.x, app.find("Asks 6")!.y);
+    app.settle();
+    s = text(app);
+    assert.match(s, /1 {2}Q1: shall I do the thing/);
+    assert.match(s, /\+\d more · ↑↓/);
+    // the pick stays in sight
+    for (let i = 0; i < 5; i++) app.press("down");
+    app.settle();
+    assert.match(text(app), /6 {2}Q6: shall I do the thing/);
+  });
+
+  it("in the demo: asked again in fewer words, listed once in its full words; one more at the end of a later reply", async () => {
+    let t = T0;
+    const demo = createDemoSource({ now: () => t, timers: false, promptAt: 40 });
+    const cos = createCosApp({ source: demo, now: () => t, timers: false, theme: "dark" });
+    const app = createTestApp({ columns: 150, rows: 40, view: cos.view, keys: cos.keys });
+    cos.attach({ redraw: () => app.frame.redraw(), focus: (id) => app.focus(id) });
+    const run = (s: number) => {
+      for (let i = 0; i < s * 10; i++) {
+        t += 100;
+        demo.tick();
+      }
+      app.settle();
+    };
+    run(90);
+    assert.deepEqual(
+      cos.questions.map((q) => q.text.slice(0, 40)),
+      ["Ship Friday's demo with the 11 undecided", "May I email the customer, from the box's", "Shall I commit the payroll import and pu"],
+    );
+    // answering the first leaves the other two, through the reply to it
+    app.press("alt+1");
+    app.type("ship it flagged");
+    app.press("enter");
+    await flush();
+    run(30);
+    assert.deepEqual(cos.questions.map((q) => q.text.slice(0, 20)), ["May I email the cust", "Shall I commit the p"]);
+    assert.match(text(app), /WAITING FOR YOU · 2/);
+  });
+
+  it("kept between runs for the chief of staff followed, once its message is out of the transcript's window", () => {
+    const store = memoryStore();
+    const first = fakeSource();
+    createTestApp({ columns: 100, rows: 30, view: createCosApp({ source: first.source, now: () => T0, timers: false, theme: "dark", store, questionsKey: "live:chief" }).view }).settle();
+    // the next run reads a transcript that no longer holds that message
+    const next = fakeSource({ turns: [turn("o9", "owner", "hello", T0)] });
+    const cos = createCosApp({ source: next.source, now: () => T0, timers: false, theme: "dark", store, questionsKey: "live:chief" });
+    const app = createTestApp({ columns: 100, rows: 30, view: cos.view });
+    app.settle();
+    assert.equal(cos.questions.length, 2);
+    assert.match(text(app), /WAITING FOR YOU · 2/);
+    // not for another chief of staff, nor the demo
+    const other = createCosApp({ source: next.source, now: () => T0, timers: false, theme: "dark", store, questionsKey: null });
+    createTestApp({ columns: 100, rows: 30, view: other.view }).settle();
+    assert.equal(other.questions.length, 0);
   });
 });
 

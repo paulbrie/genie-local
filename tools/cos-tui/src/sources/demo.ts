@@ -1,5 +1,6 @@
 // A made-up but realistic morning with the chief of staff, with time passing: its team at work on three requests,
-// agents finishing and starting, its replies arriving, two questions waiting for the owner. What the owner sends gets
+// agents finishing and starting, its replies arriving, questions waiting for the owner (two listed, one asked again
+// in fewer words, one more at the end of a later reply). What the owner sends gets
 // an answer in the same voice. Nothing leaves this process. `timers: false` (tests) leaves the clock to `tick()`.
 
 import type { Agent, AgentStory, Box, Cos, Snapshot, Source, Step, Ticket, Turn } from "../model.ts";
@@ -482,7 +483,7 @@ export function createDemoSource(o: DemoOptions = {}): Source & { tick(): void; 
       run: () => {
         finish("a-gate");
         startReply(
-          "The advisor agrees with the gate: **keep 0.92**. Lowering it to 0.90 would pass 3 March cells that are wrong. So the 11 flags are the right ones, and the two questions above still stand.",
+          "The advisor agrees with the gate: **keep 0.92**. Lowering it to 0.90 would pass 3 March cells that are wrong. So the 11 flags are the right ones, and the two questions above still stand.\n\nStill waiting for you: ship Friday's demo flagged, or wait for Monday?",
           { steps: [{ tool: "Agent", text: "read the hand-back of: Is the undecided-cells gate set right?" }], think: 2000 },
         );
       },
@@ -525,7 +526,7 @@ export function createDemoSource(o: DemoOptions = {}): Source & { tick(): void; 
         at: promptAt + 30,
         run: () => {
           cos.prompt = null;
-          startReply("The payroll tests pass: **48 of 48**, typecheck clean. Packaging can go ahead as soon as you say which way for Friday.", {
+          startReply("The payroll tests pass: **48 of 48**, typecheck clean. Packaging can go ahead as soon as you say which way for Friday.\n\nShall I commit the payroll import and push it to evoplayground's main?", {
             steps: [{ tool: "Bash", text: "npm run typecheck && npm test -- payroll" }],
             think: 1200,
           });
@@ -609,6 +610,16 @@ export function createDemoSource(o: DemoOptions = {}): Source & { tick(): void; 
   /** The chief of staff's answer to what the owner said. */
   function answer(msg: string) {
     const m = msg.toLowerCase();
+    if (/^about “shall i commit the payroll/.test(m)) {
+      if (/\b(?:no|not|wait|later|hold)\b/.test(m.replace(/^about “[^”]*”/, ""))) {
+        startReply("Holding it: written, not committed. I'll ask again once the demo is packaged.", { think: 900 });
+        return;
+      }
+      startReply("Committed and pushed as `9b1d4a7` on evoplayground's main. **Not deployed**: it goes out with `npm run release` when you want it live.", {
+        steps: [{ tool: "Bash", text: "git commit -m 'payroll: import the sample slips'" }, { tool: "Bash", text: "git push origin main" }],
+      });
+      return;
+    }
     if (/ship|flag/.test(m) && !/wait/.test(m.replace(/about “[^”]*”/, ""))) {
       startAgent("Package the payroll demo with the flagged cells", "opus", "worker", ["Reading the mapping worker's report", "Building the demo's import from the 3 clean slips", "Adding the review screen for the 11 flagged cells"]);
       startReply(

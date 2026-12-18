@@ -6,9 +6,9 @@ import { describe, it } from "node:test";
 
 import { clean, cleanLine, redact, safe } from "./clean.ts";
 import { stepOf, turnsOf } from "./conversation.ts";
-import { layoutFor } from "./layout.ts";
+import { layoutFor, stackFor } from "./layout.ts";
 import type { Agent, Turn } from "./model.ts";
-import { answeredBy, answerPrefix, askedQuestions, listedQuestions, openQuestions } from "./questions.ts";
+import { answeredBy, answerPrefix, askedIn, askedQuestions, listedQuestions, markAnswered, openQuestions, questionId, sameQuestion, trackQuestions } from "./questions.ts";
 import { promptLines, screenState } from "./screen.ts";
 import { finished, liveTree } from "./team.ts";
 import { contrast, DARK, LIGHT, paletteFor } from "./theme.ts";
@@ -52,10 +52,11 @@ describe("clean", () => {
 
 const cosTurn = (id: string, text: string, at = 1000, over: Partial<Turn> = {}): Turn => ({ id, role: "cos", at, parts: [{ kind: "text", text }], rev: 1, ...over });
 const ownerTurn = (id: string, text: string, at = 500): Turn => ({ id, role: "owner", at, parts: [{ kind: "text", text }], rev: 1 });
+const open = (turns: Turn[], now = 10_000, settled: Set<string> = new Set()) => openQuestions(turns, settled, now).map((q) => q.text);
 
 describe("questions", () => {
   it("reads a list under a 'Waiting for you' line, in its forms", () => {
-    for (const head of ["**Waiting for you**", "## Waiting for you", "Waiting for you:", "**Needs your call:**", "Your call:"]) {
+    for (const head of ["**Waiting for you**", "## Waiting for you", "Waiting for you:", "**Needs your call:**", "Your call:", "## What I need from you", "**Still open:**"]) {
       const qs = listedQuestions(`Done.\n\n${head}\n\n1. Ship it flagged,\n   or wait?\n2. May I email them?\n\nThat's all.`);
       assert.deepEqual(qs, ["Ship it flagged, or wait?", "May I email them?"], head);
     }
@@ -67,28 +68,128 @@ describe("questions", () => {
     assert.deepEqual(qs, ["Should I push it now?", "Or wait until Monday?"]);
   });
 
-  it("keeps the latest list until answered here; prose questions until the owner speaks", () => {
-    const turns = [ownerTurn("o1", "go", 100), cosTurn("c1", "**Waiting for you**\n\n1. A or B?", 200), cosTurn("c2", "Also, shall I commit?", 300)];
-    const open = openQuestions(turns, new Set(), 400);
-    assert.deepEqual(
-      open.map((q) => q.text),
-      ["A or B?", "shall I commit?"].map((t) => (t === "shall I commit?" ? "Also, shall I commit?" : t)),
-    );
-    const later = openQuestions([...turns, ownerTurn("o2", "unrelated", 500)], new Set(), 600);
-    assert.deepEqual(
-      later.map((q) => q.text),
-      ["A or B?"],
-      "the list stays; the prose question is settled by the owner's message",
-    );
-    const answered = answeredBy(`${answerPrefix(later[0])}A`, later);
-    assert.deepEqual(answered, [later[0].id]);
-    assert.deepEqual(openQuestions(turns, new Set(answered), 600).map((q) => q.text), ["Also, shall I commit?"]);
+  it("keeps what it asks for the owner, through later messages and other answers, until that one is answered", () => {
+    // as the chief of staff asked on 2026-12-18: a list, and a question that ends its message
+    const turns = [
+      ownerTurn("o1", "go", 100),
+      cosTurn("c1", "Fixed, written.\n\n## What I need from you\n\n- Which Google Cloud project should it use?\n- Where does it run in production?\n\nShall I commit the fix and push it to armata's main?", 200),
+    ];
+    assert.deepEqual(open(turns), ["Which Google Cloud project should it use?", "Where does it run in production?", "Shall I commit the fix and push it to armata's main?"]);
+    const later = [
+      ...turns,
+      ownerTurn("o2", "About “Which Google Cloud project should it use?”: teleport", 300),
+      cosTurn("c2", "Noted: teleport. Still open on that ticket: where does it run in production? That decides the key.", 310),
+      ownerTurn("o3", "About “Still open on that ticket: where does it run in production?”: vercel", 400),
+      cosTurn("c3", "Noted, vercel.", 410),
+      ownerTurn("o4", "and the tests too", 500),
+      cosTurn("c4", "Running them.", 510),
+    ];
+    assert.deepEqual(open(later), ["Shall I commit the fix and push it to armata's main?"], "the answered two go, the third stays through four more messages");
+    const done = [...later, ownerTurn("o5", "About “Shall I commit the fix and push it to armata's main?”: yes", 600)];
+    assert.deepEqual(open(done), []);
   });
 
-  it("drops questions older than a day, and none while a reply is still being written", () => {
-    const turns = [cosTurn("c1", "Shall I?", 0)];
-    assert.equal(openQuestions(turns, new Set(), 25 * 3600_000).length, 0);
+  it("a question in passing goes when the owner next writes; one that ends a message or stands on its own stays", () => {
+    const text = "I checked the cache. Was it the culprit? No: the link provider was.\n\nWhich should I keep, #957 or #963?\n\nThe tests pass.";
+    assert.deepEqual(
+      askedIn(text).map((a) => [a.text, a.kept]),
+      [
+        ["Was it the culprit?", false],
+        ["Which should I keep, #957 or #963?", true],
+      ],
+    );
+    assert.deepEqual(askedIn("Done. Want me to deploy it?").map((a) => a.kept), [true], "the last paragraph");
+    assert.deepEqual(askedIn("## Why did it freeze?\n\nThe link provider looped.").map((a) => a.kept), [false], "a heading is a title");
+    const turns = [ownerTurn("o1", "go", 100), cosTurn("c1", text, 200)];
+    // (within a message, what's kept first)
+    assert.deepEqual(open(turns), ["Which should I keep, #957 or #963?", "Was it the culprit?"]);
+    assert.deepEqual(open([...turns, ownerTurn("o2", "thanks", 300)]), ["Which should I keep, #957 or #963?"]);
+  });
+
+  it("lists a question asked again once, in its latest words and its first place; a different name or number is another", () => {
+    assert.ok(sameQuestion("Shall I commit the fix and push it to armata's main?", "shall i commit the fix, and push it to Armata's main?"));
+    assert.ok(sameQuestion("Shall I commit the fix and push it to armata's main?", "Shall I commit the fix and push it to armata's main, so production deploys it and the battles restart?"));
+    assert.ok(sameQuestion("Shall I commit and push it to main?", "Should I commit and push it to main now?"));
+    assert.ok(!sameQuestion("Shall I commit the fix and push it to armata's main?", "Shall I commit the fix and push it to genie-local's main?"));
+    assert.ok(!sameQuestion("Shall I close ticket 52 now?", "Shall I close ticket 53 now?"));
+    assert.ok(!sameQuestion("Shall I push?", "Shall I push the payroll fix?"), "too few words to tell");
+    assert.deepEqual(askedIn("Still open on that ticket: where does it run in production?").map((a) => a.text), ["Where does it run in production?"], "a lead-in that only says it's asked again");
+    const turns = [
+      ownerTurn("o1", "go", 100),
+      cosTurn("c1", "May I email the customer?\n\nShall I commit the fix and push it to armata's main?", 200),
+      ownerTurn("o2", "About “May I email the customer?”: yes", 300),
+      cosTurn("c2", "Sent.\n\nShall I commit the fix and push it to armata's main, so production deploys it?", 400),
+      cosTurn("c3", "Shall I commit the fix and push it to armata's main, so production deploys it?", 500),
+      cosTurn("c4", "Also: shall I commit the fix and push it to genie-local's main?", 600),
+    ];
+    const qs = openQuestions(turns, new Set(), 10_000);
+    assert.deepEqual(
+      qs.map((q) => q.text),
+      ["Shall I commit the fix and push it to armata's main, so production deploys it?", "Shall I commit the fix and push it to genie-local's main?"],
+    );
+    assert.equal(qs[0].id, questionId("Shall I commit the fix and push it to armata's main?"), "its first wording's id: the pick stays on it");
+    assert.equal(qs[0].at, 200);
+    // an answer to its first wording answers it in every wording
+    assert.deepEqual(open([...turns, ownerTurn("o3", "About “Shall I commit the fix and push it to armata's main?”: yes", 700)]), ["Shall I commit the fix and push it to genie-local's main?"]);
+  });
+
+  it("dismissed in one wording, it stays dismissed in another", () => {
+    const turns = [cosTurn("c1", "Shall I commit the fix and push it to armata's main?", 200), cosTurn("c2", "Shall I commit the fix and push it to armata's main, so production deploys it?", 300)];
+    assert.deepEqual(open(turns, 10_000, new Set([questionId("Shall I commit the fix and push it to armata's main?")])), []);
+  });
+
+  it("asked again in a message begun after its answer, it is open again; re-listed in the one being written then, it isn't", () => {
+    const ask = cosTurn("c1", "Shall I commit it and push it to main?", 200);
+    const answer = ownerTurn("o1", "About “Shall I commit it and push it to main?”: not yet", 300);
+    // the reply under way when the answer came (begun at 250) still lists it: answered
+    assert.deepEqual(open([ask, cosTurn("c2", "Tests pass.\n\n**Waiting for you**\n\n1. Shall I commit it and push it to main?", 250), answer]), []);
+    // a later message asks it again: open
+    assert.deepEqual(open([ask, answer, cosTurn("c3", "The next fix is ready. Shall I commit it and push it to main?", 900)]), ["Shall I commit it and push it to main?"]);
+  });
+
+  it("keeps a question once its message is past the transcript's window, and between runs", () => {
+    const turns = [ownerTurn("o1", "go", 100), cosTurn("c1", "Shall I deploy the admin tonight?", 200)];
+    const kept = trackQuestions(turns, []);
+    const now = [ownerTurn("o9", "About “Something else entirely?”: no", 5000), cosTurn("c9", "Fine.", 5100)];
+    assert.deepEqual(openQuestions(now, new Set(), 10_000, trackQuestions(now, kept)).map((q) => q.text), ["Shall I deploy the admin tonight?"]);
+    assert.equal(trackQuestions(turns, kept), kept, "nothing new: the same list");
+    // answered from here before the transcript shows it
+    const answered = markAnswered(kept, openQuestions(turns, new Set(), 10_000, kept), 300);
+    assert.deepEqual(openQuestions(turns, new Set(), 10_000, answered), []);
+  });
+
+  it("shows what a message still being written asks, and keeps it once it is finished; none while words arrive", () => {
+    const turns = [ownerTurn("o1", "go", 100), cosTurn("c1", "Halfway. Is the cache the culprit? Let me check.", 200)];
+    assert.deepEqual(trackQuestions(turns, [], { done: false }), [], "at work: not kept yet");
+    assert.deepEqual(openQuestions(turns, new Set(), 300, undefined, { done: false }).map((q) => q.kept), [false], "but shown");
+    assert.deepEqual(openQuestions(turns, new Set(), 300).map((q) => q.kept), [true], "finished: kept");
     assert.equal(openQuestions([cosTurn("c1", "Shall I?", 0, { streaming: true })], new Set(), 10).length, 0);
+  });
+
+  it("drops questions asked in passing after a day; a kept one stays", () => {
+    const turns = [cosTurn("c1", "Was it the cache? No.\n\nDone.", 0), cosTurn("c2", "Shall I push it?", 0)];
+    assert.deepEqual(openQuestions(turns, new Set(), 25 * 3600_000).map((q) => q.text), ["Shall I push it?"]);
+  });
+});
+
+describe("the rows over the composer", () => {
+  it("each block gets what it wants while the conversation keeps its few rows", () => {
+    assert.deepEqual(stackFor(21, { prompt: 0, asks: 4, working: true }, 4), { prompt: 0, asks: 4, working: 1, convo: 13 });
+  });
+
+  it("short of rows: working goes first, then the questions to one, the conversation; one question row stays", () => {
+    assert.deepEqual(stackFor(11, { prompt: 0, asks: 4, working: true }, 4), { prompt: 0, asks: 4, working: 0, convo: 5 });
+    assert.deepEqual(stackFor(11, { prompt: 7, asks: 4, working: false }, 4), { prompt: 3, asks: 1, working: 0, convo: 4 });
+    assert.deepEqual(stackFor(8, { prompt: 6, asks: 2, working: false }, 4), { prompt: 3, asks: 1, working: 0, convo: 1 }, "the choice before the conversation");
+    assert.deepEqual(stackFor(4, { prompt: 7, asks: 4, working: true }, 4), { prompt: 0, asks: 1, working: 0, convo: 1 });
+    for (let room = 2; room < 40; room++) {
+      for (const prompt of [0, 5, 10]) {
+        const s = stackFor(room, { prompt, asks: 7, working: true }, 4);
+        assert.ok(s.asks >= 1, `a question row at ${room}`);
+        const used = (s.prompt ? s.prompt + 1 : 0) + s.asks + 1 + (s.working ? 2 : 0) + s.convo + 1;
+        assert.ok(used <= room + 1, `fits at ${room}: ${JSON.stringify(s)}`);
+      }
+    }
   });
 });
 

@@ -1,29 +1,62 @@
 // What waits for the owner: the questions the chief of staff asked and nobody answered yet. Read from its words, as
-// its skill has it ask: a list under a line like "Waiting for you" (kept until it lists them again without one, the
-// owner answers it here, or dismisses it), and otherwise the questions in what it said since the owner last spoke
-// (settled by whatever the owner says next). Pure, so questions.test.ts runs it directly.
+// its skill has it ask: the items of a list under a line like "Waiting for you" or "What I need from you", a question
+// that ends its message, and a question on a line, in a paragraph or in an item of its own. Those are kept (Kept):
+// listed until the owner answers one here (a message starting `About “…”:`, sent from here or seen in the
+// transcript) or dismisses it, through any number of later messages, also once the message that asked falls out of
+// the transcript's window. A question asked in passing (inside a paragraph, not at its end) is shown only until the
+// owner next writes, as it may not be one for them. Pure, so text.test.ts runs it directly.
+//
+// The same question asked again is listed once: the same words (case, marks and spaces aside), the same words but for
+// a lead-in ("Still open on that ticket: where…?"), or a rewording that only adds to it or changes small words
+// ("Shall I commit the fix and push it to armata's main?" then "…main, so production deploys it?"). Its latest wording
+// is shown (unless it only shortens the one shown), in the place of its first asking. Two questions that differ in a word that matters (a name, a number) stay
+// two. Asked again after an answer, in a message begun after that answer, it is open again; after a dismissal, never.
 
 import type { Turn } from "./model.ts";
 
 export type Question = {
-  /** stable across refreshes: a hash of its text */
+  /** stable across refreshes and rewordings: its first wording's id */
   id: string;
+  /** its latest wording */
   text: string;
-  /** the turn it was asked in */
+  /** the turn it was last asked in */
   turn: string;
+  /** when it was first asked */
   at: number;
-  /** from a "Waiting for you" list, or a question in its last words */
+  /** from a "Waiting for you" list */
   listed: boolean;
+  /** kept until answered or dismissed; false: a question in passing, settled by whatever the owner says next */
+  kept: boolean;
+};
+
+/** A question remembered: kept between refreshes (and runs, store.ts) until it is answered or dismissed. */
+export type Kept = {
+  id: string;
+  /** its latest wording */
+  text: string;
+  /** the wordings it was asked in, the first and the latest few, the latest last */
+  wordings: string[];
+  /** the turn it was last asked in */
+  turn: string;
+  /** when its first and its latest asking's messages began */
+  at: number;
+  last: number;
+  listed: boolean;
+  /** when the owner last answered it (`About “…”:`), or null */
+  answered: number | null;
 };
 
 const HEADER =
-  /waiting (?:for|on) (?:you|your)|for you to (?:decide|answer|choose|confirm)|needs? your|your (?:call|decision|answer|go-ahead|ok|okay|word)|questions? for you|decisions? for you|^\W*(?:to decide|open questions?|questions?|decisions?)\W*$/i;
+  /waiting (?:for|on) (?:you|your)|for you to (?:decide|answer|choose|confirm)|needs? your|(?:need|want)s? from you|your (?:call|decision|answer|go-ahead|ok|okay|word)|questions? for you|decisions? for you|^\W*(?:to decide|open questions?|questions?|decisions?|still open)\W*$/i;
 const ITEM = /^\s{0,6}(?:[-*+•]|\d{1,2}[.)])\s+(.*)$/;
 const HEADING = /^\s{0,3}#{1,6}\s+(.*)$/;
 /** a line that is only bold: "**Waiting for you**" (with an optional colon and words after it) */
 const BOLD_LINE = /^\s{0,3}\*\*([^*]+)\*\*\s*:?\s*(.*)$/;
-/** questions older than this are no longer shown, listed or not */
+/** questions asked in passing older than this are no longer shown; kept ones are, until answered or dismissed */
 export const QUESTION_TTL_MS = 24 * 3600_000;
+/** at most this many kept from one message, and asked in passing */
+const KEPT_PER_TURN = 8;
+const PASSING_PER_TURN = 3;
 
 /** Text without markdown's marks: emphasis, code, links as their label. One line. */
 export function plain(md: string): string {
@@ -38,18 +71,35 @@ export function plain(md: string): string {
     .trim();
 }
 
+/** A function of a string, remembered for the strings it was last asked about. */
+function memo<T>(fn: (s: string) => T): (s: string) => T {
+  const seen = new Map<string, T>();
+  return (s) => {
+    let v = seen.get(s);
+    if (v === undefined) {
+      if (seen.size > 5000) seen.clear();
+      v = fn(s);
+      seen.set(s, v);
+    }
+    return v;
+  };
+}
+
+/** A question's words without case, marks or spaces: what "the same words" means. */
+const keyOf = memo((text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ""));
+
 /** A short stable id for a question's text: FNV-1a of it lower-cased, without spaces. */
-export function questionId(text: string): string {
-  const key = text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+export const questionId = memo((text: string): string => {
+  const key = keyOf(text);
   let h = 0x811c9dc5;
   for (let i = 0; i < key.length; i++) {
     h ^= key.charCodeAt(i);
     h = Math.imul(h, 0x01000193);
   }
   return (h >>> 0).toString(36);
-}
+});
 
-/** The lines of a text that aren't in a fenced code block, with their index. */
+/** The lines of a text that aren't in a fenced code block (those blank). */
 function proseLines(text: string): string[] {
   const out: string[] = [];
   let fenced = false;
@@ -64,10 +114,11 @@ function proseLines(text: string): string[] {
   return out;
 }
 
-/** The items of a "Waiting for you" section in `text`, or null when it has none. */
+/** The items of the "Waiting for you" sections in `text`, or null when it has none. */
 export function listedQuestions(text: string): string[] | null {
   const lines = proseLines(text);
-  let found: string[] | null = null;
+  const found: string[] = [];
+  let any = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const heading = HEADING.exec(line)?.[1] ?? null;
@@ -108,38 +159,258 @@ export function listedQuestions(text: string): string[] | null {
       if (++intro > 2) break;
     }
     const shown = items.map(plain).filter(Boolean);
-    if (shown.length) found = shown;
+    if (shown.length) {
+      found.push(...shown);
+      any = true;
+    }
     i = j - 1;
   }
-  return found;
+  return any ? found : null;
 }
 
-/** The sentences of `text` that ask something, outside code and quotes. */
-export function askedQuestions(text: string): string[] {
-  const out: string[] = [];
-  const paragraphs = proseLines(text)
-    .filter((l) => !/^\s{0,3}>/.test(l) && !/^\s*\|/.test(l))
-    .join("\n")
-    .split(/\n\s*\n/);
-  for (const para of paragraphs) {
-    const flat = para
-      .split("\n")
-      .map((l) => l.replace(ITEM, "$1").replace(HEADING, "$1"))
-      .join(" ");
-    for (const sentence of plain(flat).split(/(?<=[.!?:])\s+(?=[A-Z0-9"“(])/)) {
-      const s = sentence.trim();
-      if (s.endsWith("?") && s.length >= 8) out.push(s);
+/** A part of a paragraph: a heading, a list item (with the lines that carry it on), or a run of plain lines. */
+type Unit = { kind: "heading" | "item" | "prose"; text: string; block: number };
+
+/** The text's paragraphs, each as its units; quotes and tables leave a gap, code is left out. */
+function unitsOf(text: string): { units: Unit[]; lastBlock: number } {
+  const units: Unit[] = [];
+  let block = 0;
+  let inBlock = false;
+  let lastBlock = -1;
+  for (const line of proseLines(text)) {
+    if (!line.trim() || /^\s{0,3}>/.test(line) || /^\s*\|/.test(line)) {
+      if (inBlock) block++;
+      inBlock = false;
+      continue;
     }
+    inBlock = true;
+    lastBlock = block;
+    const prev = units[units.length - 1];
+    const heading = HEADING.exec(line);
+    const item = ITEM.exec(line);
+    if (heading) units.push({ kind: "heading", text: heading[1], block });
+    else if (item) units.push({ kind: "item", text: item[1], block });
+    else if (prev && prev.block === block && prev.kind !== "heading" && (prev.kind === "prose" || /^\s{2,}\S/.test(line))) prev.text += ` ${line.trim()}`;
+    else units.push({ kind: "prose", text: line, block });
   }
-  return out;
+  return { units, lastBlock };
 }
+
+const SENTENCE = /(?<=[.!?:])\s+(?=[A-Z0-9"“(])/;
+/** "Still open on that ticket: where does…?": a lead-in that only says it is asked again (what follows a colon in a
+ *  sentence starts lower-case: a capital would have made it a sentence of its own) */
+const LEAD_IN = /^([^?]{2,70}?):\s+(\S.{6,}\?)$/;
+const FILLER = /\b(?:still|open|question|questions|for you|reminder|waiting|pending|again|also|one more|last|finally)\b/i;
+
+/** A question as it is listed: without a lead-in that only says it is asked again. */
+function bare(q: string): string {
+  const m = LEAD_IN.exec(q);
+  if (!m || !FILLER.test(m[1])) return q;
+  return m[2][0].toUpperCase() + m[2].slice(1);
+}
+
+export type Asked = { text: string; listed: boolean; kept: boolean };
 
 /**
- * The open questions in a conversation, oldest first: the latest "Waiting for you" list (its items), and the questions
- * asked since the owner's last message, without those answered or dismissed here, nor any older than a day.
+ * What one of its messages asks, in order, each once: its list's items and the questions that end the message or stand
+ * on their own (kept), and the questions asked in passing (not kept).
  */
-export function openQuestions(turns: readonly Turn[], settled: ReadonlySet<string>, now: number): Question[] {
-  const out = new Map<string, Question>();
+export function askedIn(text: string): Asked[] {
+  const out: Asked[] = [];
+  const at = new Map<string, Asked>();
+  const add = (q: string, listed: boolean, kept: boolean) => {
+    const key = keyOf(q);
+    if (!key) return;
+    const was = at.get(key);
+    if (was) {
+      was.listed ||= listed;
+      was.kept ||= kept;
+      return;
+    }
+    const a = { text: q, listed, kept };
+    at.set(key, a);
+    out.push(a);
+  };
+  for (const q of listedQuestions(text) ?? []) add(bare(q), true, true);
+  const { units, lastBlock } = unitsOf(text);
+  for (const u of units) {
+    const sentences = plain(u.text)
+      .split(SENTENCE)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const asks = sentences.filter((s) => s.endsWith("?") && s.length >= 8);
+    if (!asks.length) continue;
+    // a heading's question is a title; a question ends the message, or stands on its own
+    const kept = u.kind !== "heading" && (u.block === lastBlock || asks.length === sentences.length);
+    for (const q of asks) add(bare(q), false, kept);
+  }
+  const kept = out.filter((a) => a.kept).slice(0, KEPT_PER_TURN);
+  const passing = out.filter((a) => !a.kept).slice(-PASSING_PER_TURN);
+  return out.filter((a) => kept.includes(a) || passing.includes(a));
+}
+
+/** The sentences of `text` that ask something, outside code, quotes and tables. */
+export function askedQuestions(text: string): string[] {
+  return askedIn(text)
+    .filter((a) => !a.listed)
+    .map((a) => a.text);
+}
+
+const STOP = new Set(
+  "a an the i we you me my your our it its this that these those to of for on in at by with from and or but so now then also still too just shall should may can could would will do does did want like please be is are was were been s there here ok okay yet if as about into up out".split(" "),
+);
+const wordsOf = memo((text: string) => new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !STOP.has(w))));
+
+/**
+ * Whether two wordings ask the same: the same words (case and marks aside), one holding the other with little around
+ * it, the same words but small ones, or one only adding to the other. A word that differs on both sides (a name, a
+ * number) makes them two questions.
+ */
+export function sameQuestion(a: string, b: string): boolean {
+  const ka = keyOf(a);
+  const kb = keyOf(b);
+  if (!ka || !kb) return false;
+  if (ka === kb) return true;
+  const [short, long] = ka.length <= kb.length ? [ka, kb] : [kb, ka];
+  if (short.length >= 20 && short.length / long.length >= 0.6 && long.includes(short)) return true;
+  const wa = wordsOf(a);
+  const wb = wordsOf(b);
+  const [small, large] = wa.size <= wb.size ? [wa, wb] : [wb, wa];
+  if (small.size < 2 || ![...small].every((w) => large.has(w))) return false;
+  return small.size === large.size || (small.size >= 4 && small.size / large.size >= 0.4);
+}
+
+/** Whether `a` says only part of what `b` says: its words (small ones aside) are some of b's. */
+function shortens(a: string, b: string): boolean {
+  const wa = wordsOf(a);
+  const wb = wordsOf(b);
+  return wa.size < wb.size && [...wa].every((w) => wb.has(w));
+}
+
+const textOf = (t: Turn) => t.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n");
+
+/** What a turn asks, read once for each of its versions. */
+const readCache = new Map<string, Asked[]>();
+function askedInTurn(t: Turn): Asked[] {
+  const text = textOf(t);
+  const key = `${t.id}|${t.rev}|${text.length}`;
+  let v = readCache.get(key);
+  if (!v) {
+    if (readCache.size > 2000) readCache.clear();
+    v = askedIn(text);
+    readCache.set(key, v);
+  }
+  return v;
+}
+
+/** The question an answer sent from here names: the words in `About “…”:`, and whether they were cut short. */
+export function quotedIn(message: string): { text: string; cut: boolean } | null {
+  const m = /^About “([\s\S]*?)”:(?:\s|$)/.exec(message);
+  if (!m) return null;
+  const cut = m[1].endsWith("…");
+  const text = cut ? m[1].slice(0, -1) : m[1];
+  return keyOf(text).length >= 4 ? { text, cut } : null;
+}
+
+/** Whether a kept question is the one a quoted answer names. */
+function names(k: Kept, quoted: { text: string; cut: boolean }, loose: boolean): boolean {
+  const key = keyOf(quoted.text);
+  // (an answer sent by an earlier version may quote its lead-in too)
+  const bareKey = keyOf(bare(quoted.text));
+  return k.wordings.some((w) => (quoted.cut ? keyOf(w).startsWith(key) : loose ? sameQuestion(w, quoted.text) : keyOf(w) === key || keyOf(w) === bareKey));
+}
+
+/** A kept question's place among others that may be the same: by its words exactly, else a rewording of it. */
+function findKept(list: readonly Kept[], text: string, notTurn?: string): number {
+  const key = keyOf(text);
+  const exact = list.findIndex((k) => k.wordings.some((w) => keyOf(w) === key));
+  if (exact >= 0 || notTurn === undefined) return exact >= 0 ? exact : list.findIndex((k) => k.wordings.some((w) => sameQuestion(w, text)));
+  // not two questions of the same message: those are two
+  return list.findIndex((k) => k.turn !== notTurn && k.wordings.some((w) => sameQuestion(w, text)));
+}
+
+const MAX_WORDINGS = 6;
+/** At most this many remembered: every open one first, then the latest answered. */
+export const KEPT_MAX = 120;
+
+/** Whether the chief of staff's turn at `i` is finished: something came after it, or it isn't at work. */
+const finishedAt = (turns: readonly Turn[], i: number, done: boolean) => !turns[i].streaming && (i < turns.length - 1 || done);
+
+/**
+ * The questions remembered, brought up to date with a conversation: what its finished messages ask (kept: list
+ * items, questions that end a message or stand on their own) and what the owner answered (`About “…”:`). Returns
+ * `kept` itself when nothing changed. `done`: the chief of staff isn't at work, so its last message is finished.
+ */
+export function trackQuestions(turns: readonly Turn[], kept: readonly Kept[], o: { done?: boolean } = {}): readonly Kept[] {
+  const done = o.done ?? true;
+  const list = [...kept];
+  let changed = false;
+  const put = (i: number, k: Kept) => {
+    list[i] = k;
+    changed = true;
+  };
+  turns.forEach((t, i) => {
+    if (t.role === "cos") {
+      if (!finishedAt(turns, i, done)) return;
+      for (const a of askedInTurn(t)) {
+        if (!a.kept) continue;
+        const at = findKept(list, a.text, t.id);
+        if (at < 0) {
+          list.push({ id: questionId(a.text), text: a.text, wordings: [a.text], turn: t.id, at: t.at, last: t.at, listed: a.listed, answered: null });
+          changed = true;
+          continue;
+        }
+        const k = list[at];
+        const latest = t.at >= k.last;
+        const known = k.wordings.some((w) => keyOf(w) === keyOf(a.text));
+        // the first wording, and the latest few
+        const wordings = known ? k.wordings : [k.wordings[0], ...[...k.wordings.slice(1), a.text].slice(-(MAX_WORDINGS - 1))];
+        const next: Kept = {
+          ...k,
+          wordings,
+          // its latest words, unless they only shorten the ones shown
+          text: latest && !shortens(a.text, k.text) ? a.text : k.text,
+          turn: latest ? t.id : k.turn,
+          last: Math.max(k.last, t.at),
+          at: Math.min(k.at, t.at),
+          listed: k.listed || a.listed,
+        };
+        if (next.text !== k.text || next.turn !== k.turn || next.last !== k.last || next.at !== k.at || next.listed !== k.listed || wordings !== k.wordings) put(at, next);
+      }
+    } else if (t.role === "owner" && t.delivery !== "failed") {
+      const quoted = quotedIn(textOf(t));
+      if (!quoted) return;
+      let hits = list.map((k, j) => (names(k, quoted, false) ? j : -1)).filter((j) => j >= 0);
+      if (!hits.length) hits = list.map((k, j) => (names(k, quoted, true) ? j : -1)).filter((j) => j >= 0);
+      for (const j of hits) if ((list[j].answered ?? -Infinity) < t.at) put(j, { ...list[j], answered: t.at });
+    }
+  });
+  if (list.length > KEPT_MAX) {
+    const open = list.filter(isOpen);
+    const rest = list.filter((k) => !isOpen(k)).sort((a, b) => (b.answered ?? 0) - (a.answered ?? 0));
+    const keep = new Set([...open.slice(-KEPT_MAX), ...rest].slice(0, KEPT_MAX));
+    return list.filter((k) => keep.has(k));
+  }
+  return changed ? list : kept;
+}
+
+/** Not answered, or asked again in a message begun after its answer. */
+const isOpen = (k: Kept) => k.answered === null || k.last > k.answered;
+
+/** Dismissed here: any of its wordings (an id in `settled`, which also holds what was answered before this was kept). */
+export const dismissed = (k: Kept, settled: ReadonlySet<string>) => settled.has(k.id) || k.wordings.some((w) => settled.has(questionId(w)));
+
+/**
+ * The open questions, oldest first: the kept ones not answered nor dismissed, then the questions asked in passing
+ * since the owner last wrote (not older than a day, none of them a kept one again). `kept`: the questions remembered
+ * (trackQuestions); without it, what this conversation alone asks.
+ */
+export function openQuestions(turns: readonly Turn[], settled: ReadonlySet<string>, now: number, kept?: readonly Kept[], o: { done?: boolean } = {}): Question[] {
+  const done = o.done ?? true;
+  const memory = kept ?? trackQuestions(turns, [], { done });
+  const out: Question[] = memory
+    .filter((k) => isOpen(k) && !dismissed(k, settled))
+    .map((k) => ({ id: k.id, text: k.text, turn: k.turn, at: k.at, listed: k.listed, kept: true }));
   let lastOwner = -1;
   for (let i = turns.length - 1; i >= 0; i--) {
     if (turns[i].role === "owner" && turns[i].delivery !== "failed") {
@@ -147,32 +418,21 @@ export function openQuestions(turns: readonly Turn[], settled: ReadonlySet<strin
       break;
     }
   }
-  // the latest list
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const t = turns[i];
-    if (t.role !== "cos") continue;
-    const text = t.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n");
-    const listed = listedQuestions(text);
-    if (!listed) continue;
-    for (const q of listed) {
-      const id = questionId(q);
-      out.set(id, { id, text: q, turn: t.id, at: t.at, listed: true });
-    }
-    break;
-  }
-  // asked since the owner last spoke
+  const seen = new Set<string>();
   for (let i = lastOwner + 1; i < turns.length; i++) {
     const t = turns[i];
-    if (t.role !== "cos" || t.streaming) continue;
-    const text = t.parts.flatMap((p) => (p.kind === "text" ? [p.text] : [])).join("\n\n");
-    for (const q of askedQuestions(text).slice(-3)) {
-      const id = questionId(q);
-      if (![...out.values()].some((o) => o.id === id || o.text.includes(q) || q.includes(o.text))) {
-        out.set(id, { id, text: q, turn: t.id, at: t.at, listed: false });
-      }
+    if (t.role !== "cos" || t.streaming || now - t.at >= QUESTION_TTL_MS) continue;
+    // a message still being written: what it asks shows, and is kept once it's finished
+    const finished = finishedAt(turns, i, done);
+    for (const a of askedInTurn(t)) {
+      if (a.kept && finished) continue;
+      const id = questionId(a.text);
+      if (seen.has(keyOf(a.text)) || settled.has(id) || findKept(memory, a.text) >= 0) continue;
+      seen.add(keyOf(a.text));
+      out.push({ id, text: a.text, turn: t.id, at: t.at, listed: a.listed, kept: false });
     }
   }
-  return [...out.values()].filter((q) => !settled.has(q.id) && now - q.at < QUESTION_TTL_MS).sort((a, b) => a.at - b.at);
+  return out.sort((a, b) => a.at - b.at);
 }
 
 /** How an answer to it starts, so the chief of staff knows which question it answers. */
@@ -184,4 +444,18 @@ export function answerPrefix(q: Question): string {
 /** The questions a message sent here answers: those whose prefix it starts with. */
 export function answeredBy(message: string, questions: readonly Question[]): string[] {
   return questions.filter((q) => message.startsWith(answerPrefix(q).trimEnd())).map((q) => q.id);
+}
+
+/**
+ * The questions remembered once a message sent here answers some (`answered`, their ids, at `at`): each marked
+ * answered, and one asked in passing remembered as answered, so asked again later it is open again.
+ */
+export function markAnswered(kept: readonly Kept[], answered: readonly Question[], at: number): Kept[] {
+  const list = [...kept];
+  for (const q of answered) {
+    const i = list.findIndex((k) => k.id === q.id);
+    if (i >= 0) list[i] = { ...list[i], answered: Math.max(list[i].answered ?? -Infinity, at) };
+    else list.push({ id: q.id, text: q.text, wordings: [q.text], turn: q.turn, at: q.at, last: q.at, listed: q.listed, answered: at });
+  }
+  return list;
 }

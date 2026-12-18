@@ -123,6 +123,8 @@ const cos = createCosApp({
   onQuit: () => quitApp(),
   zone: createZoneKeeper(tzFlag ?? null),
   again,
+  // the questions it asked, kept between runs for the real one only (not the demo's, not a fixture's)
+  questionsKey: live && !fixture ? `live:${value("--terminal") ?? "chief"}` : null,
 });
 
 // the window's title is put back as it was (where the terminal keeps a stack of titles)

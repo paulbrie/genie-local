@@ -21,9 +21,20 @@ built on [tui](https://github.com/vercel-labs/tui) 0.5.2. An experiment: nothing
   is named by the description the chief of staff gave it ("sp: clearer focus, nicer box stats", from its Agent call;
   kept between runs), else a few words from its brief. One that handed back its report is finished, whatever its
   transcript's last line; one silent for 3 hours mid-task is "stopped", not at work.
-- **What waits for you**, pinned above the composer in amber: the questions it asked (from its "Waiting for you"
-  list, or questions since you last spoke), numbered; `alt+1` starts your answer. A permission prompt in its
-  terminal is shown whole, and sending pauses until it's answered there. The window's title and a bell say so too.
+- **What waits for you**, pinned above the composer in amber, always: the questions it asked, numbered, oldest first;
+  `alt+1` starts your answer, `x` (with Tab on them) dismisses one. Kept are the items of a "Waiting for you" or "What
+  I need from you" list, a question that ends its message, and one on a line, in a paragraph or an item of its own:
+  listed through any number of later messages (also while it works, and once that message is out of the
+  transcript's window) until you answer it here (`About “…”:`, sent from here or seen in its transcript) or dismiss
+  it. A question asked in passing, inside a paragraph, goes when you next write. The same question asked again is
+  listed once, in its latest words (unless they only shorten it) and its first place: the same words, the same but
+  for a lead-in ("Still open: where…?"), or a rewording that only adds to it or changes small words; a name or a
+  number that differs makes it another question. Asked again in a message begun after your answer, it is back;
+  dismissed, it stays gone in any of its wordings. As many are shown as a third of the column holds (a quarter on a
+  phone), the rest counted ("+3 more"); short of rows "working" gives way first, then the questions down to one row,
+  which they keep at any size, also over a phone's Team tab. A permission prompt in its terminal is shown whole (short
+  of rows, its heading and where to answer it), and sending pauses until it's answered there. The window's title and
+  a bell say so too.
 - Tickets in progress (`enter` on one starts a message about it), and the box: CPU (its last 90 minutes from the stats
   history, `.stats-history/history.jsonl`, so the graph is whole from the start), memory and disk, a row each, with
   what is left in words ("17.8 GB free"); quiet below 75 %, yellow from 75 %, red from 90 %.
@@ -55,9 +66,10 @@ still too), `--no-mouse` (plain drag selects text), `--no-bell`, `--no-state`, `
 `--send-tmux <socket>:<pane>` runs the demo but sends into a pane of `tmux -L <socket>` (tests; the default tmux
 server is refused). `COS_TUI_DEMO_PROMPT_AT=<s>` sets when the demo stops on a permission prompt (95 s; -1 never).
 
-It remembers what you sent (for ↑), the look you chose, the questions you dismissed and the names the chief of staff
-gave its agents in `~/.local/state/cos-tui/state.json` (0600). A message that looks like it holds a credential is
-never written there.
+It remembers what you sent (for ↑), the look you chose, the questions you dismissed, the questions the live chief of
+staff asked (until answered or dismissed; one list per terminal followed, never the demo's or a fixture's) and the
+names the chief of staff gave its agents in `~/.local/state/cos-tui/state.json` (0600). A message that looks like it
+holds a credential is never written there.
 
 **Leaving.** What you type goes straight into the chief of staff's Claude Code terminal. So `:q`, `q`, `:quit`, `quit`
 or `exit` alone in the composer is not sent: it asks "Close cos-tui?" (`enter` closes, `s` sends it after all, `esc`
@@ -76,6 +88,7 @@ closes it, as does `ctrl+c` twice; on leaving it says how to start it again.
 | `tab` / `shift+tab` | composer → questions → conversation → team → tickets, round again; a part with nothing in it is passed over. The part with the keyboard is named at the bottom left, its heading is a chip, its pick marked `▶` (a mark, not only a colour); the composer looks unfocused when it is |
 | `esc` | back out: a story, the search, the composer |
 | `alt+1…9` (anywhere), `1…9` (outside the composer) | answer that question: the composer starts with `About “…”: ` |
+| `x` (Tab to the questions, `↑↓` to pick) | dismiss that question: no longer listed here, in any wording; the chief of staff isn't told |
 | `ctrl+k` | commands: answer, dismiss, open an agent, search, theme, motion, mouse |
 | `/`, `n`, `N` | search the conversation |
 | `pgup` `pgdn`, `↑↓ j k`, `g` `G` | scroll |
@@ -128,8 +141,9 @@ Claude's.
    out of it, which is why names are kept between runs. Wanted in the conversation route above: queued messages as
    the owner's, each Agent call's `description`, and the tool_use id with each hand-back. In the team route: the
    description per agent, and an agent whose last step is its hand-back reported done (it reads as "quiet" today).
-5. **What waits for you** is read from its words (a "Waiting for you" list, or questions since you last spoke), so a
-   question asked another way can be missed. A list the chief of staff kept in a known place
+5. **What waits for you** is read from its words (a "Waiting for you" list, a question that ends a message or stands on
+   its own), so a question asked another way can be missed, a rhetorical one kept, and an answer typed without
+   `About “…”:` doesn't settle one (`x` does). A list the chief of staff kept in a known place
    (`GET /api/claude/chief/asks`) would make it exact.
 
 ## Code

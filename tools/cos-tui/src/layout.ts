@@ -31,6 +31,37 @@ export const WISP_COLUMNS = 4;
 export const NARROW_BELOW = 84;
 export const MEASURE = 100;
 
+/** The rows over the composer, from the bottom up: a choice it waits on, the questions, "working", the conversation. */
+export type Stack = { prompt: number; asks: number; working: number; convo: number };
+
+/**
+ * How the `room` rows over the composer are shared: each block (with a blank row under it) gets what it wants while
+ * the conversation, over them all past a blank row, keeps `convoMin` rows. Short of room, "working" gives way first
+ * (the top bar says it too), then the questions to their heading and one, the choice to its heading, a line and where
+ * to answer it, the questions to one row; then the conversation to one row, the choice to its heading, and with no
+ * room at all the choice (still named in the top bar). The questions keep a row whatever the room: never none while
+ * one is open.
+ */
+export function stackFor(room: number, want: { prompt: number; asks: number; working: boolean }, convoMin: number): Stack {
+  const s = { prompt: want.prompt, asks: want.asks, working: want.working ? 1 : 0 };
+  const blocks = () => (s.prompt ? s.prompt + 1 : 0) + (s.asks ? s.asks + 1 : 0) + (s.working ? s.working + 1 : 0);
+  const left = () => room - blocks() - 1;
+  // each: what gives way, down to how many rows, while the conversation has fewer than how many
+  const cuts: [keyof typeof s, number, number][] = [
+    ["working", 0, convoMin],
+    ["asks", Math.min(want.asks, 2), convoMin],
+    ["prompt", Math.min(want.prompt, 3), convoMin],
+    ["asks", Math.min(want.asks, 1), convoMin],
+    ["prompt", Math.min(want.prompt, 1), 1],
+  ];
+  for (const [part, floor, needs] of cuts) {
+    if (left() >= needs) continue;
+    s[part] = Math.max(floor, s[part] - (needs - left()));
+  }
+  if (left() < 0) s.prompt = Math.max(0, s.prompt + left());
+  return { ...s, convo: Math.max(0, left()) };
+}
+
 export function layoutFor(columns: number, rows: number): Layout {
   const mode: Mode = columns < NARROW_BELOW ? "narrow" : columns >= 150 && rows >= 34 ? "wide" : "mid";
   const pad = mode === "narrow" ? 1 : 2;
