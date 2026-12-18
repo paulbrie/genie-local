@@ -1,0 +1,343 @@
+/*
+ * The Chief of Staff page (/chief: chief-page.tsx and decision-card.tsx import it). Its look is here, as named classes
+ * built with @apply, not as utilities in globals.css's sheet: a deploy's build reuses the last build's webpack cache,
+ * which has handed back the client stylesheet of the build before (see agent-team-overlay.css), so utilities seen for
+ * the first time in a new component can be missing on the live admin. A stylesheet of its own is compiled when it is
+ * new or changed. @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ * The `cos-` classes are the sidebar row's (chief-of-staff.css); these are `chf-`.
+ */
+@reference "../../app/globals.css";
+
+/* The page fills the content area: a header, its notices, then the queue and the card side by side (one column, the
+   list or the card, on a phone). Room is left at the right for the threads and the chat of the next steps. */
+.chf {
+  @apply flex min-h-full flex-col lg:h-full lg:min-h-0;
+}
+
+.chf-head {
+  @apply flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5;
+}
+
+.chf-title {
+  @apply text-base font-semibold tracking-tight;
+}
+
+.chf-head-note {
+  @apply ml-auto hidden text-xs text-muted-foreground xl:block;
+}
+
+.chf-head-actions {
+  @apply ml-auto flex items-center gap-2 xl:ml-0;
+}
+
+/* a small rounded label: the chief's state, a decision's kind, an outcome */
+.chf-pill {
+  @apply inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[11px] leading-none font-medium whitespace-nowrap;
+}
+
+.chf-pill[data-tone="work"] {
+  @apply bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-300;
+}
+
+.chf-pill[data-tone="need"] {
+  @apply bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300;
+}
+
+.chf-pill[data-tone="done"] {
+  @apply bg-emerald-100 text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-300;
+}
+
+.chf-pill[data-tone="idle"] {
+  @apply bg-muted text-muted-foreground;
+}
+
+.chf-pill[data-tone="chief"] {
+  @apply bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-300;
+}
+
+/* the notices under the header: the chief not reachable (amber), read-only, the page's promise */
+.chf-notes {
+  @apply flex flex-col gap-2 px-4 pt-3 empty:hidden;
+}
+
+.chf-banner {
+  @apply flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border px-3 py-2 text-sm;
+}
+
+.chf-banner[data-tone="warn"] {
+  @apply border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100;
+}
+
+.chf-banner[data-tone="info"] {
+  @apply bg-muted/50 text-muted-foreground;
+}
+
+.chf-banner-text {
+  @apply min-w-0 flex-1;
+}
+
+.chf-promise {
+  @apply px-4 pt-2 text-xs text-muted-foreground;
+}
+
+.chf-body {
+  @apply flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(340px,400px)_minmax(0,1fr)];
+}
+
+/* ─── The queue ─────────────────────────────────────────────────────────── */
+
+.chf-queue {
+  @apply flex min-h-0 flex-col bg-muted/30 lg:border-r;
+}
+
+.chf-queue[data-hide-phone] {
+  @apply hidden lg:flex;
+}
+
+.chf-queue-scroll {
+  @apply min-h-0 flex-1 lg:overflow-y-auto;
+}
+
+.chf-section-head {
+  @apply flex items-baseline justify-between gap-2 px-3.5 pt-3 pb-2;
+}
+
+.chf-h {
+  @apply text-[11px] font-semibold tracking-wide text-muted-foreground uppercase;
+}
+
+.chf-section-note {
+  @apply text-xs text-muted-foreground;
+}
+
+.chf-list {
+  @apply flex flex-col;
+}
+
+.chf-row {
+  @apply flex w-full cursor-pointer gap-2.5 border-t px-3.5 py-2.5 text-left transition-colors outline-none hover:bg-accent/50 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset;
+}
+
+.chf-row[data-selected] {
+  @apply bg-accent;
+}
+
+.chf-row[data-dim] {
+  @apply opacity-75;
+}
+
+.chf-num {
+  @apply w-7 shrink-0 pt-px font-mono text-xs font-medium tabular-nums;
+}
+
+.chf-row-main {
+  @apply flex min-w-0 flex-1 flex-col gap-1;
+}
+
+.chf-row-title {
+  @apply text-sm leading-snug font-medium break-words;
+}
+
+.chf-row-meta {
+  @apply flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground;
+}
+
+.chf-row-quick {
+  @apply flex shrink-0 flex-col gap-1;
+}
+
+.chf-empty {
+  @apply flex items-center gap-3.5 px-4 py-6;
+}
+
+.chf-empty-title {
+  @apply text-base font-semibold;
+}
+
+/* the typed batch, at the queue's foot */
+.chf-batch {
+  @apply flex flex-col gap-2 border-t bg-background p-3;
+}
+
+.chf-batch-label {
+  @apply text-xs text-muted-foreground;
+}
+
+.chf-batch-input {
+  @apply font-mono text-[13px];
+}
+
+.chf-batch-row {
+  @apply flex flex-wrap items-center gap-2;
+}
+
+.chf-preview {
+  @apply flex flex-col gap-0.5 text-xs;
+}
+
+.chf-preview-left {
+  @apply text-amber-800 dark:text-amber-300;
+}
+
+/* ─── The card ──────────────────────────────────────────────────────────── */
+
+.chf-card-wrap {
+  @apply min-h-0 lg:overflow-y-auto;
+}
+
+.chf-card-wrap[data-hide-phone] {
+  @apply hidden lg:block;
+}
+
+.chf-card {
+  @apply flex max-w-3xl flex-col gap-3 px-4 py-4 lg:px-6;
+}
+
+.chf-back {
+  @apply -ml-1 self-start lg:hidden;
+}
+
+.chf-card-top {
+  @apply flex flex-wrap items-center gap-2 text-sm;
+}
+
+.chf-card-age {
+  @apply ml-auto text-xs text-muted-foreground;
+}
+
+.chf-card-title {
+  @apply text-lg leading-snug font-semibold text-balance break-words;
+}
+
+.chf-text {
+  @apply text-sm leading-relaxed break-words whitespace-pre-line;
+}
+
+.chf-pair {
+  @apply grid gap-2.5 sm:grid-cols-2;
+}
+
+.chf-box {
+  @apply rounded-lg border bg-card p-2.5 text-card-foreground;
+}
+
+.chf-plain {
+  @apply min-w-0;
+}
+
+.chf-facts {
+  @apply flex flex-col gap-1 border-t pt-2.5 text-sm;
+}
+
+.chf-fact-label {
+  @apply font-semibold;
+}
+
+.chf-muted {
+  @apply text-muted-foreground;
+}
+
+.chf-link {
+  @apply underline underline-offset-2 hover:text-foreground;
+}
+
+.chf-mono {
+  @apply font-mono text-xs;
+}
+
+/* the answer: buttons, then the comment; sticky at the foot of the screen on a phone */
+/* on a phone the last thing in the card, so it stays at the foot of the screen all the way down */
+.chf-answer {
+  @apply sticky bottom-0 z-10 order-last -mx-4 border-t bg-background/95 px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur lg:static lg:order-none lg:mx-0 lg:border-t-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none;
+}
+
+.chf-actions {
+  @apply flex flex-wrap items-center gap-2;
+}
+
+.chf-actions-big {
+  @apply h-11 min-w-[28%] flex-1 text-[15px] lg:h-8 lg:min-w-0 lg:flex-none lg:text-sm;
+}
+
+.chf-comment {
+  @apply flex flex-col gap-2;
+}
+
+.chf-later {
+  @apply flex w-full items-center gap-1 lg:w-auto;
+}
+
+.chf-later-label {
+  @apply pr-1 text-xs text-muted-foreground;
+}
+
+.chf-keys {
+  @apply ml-auto hidden text-xs text-muted-foreground lg:inline;
+}
+
+.chf-kbd {
+  @apply ml-1 hidden rounded border border-b-2 px-1 font-mono text-[10px] leading-4 font-medium opacity-80 lg:inline-block;
+}
+
+.chf-comment-label {
+  @apply text-xs text-muted-foreground;
+}
+
+.chf-readonly {
+  @apply rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground;
+}
+
+/* what was answered, by whom, and where it is with the chief */
+.chf-answered {
+  @apply flex flex-col gap-1.5 rounded-lg border bg-muted/40 p-3 text-sm;
+}
+
+.chf-answered-line {
+  @apply flex flex-wrap items-center gap-2;
+}
+
+.chf-quote {
+  @apply border-l-2 pl-2.5 break-words whitespace-pre-line text-muted-foreground;
+}
+
+.chf-notice {
+  @apply rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm text-indigo-950 dark:border-indigo-500/40 dark:bg-indigo-500/10 dark:text-indigo-100;
+}
+
+.chf-history {
+  @apply flex flex-col gap-1.5 text-sm;
+}
+
+.chf-history-item {
+  @apply flex flex-wrap items-baseline gap-x-2 gap-y-0.5;
+}
+
+.chf-history-when {
+  @apply font-mono text-[11px] text-muted-foreground tabular-nums;
+}
+
+/* "What your last answers did" */
+.chf-outcomes {
+  @apply flex flex-col gap-1.5 border-t pt-3;
+}
+
+/* the pill, the words, then (under the words on a phone) the reference and the time */
+.chf-outcome {
+  @apply grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-0.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)_auto];
+}
+
+.chf-outcome-text {
+  @apply min-w-0 text-left break-words hover:underline;
+}
+
+.chf-none {
+  @apply text-sm text-muted-foreground;
+}
+
+.chf-outcome-ref {
+  @apply col-start-2 font-mono sm:col-start-auto text-[11px] text-muted-foreground tabular-nums;
+}
+
+.chf-loading {
+  @apply p-6 text-sm text-muted-foreground;
+}

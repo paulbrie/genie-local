@@ -5,6 +5,7 @@ import {
   BrickWallShield,
   ChefHat,
   Container,
+  Crown,
   Database,
   Globe,
   MonitorSmartphone,
@@ -43,6 +44,8 @@ export type NavItem = {
 export const NAV: NavItem[] = [
   // the wallpaper with its widgets (components/desktop)
   { href: "/", label: "Home", icon: House, exact: true },
+  // the decisions the Chief of Staff asks the owner for (components/chief); its badge counts those waiting
+  { href: "/chief", label: "Chief of Staff", icon: Crown },
   // Its sub-items are the projects themselves (ProjectsGroup), loaded live.
   { href: "/projects", label: "Projects", icon: FolderKanban, exact: true },
   { href: "/terminals", label: "Terminals", icon: SquareTerminal },

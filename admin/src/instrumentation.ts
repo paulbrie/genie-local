@@ -64,6 +64,13 @@ export async function register() {
     const { startPeerSweeper } = await import("./lib/peers");
     startPeerSweeper();
   }
+  // The Chief of Staff's decisions (src/lib/chief): the sweep that tells it, by one fixed line in its terminal, of the
+  // answers given on the /chief page; the live admin's, whose terminals it types into (CHIEF_ON_DEV=1 for a test
+  // instance; CHIEF_DECISIONS=off stops it).
+  if ((process.env.NODE_ENV === "production" || process.env.CHIEF_ON_DEV === "1") && process.env.CHIEF_DECISIONS !== "off") {
+    const { startChiefSweeper } = await import("./lib/chief");
+    startChiefSweeper();
+  }
   if (process.env.NODE_ENV !== "production" && process.env.SLACK_ON_DEV !== "1") return;
   // Should ws ever be bundled again (next.config.ts), its bufferutil stub would break every frame the bot sends:
   // this makes ws skip bufferutil altogether. Read when ws loads, so before the import.

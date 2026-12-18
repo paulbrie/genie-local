@@ -3,11 +3,16 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
+import { cookies } from "next/headers";
+
 import { addUser, removeUser, setUserEnabled } from "@/lib/admin-users";
+import { setChiefRole, viewerOf } from "@/lib/chief";
+import { ChiefNotReady, ROLES } from "@/lib/chief/store";
 import { isEmail, normalizeEmail } from "@/lib/genie-sso-core";
 import { MailNotReady, setUserMailRole } from "@/lib/mail-requests";
 import { MAIL_ROLES } from "@/lib/mail-requests/core";
 import { requireAdmin } from "@/lib/require-admin";
+import { SESSION_COOKIE } from "@/lib/session";
 import { signedInAs } from "@/lib/signed-in-as";
 
 const Fields = z.object({
@@ -67,5 +72,29 @@ export async function setUserMailRoleAction(id: number, role: string | null): Pr
   }
   revalidatePath("/settings/users");
   revalidatePath("/settings/email");
+  return { ok: true };
+}
+
+/**
+ * A user's role: an admin answers the Chief of Staff's decisions (and sets roles), a member sees them read-only. Only
+ * an admin may change it (the shared login is one), so a member can't make themselves one here.
+ */
+export async function setUserRoleAction(id: number, role: string): Promise<Result> {
+  await requireAdmin();
+  const me = await viewerOf((await cookies()).get(SESSION_COOKIE)?.value ?? null);
+  if (!me?.admin) return { ok: false, error: "Only an admin of this server changes roles." };
+  const parsed = z.enum(ROLES).safeParse(role);
+  if (!parsed.success) return { ok: false, error: "No such role" };
+  const uid = Id.parse(id);
+  if (me.userId === uid && parsed.data !== "admin") return { ok: false, error: "You can't take your own admin role away: another admin can." };
+  try {
+    if (!(await setChiefRole(uid, parsed.data))) return { ok: false, error: "No such user" };
+  } catch (err) {
+    if (err instanceof ChiefNotReady) return { ok: false, error: err.message };
+    console.error("[users] role failed:", err);
+    return { ok: false, error: "Couldn't change it (see the server log)" };
+  }
+  console.log(`[users] ${me.name} set user ${uid}'s role to ${parsed.data}`);
+  revalidatePath("/settings/users");
   return { ok: true };
 }

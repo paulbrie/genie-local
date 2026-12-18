@@ -8,11 +8,15 @@ import { BASE_PATH } from "@/lib/config";
 import { activeRuns } from "@/store/runs";
 import { liveTerminals } from "@/store/terminals";
 
+/** The window event the /chief page sends with the count of decisions waiting, each time it reads them. */
+export const CHIEF_WAITING_EVENT = "spiridus:chief-waiting";
+
 /**
  * The live counts the sidebar shows on its items (its pills, in either
  * interface): running Chrome instances, running containers and their memory,
  * active agent runs, terminals at work (and every terminal, `terms`, for the
- * sidebar's list). Polls off the login page, afresh on each navigation.
+ * sidebar's list), the Chief of Staff's decisions waiting for an answer. Polls
+ * off the login page, afresh on each navigation.
  */
 export function useNavBadges(pathname: string) {
   const [chromeCount, setChromeCount] = useState<number | null>(null);
@@ -85,9 +89,41 @@ export function useNavBadges(pathname: string) {
     };
   }, [pathname]);
 
+  // The Chief of Staff's decisions waiting for an answer (open, not put off), on its item (/api/chief/count; the
+  // /chief page says it at once, CHIEF_WAITING_EVENT, as it reads them every 5 s).
+  const [chiefWaiting, setChiefWaiting] = useState(0);
+  useEffect(() => {
+    const told = (e: Event) => setChiefWaiting(Number((e as CustomEvent<number>).detail) || 0);
+    window.addEventListener(CHIEF_WAITING_EVENT, told);
+    return () => window.removeEventListener(CHIEF_WAITING_EVENT, told);
+  }, []);
+  useEffect(() => {
+    if (pathname === "/login") return;
+    let active = true;
+    const load = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch(`${BASE_PATH}/api/chief/count`, { cache: "no-store" });
+        if (!res.ok) return;
+        const json = (await res.json()) as { waiting?: number };
+        if (active) setChiefWaiting(json.waiting ?? 0);
+      } catch {
+        /* ignore */
+      }
+    };
+    void load();
+    const id = setInterval(load, 15000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, [pathname]);
+
   /** The numeric count an item shows, or null. */
   const badgeOf = (href: string): number | null =>
-    href === "/chrome" && chromeCount
+    href === "/chief" && chiefWaiting
+      ? chiefWaiting
+      : href === "/chrome" && chromeCount
       ? chromeCount
       : href === "/agents" && liveRuns.length
         ? liveRuns.length

@@ -23,6 +23,7 @@ type Tint = {
 
 const TINTS: Record<string, Tint> = {
   "/": { from: "#818cf8", to: "#4338ca" },
+  "/chief": { from: "#a5b4fc", to: "#3730a3", glyph: "#fde68a" },
   "/projects": { from: "#fcd34d", to: "#ea580c" },
   "/terminals": { from: "#3f3f46", to: "#09090b", glyph: "#4ade80" },
   "/boards": { from: "#fef08a", to: "#facc15", glyph: "#854d0e", light: true },

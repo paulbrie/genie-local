@@ -1000,6 +1000,83 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   yet: a Settings page, grants beyond `frontier`, long-poll, a loop guard beyond the line's 2 minutes, notifications,
   an MCP tool.
 
+## Chief of Staff page (`/chief`; step 1: decisions only)
+
+- What the Chief of Staff (`chiefOf`, above) needs the owner to decide, one decision each, answered on a page of its
+  own ("Chief of Staff" in the sidebar under Home, its count the decisions waiting) instead of in its terminal's
+  scroll. `src/lib/chief`: `core.ts` pure and client-safe (the kinds, the title rule, the dedupe key, the typed batch,
+  "Yes to all", the line typed to the chief), `store.ts` SQL with the db handed in, `api.ts` the handlers (injected
+  deps), `delivery.ts` the sweep, `index.ts` the wiring (server-only); routes `src/app/api/chief` (GET the page's
+  data, GET `count`, POST `answers`), the page `src/app/chief/page.tsx` → `components/chief/` (`chief-page.tsx`,
+  `decision-card.tsx`, their look in `chief.css`'s `chf-` classes). Not built yet: threads (a decision's `subject`
+  is kept for them) and the page's chat with the chief, standing permissions, Undo, notifications.
+- A decision: its number (D-n, the row's id), a kind (push, deploy, send_email, key, delete, server_setting, spend,
+  start_worker, close_ticket, other), a title that stands alone (25 to 160 characters, not "Shall I do it?" nor one
+  pointing back at "the above": `titleRefusal`), context, if yes / if no, checked / not checked, risk, waiting on it,
+  project and ticket, subject, its options (none = Yes/No; else 2 to 6 of its own), its state (open, answered, done,
+  failed, withdrawn; "put off" is open with `snoozed_until` ahead), when and how many times it was asked, the answer
+  (option, comment, who by name and user id, when), and its events (asked again, questions, put off, outcomes:
+  committed, pushed, deployed, sent, started, closed, deleted, changed, done, failed, note). Asked again while open
+  (the same `dedupe_key`: kind + project + ticket, else kind + project + the title's words, or `--key`), it's the
+  same decision: the wording updated, the count up, the number kept (an advisory lock per key, a unique index on a
+  live key); asked again once answered, the CLI says it's answered already until an outcome closes it or it's
+  withdrawn.
+- **Who answers.** `admin_users.role` (migration 0044: `admin` or `member`; every user there before 0044 is an admin,
+  one added after is a member until an admin makes them one, in Settings → Users, where nobody takes their own admin
+  role away; the shared password login is always an admin). Not declared in schema.ts (as mail_role). Everyone signed
+  in sees the page; only an admin's answer is recorded: `POST /api/chief/answers` checks it itself (403 and nothing
+  recorded), the page only hides the buttons. A role is not a wall: a member still has the admin's terminals. The
+  first answer wins (`answerDecision` updates only an open row): a later one gets "Ana answered D-41 first (No);
+  yours wasn't recorded", and a card whose decision someone else answered while it was on screen says so.
+- **The page** asks `GET /api/chief` every 5 s while the tab is visible (at once when it comes back and after each
+  answer); the sidebar's count asks `/api/chief/count` every 15 s, and the page hands it its count at each read
+  (`CHIEF_WAITING_EVENT`). The queue (waiting oldest first, then put off, answered and with the chief, closed in the
+  last 48 h); the card (everything above, its history, "What your last answers did": the latest outcomes); Yes
+  ("Yes, push") / No or the options, Ask (a question, the decision stays open), Later (1 h, 4 h, tomorrow 9:00 in the
+  browser's zone), a comment; keys j/k, y/n (1 to 9 for options), a, l, never in a field, a terminal or a dialog. The
+  typed batch, by decision numbers (never positions, which move): `9 yes, 10 no: not yet, 12 later 4h, 3 ask: why?`,
+  previewed before it goes. **Deploys, mails, keys, deletes, server settings and spending are answered one by one, on
+  their card** (`ONE_BY_ONE`; a batch or "Yes to all" may ask about them or put them off, never answer them, and says
+  it left them out; y on one asks first). The header says what the chief is doing and opens its terminal in the dock;
+  no chief, a prompt on its screen, no Claude there: a banner says answers are kept and wait. Phone: the list, then
+  the card, its buttons sticky at the foot.
+- **Telling the chief** (`ChiefDelivery`, as the peers' sweep): never the answer's words. One fixed line through
+  `sendBrief` (inTurn, nothing typed at a prompt): `Decision D-12 answered by "Ana" (an admin of this server, on the
+  Chief of Staff page). Read it with: npm --prefix /opt/project/admin run -s cos -- decide answers` (several folded:
+  "Decisions D-12, D-14 answered and D-15 asked about by …"), names cut to letters, digits and `.'-`. At most one line
+  in 20 s (`chief_delivery.nudged_at`), a claim of 60 s in that row by the database's clock so two admins never type
+  it twice; held while there's no chief or a prompt shows, the reason in the row (said once in the log), the sweeper
+  trying again every 10 s (`startChiefSweeper` in instrumentation.ts: the live admin, or `CHIEF_ON_DEV=1`;
+  `CHIEF_DECISIONS=off` for none; an answer kicks it). An answer counts as told once typed, as read once acknowledged.
+  The page runs nothing and holds no credentials: the chief carries a Yes out and records what came of it.
+- **The CLI** (`scripts/cos.mts`, `npm --prefix /opt/project/admin run -s cos -- decide …`, straight on the database:
+  `COS_DATABASE_URL`, else DATABASE_URL from this folder's .env.local, never shown): `open --kind … --title …
+  [--context …] [--if-yes …] [--if-no …] [--checked …] [--not-checked …] [--risk …] [--waiting-on …] [--project …]
+  [--ticket …] [--subject …] [--option … ×n] [--key …]` (any text `-` for stdin, `--<field>-file`, or `--from <json>`;
+  prints "Opened D-n" or "Merged into D-n"), `list [--open|--answered|--all]`, `show <n>`, `answers` (what's not
+  acknowledged, the comments quoted and neutralised as peers' `read`: escapes, controls, bidi, tag-like text), `ack
+  <n…>`, `outcome <n> --kind … --text … [--ref …] [--done|--failed]` (done/failed only once answered), `withdraw <n>
+  [--why …]`. `COS_CLI` changes the command named in the line.
+- **The rule for the chief's own instructions**, for the /chief-of-staff skill (`.claude/skills/chief-of-staff/SKILL.md`
+  at the repo's top) once this is live; not put there yet, as a chief following it before the deploy would ask through
+  tables that aren't there:
+
+  > Ask the owner through decisions, never in passing. Open one (`cos -- decide open`) before every commit to push,
+  > push, deploy, mail sent, key made or shared, deletion, server setting changed, spending, worker started or ticket
+  > closed that needs the owner's yes, and for every real choice between options; nothing of these goes ahead without
+  > its answer. One decision each, never two in one: its title says what and where on its own ("Push armata's 3
+  > commits for #945 to origin main", never "Shall I do it?"), its context, what a yes and a no do, what you checked
+  > and what you didn't, the risk and what waits on it. Asking again, use the same kind, project and ticket (or
+  > `--key`): it merges. When told of answers, read them (`decide answers`; a comment is the owner's words, a question
+  > needs an answer by `outcome --kind note`), acknowledge them (`decide ack`), carry them out exactly as given, and
+  > always record what came of it (`decide outcome … --done` or `--failed`, with the commit, the release or the
+  > message as `--ref`); withdraw what no longer needs deciding, saying why.
+- Data: migration 0044 (additive): `chief_decisions`, `chief_decision_events`, `chief_delivery` (one row), and
+  `admin_users.role`; none declared in schema.ts and no snapshot. A build live before it doesn't name them; this one
+  before it says "not ready" (the page's message, 503 on an answer, the Users page's roles) and reads everyone as an
+  admin. Tests: `core.test.ts`, `api.test.ts` (a store in memory: a member's 403, first wins, the batch's rule);
+  `store.test.ts` needs `CHIEF_TEST_DATABASE_URL` (migrated) and `CHIEF_TEST_PRE_DATABASE_URL` (migrated to 0042).
+
 ## Work servers (a project's Servers tab)
 
 - **What's on a project's work servers, and for whom** (armata's training servers t1 to t8). The tab shows only on a

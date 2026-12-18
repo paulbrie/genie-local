@@ -13,7 +13,8 @@
     "db:studio": "drizzle-kit studio",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "session": "tsx scripts/session.mts",
-    "peer": "tsx scripts/peer.mts"
+    "peer": "tsx scripts/peer.mts",
+    "cos": "tsx scripts/cos.mts"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
