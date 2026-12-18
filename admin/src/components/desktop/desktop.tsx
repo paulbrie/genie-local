@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   AppWindow,
   Check,
@@ -31,6 +30,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { MenuLayer } from "@/components/ui/menu-layer";
 import { BASE_PATH } from "@/lib/config";
 import {
   appOf,
@@ -73,7 +73,6 @@ import {
   WIDGETS,
 } from "@/lib/desktop";
 import { useIsMobile } from "@/lib/use-is-mobile";
-import { Z_MENUS } from "@/lib/z-layers";
 import { openTerminal } from "@/store/terminals";
 import { commandPalette } from "@/store/ui";
 import {
@@ -838,7 +837,8 @@ function WidgetGrid({
 /**
  * The desktop's own right-click menu (on the wallpaper, not on a widget), as macOS's: each widget, ticked when it's on
  * the desktop (a click puts it where the menu was opened, or takes it off), then Settings. Closes on a click
- * elsewhere, Escape, or the window losing focus. In the menus' layer (Z_MENUS), over the terminal windows.
+ * elsewhere, Escape, or the window losing focus. In the menus' layer (MenuLayer), over the terminal windows, at the
+ * pointer and kept inside the window (up or left of it where the window ends; capped and scrolling in a short one).
  */
 function DeskMenu({
   x,
@@ -861,12 +861,10 @@ function DeskMenu({
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("keydown", onKey);
-    window.addEventListener("resize", onClose);
     window.addEventListener("blur", onClose);
     return () => {
       window.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("resize", onClose);
       window.removeEventListener("blur", onClose);
     };
   }, [onClose]);
@@ -874,22 +872,16 @@ function DeskMenu({
     onClose();
     fn();
   };
-  // (down and right of the pointer, or up / left of it where the screen ends)
-  const place: React.CSSProperties = {
-    ...(x > window.innerWidth - 240 ? { right: window.innerWidth - x } : { left: x }),
-    ...(y > window.innerHeight - 280 ? { bottom: window.innerHeight - y } : { top: y }),
-    zIndex: Z_MENUS,
-  };
   const row =
     "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent [&_svg]:size-4 [&_svg]:shrink-0";
-  return createPortal(
-    <div
+  return (
+    <MenuLayer
       ref={ref}
+      at={{ x, y }}
       role="menu"
       aria-label="Home"
-      style={place}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed w-56 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10"
+      className="scrollbar-hover w-56 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10"
     >
       <p className="px-2 pt-1 pb-0.5 text-xs font-medium text-muted-foreground">Widgets</p>
       {WIDGETS.map((id) => {
@@ -907,8 +899,7 @@ function DeskMenu({
       <button type="button" role="menuitem" onClick={pick(() => openSettings((href) => router.push(href)))} className={row}>
         Settings…
       </button>
-    </div>,
-    document.body,
+    </MenuLayer>
   );
 }
 

@@ -523,8 +523,17 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   above every window and dialog, the one it was opened from too. Base UI portals them to `<body>`; the shared
   primitives in `components/ui/` set the layer (`atLayer` merges it into a style that may be Base UI's function). A
   hand-made menu must not sit inside the sidebar's or the top bar's stacking context: `MenuLayer`
-  (`components/ui/menu-layer.tsx`) portals it to `<body>` at `Z_MENUS`, placed under its button. The Agents 3D
-  view's Projects dropdown stays inside it (it goes fullscreen). No new numbers elsewhere: add a constant.
+  (`components/ui/menu-layer.tsx`) portals it to `<body>` at `Z_MENUS`, under its button (`anchor`) or at the pointer
+  (`at`). The Agents 3D view's Projects dropdown stays inside it (it goes fullscreen). No new numbers elsewhere: add a
+  constant. Every menu opened at the pointer or under a button is kept inside the window by one placement, never by
+  its own `left` / `top` (Home's wallpaper menu guessed a 280 px height and ran off the bottom): Base UI's positioner
+  for the primitives (`ContextMenuContent` and its submenus, the Ops view's file menu: `MENU_MARGIN` as collision
+  padding, the height capped to `--available-height`, scrolling inside), `placeMenu` (`lib/menu-place.ts`, pure and
+  tested) through `MenuLayer` for the hand-made ones (the wallpaper's, a board's element menu and its tabs' +, the
+  portal's rows, the Spiridush menu, the sessions list): down and right of the pointer, else up or left of it, else
+  moved in, 8 px from the edges; taller than the window, capped and scrolling; under a button, on the side with more
+  room rather than over it; measured before it's painted and placed again when it or the visible viewport resizes;
+  arrows, Home and End in a `role="menu"`.
 - **The Chief of Staff** (`src/lib/chief-of-staff.ts`, pure and tested): at most one terminal, the Claude session that
   delegates (the `/chief-of-staff` skill). Its mark is a tmux user option on its session, `@spiridus-chief` ("1" it
   is, "0" taken off), which tmux keeps through a rename; no mark anywhere, the terminal named "Chief of Staff" is it

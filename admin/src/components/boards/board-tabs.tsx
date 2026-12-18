@@ -1,16 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LayoutGrid, Plus, X } from "lucide-react";
 import { Subject } from "subjecto";
 import { useSubject } from "subjecto/react";
 
+import { MenuLayer } from "@/components/ui/menu-layer";
 import { BASE_PATH } from "@/lib/config";
 import { cn } from "@/lib/utils";
-import { Z_MENUS } from "@/lib/z-layers";
 import { noteBoardOpened, syncRecentBoards } from "@/store/recent-boards";
 
 import { BoardStarButton } from "./board-star";
@@ -49,9 +48,11 @@ export function BoardTabs({ current, title, starred = false }: { current: number
   const router = useRouter();
   const [tabs, setTabs] = useState<number[]>([current]);
   const [boards, setBoards] = useState<Summary[] | null>(null);
-  // the + menu, open at this point (fixed: the tab strip scrolls, and clips)
-  const [adding, setAdding] = useState<{ x: number; y: number } | null>(null);
+  // the + menu, open under its button (in <body>: the tab strip scrolls, and clips)
+  const [adding, setAdding] = useState(false);
   const addRef = useRef<HTMLDivElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const addMenu = useRef<HTMLDivElement>(null);
   const [live] = useSubject(openBoard);
   const here = live?.id === current ? live : null;
 
@@ -92,7 +93,7 @@ export function BoardTabs({ current, title, starred = false }: { current: number
   useEffect(() => {
     if (!adding) return;
     const close = (e: PointerEvent) => {
-      if (!addRef.current?.contains(e.target as Node)) setAdding(null);
+      if (!addRef.current?.contains(e.target as Node)) setAdding(false);
     };
     window.addEventListener("pointerdown", close);
     return () => window.removeEventListener("pointerdown", close);
@@ -172,23 +173,23 @@ export function BoardTabs({ current, title, starred = false }: { current: number
       ))}
       <div ref={addRef} className="relative mb-1 ml-1">
         <button
+          ref={addButton}
           type="button"
           title="Open another board in a tab"
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            setAdding((a) => (a ? null : { x: r.left, y: r.bottom + 2 }));
-          }}
+          onClick={() => setAdding((a) => !a)}
           className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           data-testid="board-tabs-add"
         >
           <Plus className="size-4" />
         </button>
       </div>
-      {/* (in <body>, in the menus' layer: over the terminal windows) */}
-      {adding && createPortal(
-        <div
-          className="fixed max-h-80 w-64 overflow-y-auto rounded-md border bg-popover p-1 text-sm shadow-lg"
-          style={{ top: adding.y, left: adding.x, zIndex: Z_MENUS }}
+      {/* (in <body>, in the menus' layer: over the terminal windows; kept inside the window) */}
+      {adding && (
+        <MenuLayer
+          ref={addMenu}
+          anchor={addButton}
+          offset={2}
+          className="max-h-80 w-64 rounded-md border bg-popover p-1 text-sm shadow-lg"
           // outside the + wrapper, so a click in here mustn't count as one outside
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -200,15 +201,14 @@ export function BoardTabs({ current, title, starred = false }: { current: number
               type="button"
               className="block w-full truncate rounded px-2 py-1.5 text-left hover:bg-muted"
               onClick={() => {
-                setAdding(null);
+                setAdding(false);
                 router.push(`/boards/${b.id}`);
               }}
             >
               {b.title}
             </button>
           ))}
-        </div>,
-        document.body,
+        </MenuLayer>
       )}
     </nav>
   );

@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useSubject } from "subjecto/react";
 import {
@@ -55,6 +54,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { MenuLayer } from "@/components/ui/menu-layer";
 import { BASE_PATH } from "@/lib/config";
 import {
   CLAUDE_COLOR,
@@ -80,7 +80,6 @@ import {
 } from "@/lib/boards/core.mjs";
 import { cn } from "@/lib/utils";
 import { promptDialog } from "@/lib/ask";
-import { Z_MENUS } from "@/lib/z-layers";
 
 import { BoardCanvas, cloneObjects, DEFAULT_TOOL_OPTIONS, isTyping, type Tool, type ToolOptions } from "./board-canvas";
 import { HistoryPanel, type HistoryEntry } from "./board-history";
@@ -376,8 +375,12 @@ function objectLabel(o: BoardObject): string {
   return line.length > 60 ? `${line.slice(0, 59)}…` : line;
 }
 
-/** Right-click on an element: copy a link to it, for a ticket or a message. In <body>, in the menus' layer: over the terminal windows. */
+/**
+ * Right-click on an element: copy a link to it, for a ticket or a message. In <body>, in the menus' layer (MenuLayer):
+ * over the terminal windows, at the pointer and kept inside the window.
+ */
 function ObjectMenu({ at, onClose, onCopy }: { at: { x: number; y: number }; onClose: () => void; onCopy: (markdown: boolean) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const close = () => onClose();
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -390,10 +393,11 @@ function ObjectMenu({ at, onClose, onCopy }: { at: { x: number; y: number }; onC
       window.removeEventListener("blur", close);
     };
   }, [onClose]);
-  return createPortal(
-    <div
-      className="fixed min-w-48 rounded-md border bg-popover p-1 text-sm shadow-lg"
-      style={{ left: at.x, top: at.y, zIndex: Z_MENUS }}
+  return (
+    <MenuLayer
+      ref={ref}
+      at={at}
+      className="min-w-48 rounded-md border bg-popover p-1 text-sm shadow-lg"
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
       data-testid="object-menu"
@@ -404,8 +408,7 @@ function ObjectMenu({ at, onClose, onCopy }: { at: { x: number; y: number }; onC
       <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-muted" onClick={() => onCopy(true)}>
         <Copy className="size-4" /> Copy as Markdown link
       </button>
-    </div>,
-    document.body,
+    </MenuLayer>
   );
 }
 

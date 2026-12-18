@@ -4,6 +4,7 @@ import * as React from "react"
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
 import { ChevronRightIcon } from "lucide-react"
 
+import { MENU_MARGIN } from "@/lib/menu-place"
 import { cn } from "@/lib/utils"
 import { Z_MENUS } from "@/lib/z-layers"
 
@@ -17,6 +18,13 @@ function ContextMenuTrigger({ ...props }: ContextMenuPrimitive.Trigger.Props) {
   )
 }
 
+/**
+ * A context menu's popup, at the pointer. Base UI's positioner keeps it inside the window (for a context menu it moves
+ * it up or left, the pointer's point being only a virtual anchor), 8 px from the edges as the hand-made menus
+ * (MENU_MARGIN, lib/menu-place.ts); taller than the window, its height is capped to it (--available-height, which
+ * Base UI sets to the whole height when it may move it so) and it scrolls inside, the item the keys move to scrolled
+ * into view.
+ */
 function ContextMenuContent({
   className,
   positionerStyle,
@@ -28,11 +36,15 @@ function ContextMenuContent({
 }) {
   return (
     <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Positioner className="isolate outline-none" style={{ zIndex: Z_MENUS, ...positionerStyle }}>
+      <ContextMenuPrimitive.Positioner
+        className="isolate outline-none"
+        collisionPadding={MENU_MARGIN}
+        style={{ zIndex: Z_MENUS, ...positionerStyle }}
+      >
         <ContextMenuPrimitive.Popup
           data-slot="context-menu-content"
           className={cn(
-            "min-w-40 origin-(--transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "max-h-(--available-height) min-w-40 origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
             className
           )}
           {...props}
@@ -151,11 +163,12 @@ function ContextMenuSubContent({
         side="right"
         align="start"
         sideOffset={-4}
+        collisionPadding={MENU_MARGIN}
       >
         <ContextMenuPrimitive.Popup
           data-slot="context-menu-sub-content"
           className={cn(
-            "max-h-(--available-height) min-w-40 origin-(--transform-origin) overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "max-h-(--available-height) min-w-40 origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
             className
           )}
           {...props}

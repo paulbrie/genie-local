@@ -7,6 +7,7 @@ import { Wisp } from "@/components/brand/wisp";
 import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MenuLayer } from "@/components/ui/menu-layer";
 import { Textarea } from "@/components/ui/textarea";
 import { BASE_PATH } from "@/lib/config";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
@@ -577,6 +578,7 @@ function TicketList({ api, canStart, canDelete, onOpen }: { api: Api; canStart: 
   const [result, setResult] = useState<TicketPage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<RowMenu | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [starting, setStarting] = useState<number | null>(null);
   // what's typed, and what's searched (the typing settled for 300 ms); a new search starts at page 1
   const [typed, setTyped] = useState("");
@@ -603,18 +605,19 @@ function TicketList({ api, canStart, canDelete, onOpen }: { api: Api; canStart: 
     const t = setInterval(() => document.visibilityState === "visible" && void load(), 15_000);
     return () => clearInterval(t);
   }, [load]);
-  // the menu closes on any click elsewhere, Escape, or scrolling away
+  // the menu closes on any click elsewhere, Escape, or scrolling away (not the menu's own scroll, in a short window)
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    const onScroll = (e: Event) => !menuRef.current?.contains(e.target as Node) && close();
     window.addEventListener("click", close);
     window.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       window.removeEventListener("click", close);
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [menu]);
 
@@ -725,10 +728,11 @@ function TicketList({ api, canStart, canDelete, onOpen }: { api: Api; canStart: 
         </nav>
       )}
       {menu && (
-        <div
+        <MenuLayer
+          ref={menuRef}
+          at={menu}
           role="menu"
-          className="fixed z-20 min-w-40 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md"
-          style={{ left: Math.min(menu.x, window.innerWidth - 180), top: Math.min(menu.y, window.innerHeight - 90) }}
+          className="min-w-40 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md"
           onClick={(e) => e.stopPropagation()}
         >
           <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted" onClick={() => { setMenu(null); onOpen(menu.id); }}>
@@ -744,7 +748,7 @@ function TicketList({ api, canStart, canDelete, onOpen }: { api: Api; canStart: 
               <Trash2 className="size-4" /> Delete it
             </button>
           )}
-        </div>
+        </MenuLayer>
       )}
     </div>
   );
