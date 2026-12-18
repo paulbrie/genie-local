@@ -323,6 +323,13 @@
       "when": 1797625262549,
       "tag": "0045_frontier",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797629557488,
+      "tag": "0046_peer_files",
+      "breakpoints": true
     }
   ]
 }

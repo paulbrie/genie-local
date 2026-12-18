@@ -23,6 +23,7 @@ import {
   READ_LIMIT,
   sameHash,
 } from "./core";
+import { withFileTransfers } from "./files-core";
 import { PeerNotReady, type PeerKey, type PostResult, type PeerMessage } from "./store";
 
 /** What the API needs of the database (store.ts, bound to a db). */
@@ -146,7 +147,7 @@ export function peerApi(d: PeerApiDeps) {
         const limited = readLimited(d, a.key);
         if (limited) return limited;
         const minutes = a.key.scopes.includes("frontier") && d.battleMinutes ? await d.battleMinutes().catch(() => null) : null;
-        return answer(200, aboutKey(a.key, d.basePath, a.ip === "unknown" ? null : a.ip, minutes ?? undefined));
+        return answer(200, withFileTransfers(aboutKey(a.key, d.basePath, a.ip === "unknown" ? null : a.ip, minutes ?? undefined), a.key.scopes, d.basePath));
       }),
 
     /** GET /api/peer/messages?after=<id>: the key's own thread, both sides. */

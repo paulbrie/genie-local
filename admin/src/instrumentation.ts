@@ -63,6 +63,9 @@ export async function register() {
   if ((process.env.NODE_ENV === "production" || process.env.PEERS_ON_DEV === "1") && process.env.PEERS !== "off") {
     const { startPeerSweeper } = await import("./lib/peers");
     startPeerSweeper();
+    // (and their files: expiry, removal, the line to the chief for a received one; src/lib/peers/files-app.ts)
+    const { startPeerFilesSweeper } = await import("./lib/peers/files-app");
+    startPeerFilesSweeper();
   }
   // The Chief of Staff's decisions (src/lib/chief): the sweep that tells it, by one fixed line in its terminal, of the
   // answers given on the /chief page; the live admin's, whose terminals it types into (CHIEF_ON_DEV=1 for a test

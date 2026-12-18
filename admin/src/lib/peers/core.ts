@@ -40,8 +40,8 @@ export const PEER_LIMITS = {
 export const READ_LIMIT: [number, number] = [PEER_LIMITS.readsPerMinute, 60_000];
 export const BAD_AUTH_LIMIT: [number, number] = [PEER_LIMITS.badAuth, PEER_LIMITS.badAuthWindowMs];
 
-/** What a key may do beyond talking. */
-export const PEER_SCOPES = ["frontier"] as const;
+/** What a key may do beyond talking (files: sending files to this server, files-core.ts). */
+export const PEER_SCOPES = ["frontier", "files"] as const;
 export type PeerScope = (typeof PEER_SCOPES)[number];
 export const isPeerScope = (s: string): s is PeerScope => (PEER_SCOPES as readonly string[]).includes(s);
 

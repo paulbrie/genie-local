@@ -11,7 +11,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 import type * as schema from "../../db/schema";
-import { isPeerScope, messageRetryAfter, NAME_RE, newKey, parseAllowEntry, PEER_LIMITS, type SentCounts } from "./core";
+import { isPeerScope, messageRetryAfter, NAME_RE, newKey, parseAllowEntry, PEER_LIMITS, PEER_SCOPES, type SentCounts } from "./core";
 
 export type Db = NodePgDatabase<typeof schema>;
 
@@ -174,7 +174,7 @@ export async function setPaused(db: Db, name: string, paused: boolean): Promise<
 
 /** Give a name's live key a scope, or take it off. Returns its scopes after, or null for no live key. */
 export async function setScope(db: Db, name: string, scope: string, on: boolean): Promise<string[] | null> {
-  if (!isPeerScope(scope)) throw new PeerError(`No scope "${scope}": there is only frontier.`);
+  if (!isPeerScope(scope)) throw new PeerError(`No scope "${scope}": there are only ${PEER_SCOPES.join(" and ")}.`);
   return ready(async () => {
     const [r] = await rows<{ scopes: string[] }>(
       db,

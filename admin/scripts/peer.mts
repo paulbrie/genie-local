@@ -11,6 +11,7 @@
 //   … read <name>               that peer's unread messages
 //   … reply <name> "…"          an answer (`-` for the text on stdin); refused, with why, if it holds a secret's shape
 //   … thread <name> [--limit 30]
+//   … file list | show | accept | reject | delete   files peers sent (scripts/peer-files.mts; key scope <name> add files)
 //
 // The database is PEER_DATABASE_URL, else DATABASE_URL in this folder's .env.local (read for that alone, never shown).
 
@@ -41,11 +42,13 @@ import {
   type Db,
   type PeerMessage,
 } from "../src/lib/peers/store";
+import { FILE_USAGE, runFileCommand } from "./peer-files.mjs";
 
 const USAGE = `usage: peer key create <name> [--note "…"] [--expires <days>|never] | key revoke|pause|resume <name> | key list
             | key scope <name> add|remove frontier | key allow <name> add|remove <address or range> | key allow <name> list
             | inbox | read <id…> | read <name> | reply <name> "…" (or - for stdin)
-            | thread <name> [--limit 30]`;
+            | thread <name> [--limit 30]
+            | key scope <name> add|remove files | ${FILE_USAGE}`;
 
 class Usage extends Error {}
 
@@ -95,6 +98,8 @@ async function stdinText(): Promise<string> {
 }
 
 async function run(db: Db, argv: string[]): Promise<void> {
+  // files sent by peers (scripts/peer-files.mts), with options of their own
+  if (argv[0] === "file") return runFileCommand(db, argv.slice(1));
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { note: { type: "string" }, expires: { type: "string" }, limit: { type: "string" } } });
   const [command, ...rest] = positionals;
   const cli = process.env.PEER_CLI || PEER_CLI;
