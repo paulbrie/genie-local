@@ -1,0 +1,402 @@
+/*
+ * Agent to Agent (agent-to-agent.tsx imports it; message-bubble.tsx uses its classes): the outside agents' threads
+ * with the Chief of Staff. Its look is here, as named classes built with @apply, not utilities in globals.css's sheet:
+ * a deploy's build reuses the last build's webpack cache, which has handed back the client stylesheet of the build
+ * before (see agent-team-overlay.css). A stylesheet of its own is compiled when it is new or changed.
+ * @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ */
+@reference "../../app/globals.css";
+
+.a2a {
+  @apply mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-3 p-3 sm:p-6;
+}
+
+.a2a-head {
+  @apply flex flex-wrap items-end justify-between gap-x-4 gap-y-2;
+}
+
+.a2a-title {
+  @apply text-2xl font-semibold tracking-tight;
+}
+
+.a2a-summary {
+  @apply text-sm text-muted-foreground tabular-nums;
+}
+
+.a2a-tabs {
+  @apply inline-flex shrink-0 rounded-lg border bg-muted/40 p-0.5 text-sm;
+}
+
+.a2a-tab {
+  @apply inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-muted-foreground transition-colors hover:text-foreground;
+}
+
+.a2a-tab[aria-selected="true"] {
+  @apply bg-background font-medium text-foreground shadow-xs;
+}
+
+/* always there: whose words these are */
+.a2a-untrusted {
+  @apply flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-900 dark:text-amber-200;
+}
+
+.a2a-untrusted svg {
+  @apply mt-px size-3.5 shrink-0;
+}
+
+.a2a-error {
+  @apply rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive;
+}
+
+.a2a-empty {
+  @apply max-w-2xl space-y-2 rounded-lg border border-dashed p-6 text-sm text-muted-foreground;
+}
+
+.a2a-empty strong {
+  @apply font-medium text-foreground;
+}
+
+.a2a-foot {
+  @apply text-xs text-muted-foreground;
+}
+
+.a2a-foot-link {
+  @apply font-medium text-sky-700 hover:underline dark:text-sky-300;
+}
+
+.a2a-foot code,
+.a2a-empty code,
+.a2a-dialog-code {
+  @apply rounded bg-muted px-1 py-px font-mono text-[0.85em];
+}
+
+/* the list and the thread side by side; on a phone one at a time (data-open says which) */
+.a2a-split {
+  @apply grid min-h-0 min-w-0 gap-3 md:h-[calc(100dvh-13rem)] md:min-h-[28rem] md:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)];
+}
+
+.a2a-split[data-open="thread"] > .a2a-list {
+  @apply hidden md:block;
+}
+
+.a2a-split[data-open="list"] > .a2a-pane {
+  @apply hidden md:flex;
+}
+
+.a2a-list {
+  @apply min-h-0 min-w-0 overflow-y-auto rounded-lg border bg-card;
+}
+
+.a2a-list ul {
+  @apply divide-y;
+}
+
+.a2a-agent {
+  @apply flex w-full min-w-0 flex-col gap-1 px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent/50;
+}
+
+.a2a-agent[aria-current="true"] {
+  @apply bg-accent;
+}
+
+.a2a-agent-top {
+  @apply flex min-w-0 items-center gap-2;
+}
+
+.a2a-agent-name {
+  @apply truncate font-mono font-semibold;
+}
+
+.a2a-agent-ago {
+  @apply ml-auto shrink-0 text-xs text-muted-foreground tabular-nums;
+}
+
+.a2a-agent-note {
+  @apply truncate text-xs text-muted-foreground;
+}
+
+.a2a-agent-last {
+  @apply truncate text-xs text-muted-foreground;
+}
+
+.a2a-agent-last b {
+  @apply font-medium text-foreground/80;
+}
+
+.a2a-agent-counts {
+  @apply flex flex-wrap gap-x-2 text-[11px] text-muted-foreground tabular-nums;
+}
+
+.a2a-state {
+  @apply inline-flex shrink-0 items-center rounded-full px-1.5 py-px text-[11px] font-medium;
+}
+
+.a2a-state[data-state="live"] {
+  @apply bg-emerald-500/15 text-emerald-700 dark:text-emerald-300;
+}
+
+.a2a-state[data-state="paused"] {
+  @apply bg-amber-500/15 text-amber-800 dark:text-amber-300;
+}
+
+.a2a-state[data-state="expired"] {
+  @apply bg-muted text-muted-foreground;
+}
+
+.a2a-state[data-state="revoked"] {
+  @apply bg-destructive/10 text-destructive line-through;
+}
+
+.a2a-count {
+  @apply inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white tabular-nums dark:bg-amber-400 dark:text-black;
+}
+
+.a2a-perm {
+  @apply inline-flex items-center rounded border px-1.5 py-px font-mono text-[11px];
+}
+
+/* the thread: its key's card, the search, the messages */
+.a2a-pane {
+  @apply flex min-h-0 min-w-0 flex-col gap-2;
+}
+
+.a2a-back {
+  @apply inline-flex items-center gap-1 self-start rounded-md px-1 py-0.5 text-sm text-muted-foreground hover:text-foreground md:hidden;
+}
+
+.a2a-back svg {
+  @apply size-4;
+}
+
+.a2a-key {
+  @apply min-w-0 space-y-2 rounded-lg border bg-card p-3 text-sm;
+}
+
+.a2a-key-top {
+  @apply flex min-w-0 flex-wrap items-center gap-2;
+}
+
+.a2a-key-name {
+  @apply font-mono text-base font-semibold;
+}
+
+.a2a-key-controls {
+  @apply ml-auto flex flex-wrap gap-1.5;
+}
+
+.a2a-key-note {
+  @apply text-sm whitespace-pre-wrap break-words text-muted-foreground;
+}
+
+.a2a-facts {
+  @apply grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-3 lg:grid-cols-4;
+}
+
+/* on a phone the key's facts fold behind "Key details", so the thread starts on the first screen */
+.a2a-facts[data-open="false"] {
+  @apply hidden md:grid;
+}
+
+.a2a-facts-toggle {
+  @apply text-xs font-medium text-sky-700 hover:underline md:hidden dark:text-sky-300;
+}
+
+.a2a-facts dt {
+  @apply text-muted-foreground;
+}
+
+.a2a-facts dd {
+  @apply tabular-nums;
+}
+
+.a2a-waiting {
+  @apply flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-300;
+}
+
+.a2a-waiting svg {
+  @apply mt-px size-3.5 shrink-0;
+}
+
+.a2a-search {
+  @apply relative flex min-w-0 items-center;
+}
+
+.a2a-search > svg {
+  @apply pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground;
+}
+
+.a2a-search input {
+  @apply h-8 w-full rounded-md border bg-background pr-8 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50;
+}
+
+/* (one clear button: ours) */
+.a2a-search input::-webkit-search-cancel-button {
+  @apply appearance-none;
+}
+
+.a2a-search button {
+  @apply absolute right-1.5 rounded p-1 text-muted-foreground hover:text-foreground;
+}
+
+.a2a-search-info {
+  @apply text-xs text-muted-foreground;
+}
+
+.a2a-scroll {
+  @apply relative h-[calc(100dvh-16rem)] min-h-[20rem] min-w-0 overflow-y-auto rounded-lg border bg-muted/20 p-2 sm:p-3 md:h-auto md:min-h-0 md:flex-1;
+}
+
+.a2a-msgs {
+  @apply flex min-w-0 flex-col gap-2.5;
+}
+
+.a2a-older {
+  @apply self-center rounded-md border bg-background px-3 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50;
+}
+
+.a2a-start {
+  @apply self-center text-xs text-muted-foreground;
+}
+
+.a2a-day {
+  @apply self-center rounded-full border bg-background px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground;
+}
+
+.a2a-new {
+  @apply sticky bottom-1 z-10 mx-auto flex items-center gap-1 rounded-full border bg-background px-3 py-1 text-xs font-medium shadow-md;
+}
+
+.a2a-new svg {
+  @apply size-3.5;
+}
+
+/* a message: the peer's on the left, the chief's on the right */
+.a2a-msg {
+  @apply flex w-fit max-w-[min(42rem,92%)] min-w-0 flex-col gap-1 rounded-lg border px-3 py-2 text-sm shadow-xs;
+}
+
+.a2a-msg[data-author="peer"] {
+  @apply self-start border-l-4 border-l-amber-500/70 bg-card;
+}
+
+.a2a-msg[data-author="chief"] {
+  @apply self-end border-sky-500/30 bg-sky-500/10;
+}
+
+.a2a-msg-head {
+  @apply flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs;
+}
+
+.a2a-msg-who {
+  @apply font-semibold;
+}
+
+.a2a-msg[data-author="peer"] .a2a-msg-who {
+  @apply font-mono;
+}
+
+.a2a-msg-dir {
+  @apply text-muted-foreground;
+}
+
+.a2a-msg-time {
+  @apply ml-auto text-muted-foreground tabular-nums;
+}
+
+/* the text, as received (neutralised on the server), plain: line breaks kept, long words broken */
+.a2a-msg-text {
+  @apply min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere];
+}
+
+.a2a-msg-text mark {
+  @apply rounded-sm bg-yellow-300/70 px-px text-inherit dark:bg-yellow-500/40;
+}
+
+.a2a-fold {
+  @apply self-start text-xs font-medium text-sky-700 hover:underline dark:text-sky-300;
+}
+
+.a2a-steps {
+  @apply flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground;
+}
+
+.a2a-step {
+  @apply inline-flex items-center gap-1;
+}
+
+.a2a-step svg {
+  @apply size-3 shrink-0;
+}
+
+.a2a-step[data-done="true"] svg {
+  @apply text-emerald-600 dark:text-emerald-400;
+}
+
+.a2a-step[data-tone="wait"] {
+  @apply text-muted-foreground/80;
+}
+
+.a2a-step[data-tone="warn"] {
+  @apply text-amber-800 dark:text-amber-300;
+}
+
+.a2a-details {
+  @apply text-[11px] text-muted-foreground;
+}
+
+.a2a-details summary {
+  @apply w-fit cursor-pointer select-none hover:text-foreground;
+}
+
+.a2a-details dl {
+  @apply mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5;
+}
+
+.a2a-details dd {
+  @apply font-mono break-all;
+}
+
+/* All activity: the filters, then the messages newest first */
+.a2a-activity {
+  @apply flex min-w-0 flex-col gap-3;
+}
+
+.a2a-filters {
+  @apply flex flex-wrap items-center gap-x-4 gap-y-2 text-sm;
+}
+
+.a2a-filters select {
+  @apply h-8 max-w-full rounded-md border bg-background px-2 text-sm;
+}
+
+.a2a-filters label {
+  @apply inline-flex items-center gap-2;
+}
+
+.a2a-items {
+  @apply flex min-w-0 flex-col gap-2.5;
+}
+
+.a2a-item {
+  @apply flex min-w-0 flex-col gap-1;
+}
+
+.a2a-item-meta {
+  @apply flex flex-wrap items-center gap-x-2 gap-y-1 text-xs;
+}
+
+.a2a-item[data-author="chief"] .a2a-item-meta {
+  @apply justify-end;
+}
+
+.a2a-item-open {
+  @apply font-mono font-semibold hover:underline;
+}
+
+.a2a-more {
+  @apply self-center rounded-md border px-3 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50;
+}
+
+.a2a-placeholder {
+  @apply flex flex-1 items-center justify-center rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground;
+}

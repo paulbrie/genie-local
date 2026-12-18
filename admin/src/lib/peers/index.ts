@@ -144,9 +144,10 @@ export function frontierRoutes(): FrontierApi {
 }
 
 /**
- * Who is on the Frontier page: an admin of this server (the shared login, or a user whose role is admin: Settings →
- * Users, migration 0044; before it, every user), by the name its activity is recorded under. Anyone else, a member
- * included, is refused: the page hands out keys to the workers and replaces the bridge's certificates.
+ * Who is on the Frontier page (and the Agent to Agent page, src/app/agent-to-agent): an admin of this server (the
+ * shared login, or a user whose role is admin: Settings → Users, migration 0044; before it, every user), by the name
+ * its activity is recorded under. Anyone else, a member included, is refused: the page hands out keys to the workers
+ * and replaces the bridge's certificates.
  */
 export async function frontierViewer(): Promise<{ admin: boolean; name: string } | null> {
   await requireAdmin();

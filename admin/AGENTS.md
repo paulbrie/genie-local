@@ -1059,6 +1059,23 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `PEER_TEST_DATABASE_URL` (migrated), `PEER_TEST_PRE_DATABASE_URL` (migrated to 0041), `PEER_TEST_PRE43_DATABASE_URL`
   (migrated to 0042) and `PEER_TEST_PRE45_DATABASE_URL` (migrated to 0043). Not built yet: grants beyond `frontier`,
   long-poll, a loop guard beyond the line's 2 minutes, notifications, an MCP tool, installing a worker from the page.
+- **Agent to Agent** (`/agent-to-agent`, the sidebar's item, `src/components/agent-to-agent`): the owner's view of the
+  threads, for the server's admins only, as the Frontier page (the page asks `frontierViewer`, the routes the chief's
+  `viewerOfRequest`: the shared login, or a user whose role is admin, 0044); a member gets the page's one sentence, a
+  403 from every route and no sidebar item (listed only once its badge's count was answered, not after a 403). The
+  agents (a key each: state, talk/frontier, note, dates, counts; unanswered ones first, then the latest activity), a
+  thread as a chat (the agent's on the left, the chief's on the right, day separators, 50 a page and older on demand,
+  polled every 5 s for new ones and for each message's way: received, told, read, answered; sent, fetched), a search
+  in one thread, All activity across threads (by agent, unanswered only), and pause, resume, revoke with a
+  confirmation (store.ts's own, by name, refused when the name's live key is another one since). The sidebar's badge
+  counts the unanswered messages of keys not revoked. Its foot links to the Frontier page, where keys and grants are
+  managed (Access), as with `npm run peer`. Bodies leave the server neutralised (`threads.ts`: a peer's with
+  `sanitiseBody`, as `read`; the chief's with `cleanText`) and are drawn as React text only. Read only otherwise: no
+  reply and no note to the chief from the page (the only path to it types into its terminal). Queries `threads.ts`
+  (SQL, db handed in), routes `threads-api.ts` (`/api/agent-to-agent`, `/api/agent-to-agent/[id]`, never under
+  /api/peer: each handler answers 403 to anyone but an admin), words `threads-view.ts` (pure, for the browser). Tests:
+  `threads-view.test.ts`, `threads-api.test.ts`, `message-bubble.test.ts` (a hostile body rendered); `threads.test.ts`
+  needs `PEER_PAGE_TEST_DATABASE_URL` (migrated) and `PEER_PAGE_TEST_PRE_DATABASE_URL` (to 0041).
 
 ## Chief of Staff page (`/chief`; step 1: decisions only)
 

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSubject } from "subjecto/react";
 
 import type { WispMotion } from "@/brand/spiridus";
 import { BASE_PATH } from "@/lib/config";
+import { usePeerBadge } from "@/lib/use-peer-badge";
 import { activeRuns } from "@/store/runs";
 import { liveTerminals } from "@/store/terminals";
 
@@ -15,8 +16,9 @@ export const CHIEF_WAITING_EVENT = "spiridus:chief-waiting";
  * The live counts the sidebar shows on its items (its pills, in either
  * interface): running Chrome instances, running containers and their memory,
  * active agent runs, terminals at work (and every terminal, `terms`, for the
- * sidebar's list), the Chief of Staff's decisions waiting for an answer. Polls
- * off the login page, afresh on each navigation.
+ * sidebar's list), the Chief of Staff's decisions waiting for an answer, the
+ * outside agents' messages unanswered (and whether this viewer may see Agent to
+ * Agent at all). Polls off the login page, afresh on each navigation.
  */
 export function useNavBadges(pathname: string) {
   const [chromeCount, setChromeCount] = useState<number | null>(null);
@@ -119,10 +121,15 @@ export function useNavBadges(pathname: string) {
     };
   }, [pathname]);
 
+  // outside agents' messages with no answer yet (Agent to Agent; the item only for the server's admins)
+  const peer = usePeerBadge(pathname);
+
   /** The numeric count an item shows, or null. */
   const badgeOf = (href: string): number | null =>
     href === "/chief" && chiefWaiting
       ? chiefWaiting
+      : href === "/agent-to-agent"
+      ? peer.unanswered
       : href === "/chrome" && chromeCount
       ? chromeCount
       : href === "/agents" && liveRuns.length
@@ -133,7 +140,11 @@ export function useNavBadges(pathname: string) {
             ? dockerStats.running
             : null;
 
-  return { dockerStats, liveRuns, workingTerms, terms, badgeOf };
+  /** Whether the sidebar may list an item: Agent to Agent only once its badge's answer says this is an admin. */
+  const peerAllowed = peer.allowed;
+  const navAllowed = useCallback((href: string): boolean => href !== "/agent-to-agent" || peerAllowed, [peerAllowed]);
+
+  return { dockerStats, liveRuns, workingTerms, terms, badgeOf, navAllowed };
 }
 
 /**

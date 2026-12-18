@@ -93,13 +93,15 @@ export function AppSidebar() {
   // (what this browser chose)
   useEffect(() => loadDesk(NAV_HREFS), []);
   const size = sidebarSize ?? SIDEBAR_ICON.default;
-  // the items it shows, a group's children too (a group with none left is a plain item)
+  const { dockerStats, liveRuns, terms, badgeOf, navAllowed } = useNavBadges(pathname);
+  // the items it shows, a group's children too (a group with none left is a plain item); an admin-only one only once
+  // the server says this viewer is an admin (navAllowed)
   const nav = useMemo(
     () =>
-      NAV.filter((i) => navShown(hiddenNav, i.href)).map((i) =>
+      NAV.filter((i) => navShown(hiddenNav, i.href) && navAllowed(i.href)).map((i) =>
         i.children ? { ...i, children: i.children.filter((c) => navShown(hiddenNav, c.href)) } : i,
       ),
-    [hiddenNav],
+    [hiddenNav, navAllowed],
   );
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen] = useSubject(mobileNav);
@@ -108,7 +110,6 @@ export function AppSidebar() {
   // full-width off-canvas drawer, so it never uses the rail.
   const rail = collapsed && !isMobile;
   const closeMobile = () => mobileNav.next(false);
-  const { dockerStats, liveRuns, terms, badgeOf } = useNavBadges(pathname);
   // Under Terminals: the Chief of Staff on its own row, whatever it's doing, then the others at work (chief-of-staff.ts)
   const termRows = useMemo(() => sidebarTerminals(terms), [terms]);
   const termCount = (termRows.chief ? 1 : 0) + termRows.others.length;

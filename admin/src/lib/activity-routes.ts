@@ -7,6 +7,7 @@
 /** Every page.tsx under src/app, as its route. */
 export const PAGE_ROUTES = [
   "/",
+  "/agent-to-agent",
   "/agents",
   "/agents3d",
   "/boards",
@@ -60,6 +61,8 @@ export const PAGE_ROUTES = [
 export const API_ROUTES = [
   "/api/activity",
   "/api/admin-update",
+  "/api/agent-to-agent",
+  "/api/agent-to-agent/[id]",
   "/api/agents3d",
   "/api/agents3d/browsers",
   "/api/agents3d/file",

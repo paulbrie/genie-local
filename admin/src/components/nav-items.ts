@@ -1,6 +1,7 @@
 import {
   Activity,
   Bot,
+  BotMessageSquare,
   Box,
   BrickWallShield,
   ChefHat,
@@ -57,6 +58,7 @@ export const NAV: NavItem[] = [
   { href: "/chrome", label: "Chrome", icon: Globe },
   { href: "/remote-control", label: "Remote Control", icon: MonitorSmartphone },
   { href: "/agents", label: "Agents", icon: Bot },
+  { href: "/agent-to-agent", label: "Agent to Agent", icon: BotMessageSquare },
   { href: "/docker", label: "Docker", icon: Container },
   { href: "/services", label: "Services", icon: Server },
   { href: "/nginx", label: "Nginx", icon: Network },
