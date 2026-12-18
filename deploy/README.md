@@ -2,17 +2,18 @@
 
 Reproduces the reference server documented in the top-level [`README.md`](../README.md):
 Node 24 (>= 24.22.1), PostgreSQL 17 (PGDG), nginx, tmux, the Claude Code CLI, the **admin**
-Next.js dashboard (systemd: PROD `next start` at `/admin` on :3002 and an
-on-demand DEV `next dev` at `/admin-dev` on :3003, behind nginx :3000), the
+Next.js dashboard (systemd: PROD at `/admin` on :3002 and an on-demand DEV at
+`/admin-dev` on :3003, both through `admin/server.mjs`, behind nginx :3000), the
 `genie-stats` publisher, and (optionally) code-server.
 
 ## Files
 
 | File | What it does |
 |------|--------------|
-| `install.sh` | The installer. Idempotent — safe to re-run. |
-| `setup-server.mjs` | First-boot wizard on :3000 `/setup`; captures the public host (no domain is hardcoded) so `install.sh` bakes it into the units + nginx. |
+| `install.sh` | The installer. Idempotent — safe to re-run. Detaches itself from an SSH session (see "Running the installer"). |
+| `setup-server.mjs` | First-boot wizard on :3000 `/setup`; captures the public host (no domain is hardcoded) so `install.sh` bakes it into the units + nginx. `/setup/status` says where the install is. |
 | `test-docker.sh` | Builds a systemd-enabled Ubuntu 24.04 container and runs `install.sh` against it, then verifies HTTP + services. |
+| `tests/` | `install.sh`'s run control and `setup-server.mjs` in a sandbox, no root (see "Tests"). |
 | `code-server.sh` | VS Code in the browser at `/vscode/`, behind the admin login. Run by `install.sh`; on its own on a box installed without it (idempotent). |
 | `box-guard.sh` | The admin keeps running when the box runs out of memory (see below). Run by `install.sh`; on its own too. |
 | `vendor/vps-stats/` | The private `@genie/vps-stats` package (not on npm), installed globally by the script. |
@@ -47,6 +48,102 @@ cloning), `INSTALL_DIR`, `PG_MAJOR`, `INSTALL_CODE_SERVER`, `START_SERVICES`,
 
 After it finishes, edit `/opt/project/.mcp.json` and replace
 `REPLACE_WITH_GENIE_VPS_TOKEN` with the server's real Genie API token.
+
+## Running the installer: what a caller may rely on
+
+On 2026-12-18 the Genie manager ran `install.sh` in the foreground of an SSH session, piped into `sudo tee`. It
+waited for the host to be confirmed on the setup page; the session closed; once the host was confirmed the
+installer died on its next line (SIGHUP/SIGPIPE), marked nothing as failed (its handler was an ERR trap), left the
+setup page running on :3001 so a re-run couldn't start its own, and had already deleted the admin password typed in
+the form. What holds now:
+
+**Detached run.** Started from a login session (an SSH session or a console: its cgroup is a `session-N.scope`), as
+root, `install.sh` starts itself again as the transient system service `genie-install` (`systemd-run --collect`;
+`setsid nohup` on a box without systemd) and the command you ran only prints that run's log as it grows, then exits
+with the install's exit code. So `sudo SOURCE_DIR=… bash install.sh | sudo tee /var/log/genie-local-install.log`
+prints the same lines and ends with the same status as before, but a closed session, a dead pipe or a killed `tee`
+ends only the printing: the install goes on. **Ctrl-C** still stops the install (it marks where on the setup page);
+a second Ctrl-C leaves it stopping on its own. Not detached: `INSTALL_FOREGROUND=1`, a run that is a service
+already (your own `systemd-run`), cron, `docker exec` (`test-docker.sh`), a script piped into bash. The caller's
+settings (the env vars listed in `PASS_VARS` in `install.sh`, when set) reach the detached run through a file
+(0600, in `/run/genie-install`, 0700) that the run reads and removes as it starts: never through the unit's
+`Environment=` or command line, which `systemctl show` gives any local user. In the foreground, the installer
+writes its log through `tee -p`, which keeps writing the file when the pipe to the caller is gone, so a dead pipe
+can't kill it (a hang-up still can, and is reported).
+
+**Where things are.**
+
+| | |
+|---|---|
+| `/var/log/genie-install.log` (`INSTALL_LOG`, 0600) | Every run's output, appended, detached or not. Follow it: `sudo tail -f /var/log/genie-install.log`. |
+| `/run/genie-install/installer.pid` | `<pid> <start time>` of the run in progress (a pid file left by a dead run doesn't count). |
+| `/run/genie-install/exit` | `<pid> <exit code>` of the last run that ended, written as it ends. |
+| `systemctl status genie-install` | The detached run, while it runs (the unit is gone after). |
+| `GET /setup/status` (the box's public URL) | Where the install is, while the setup page runs (below). |
+
+**Re-runs.** A run while another one runs doesn't start a second: from a login session it follows the running one
+from its first line and returns its exit code (so the same command again, after a lost session, picks up where you
+were); otherwise it refuses. A setup page an earlier run left is stopped (found by its pid file, or as node running
+`setup-server.mjs` on the port); anything else on `SETUP_PORT` is left alone and the installer stops, naming it. A
+host confirmed on the setup page by an earlier run is **resumed** with the admin login chosen with it: nobody is
+asked again. The chosen password stays in `$SETUP_DIR/admin-pass` (0600, root's, in a 0700 folder) until
+`admin/.env.local` holds it, then goes; a successful run removes the setup folder. A run without `PUBLIC_HOST` on a
+box already installed keeps the host `admin.service` was installed for (no setup page; `PUBLIC_HOST=<host>`
+changes it), and a run without the setup page turns off an earlier run's `genie-setup` nginx site and removes the
+setup code. On a finished box a re-run keeps the host, the admin's site and `admin/.env.local` as they are (it
+re-applies the units and rebuilds, as it always did).
+
+**`/setup/status`** (JSON) is the thing to poll, for the page and for a machine:
+
+```json
+{ "state": "installing", "current": "build", "ready": false, "host": "box.example.com",
+  "message": "Installing: Build admin (production).",
+  "stages": [{ "key": "host", "label": "Confirm public host", "state": "done" }, …],
+  "installer": { "running": true, "basis": "pid", "detail": null, "lastProgressAt": "2026-12-18T22:10:02.000Z" },
+  "log": "/var/log/genie-install.log", "rerun": "sudo SOURCE_DIR=… bash …/deploy/install.sh" }
+```
+
+`state` is one of `awaiting-host` (waiting for the host to be confirmed on the page), `installing`, `ready`,
+`failed` (`current` is the stage, `installer.detail` how it ended: `exit 129 (SIGHUP) during: Ensuring user
+'genie'`), `stopped` (the installer is gone without a word: a kill -9, a reboot). A stage is `pending`, `running`,
+`done`, `failed` or `stopped`. The installer counts as gone when its pid (`$SETUP_DIR/installer.pid`, with its start
+time) no longer runs. After `ready`, nginx serves `/admin` at the root within seconds: `/setup/status` then answers
+404 and `GET /admin/login` 200, which is the final word. A **503** from `/setup/status` (or the root) means the
+setup page isn't running: nginx says what to do in plain text. The page itself carries the same state in
+`<body data-state="…">`; its "Admin is ready" banner is in the HTML only once it is true.
+
+**The setup page's lifetime.** It stops with the install when the host was never confirmed (nobody is watching).
+Once the host is confirmed, a failed install leaves it up showing where it broke, that the installer isn't running,
+the command to run it again and where the log is; it ends by itself `SETUP_LINGER_SEC` (3600) after its installer
+is gone (a minute after `ready`), and a re-run stops it at once. Meanwhile it refuses a host confirmation nobody
+would act on.
+
+**The self-check.** A run that starts the services ends by checking what a browser needs beyond the pages
+(2026-12-18: a fresh box's `admin.service` ran a bare `next start`, which serves the pages but never answers a
+WebSocket, so the terminals hung on "Still connecting…"; its nginx site also lacked `client_max_body_size 100m`,
+so uploads over 1 MB got 413). The installer now writes `admin.service` as `admin/ops/admin.service` has it
+(`NODE_ENV=production`, `ExecStart=/usr/local/bin/admin-ctl serve`; `node admin/server.mjs` where admin-ctl isn't
+installed), `admin-dev.service` through `server.mjs` too, and the site with the 100 MB limit. The checks:
+`admin.service` must start `admin-ctl serve` or `server.mjs`; a terminal's handshake to `127.0.0.1:3002/admin/pty` without a session must get 401 within 5 s with
+the box's host as its Origin and 403 with another site's (`server.mjs` checks the Origin, then the session: no
+secret is needed); nginx must have `ft-admin` and neither `default` nor `genie-setup` on, `nginx -t` must pass with
+no "conflicting server name" on :3000, and the same handshake through `127.0.0.1:3000` with the public `Host` must
+get 401. Any of these failing ends the install with exit 1 and one plain sentence (`ERROR: …`, and on the setup
+page, as the `selfcheck` stage's failure: `installer.detail`). With the setup page, the admin's half runs before
+the hand-over and shows on the page; nginx's runs after it, when the admin's site holds :3000, and fails in the log
+and the exit code only. The manager's `health_check` can run the same three `curl`s (`test-docker.sh` has them).
+
+**For the Genie manager's recipe** (its fix is the manager's): launch the installer and return; don't hold an SSH
+session open through the wait for a person. Either keep today's command (it now detaches by itself; if the session
+drops, running the same command again follows the run in progress and returns its exit code) or start it detached
+yourself (`systemd-run --unit=… --collect bash install.sh`, which then runs in the foreground of that unit and logs
+to `/var/log/genie-install.log`). Then poll `GET /setup/status` (`state`), or over SSH `systemctl is-active
+genie-install` / `cat /run/genie-install/exit`. While `genie-install` is active, don't delete or re-clone
+`SOURCE_DIR` (the run copies it after the host is confirmed) and don't take the upgrade path (it would run beside
+the install). Don't `tee` into `/var/log/genie-install.log`: the installer writes it itself. Its upgrade path
+skips `install.sh`, so a box installed before 2026-12-18 keeps a bare `next start` until it gets admin-ctl's drop-in
+(`/etc/systemd/system/admin.service.d/10-admin-release.conf`, `ExecStart=` then `ExecStart=/usr/local/bin/admin-ctl
+serve`, written by its first `admin-ctl deploy`): the upgrade path should write it and restart the admin.
 
 A `.mcp.json` already there (the genie manager writes one with its `genie-*` servers) is kept,
 with `local-genie` added to it when missing. The admin approves that file's servers (`local-genie`, the `genie-*` ones) by name in
@@ -171,6 +268,23 @@ If the release doesn't start, back to the checkout's own server and build:
 (`serve` falls back), or undo the drop-in:
 `sudo rm /etc/systemd/system/admin.service.d/10-admin-release.conf && sudo systemctl daemon-reload && sudo systemctl restart admin.service`.
 
+## Tests
+
+```bash
+bash deploy/tests/install.test.sh          # ~1 min, no root
+node --test deploy/tests/setup-server.test.mjs
+```
+
+`install.test.sh` sources `install.sh` for its functions (it returns before its first step when sourced) and runs
+them as its main flow does, in a temp folder (`SETUP_DIR`, `NGINX_DIR`, the state folder, the log), with nginx and
+systemctl stubbed and the real `setup-server.mjs` on a free port: a HUP while waiting for the host and after it, an
+error, a dead pipe, a setup page left behind (with and without its pid file), another program on the port, a second
+installer, the resume, the password's lifetime, the nginx sites, a re-run on an installed box; and the detached run
+for real with `systemd-run --user` and with `setsid`, around a stand-in installer (settings with quotes and `$`,
+secrets absent from the unit's properties, the caller's pipe closed, the caller hung up on, a second caller, Ctrl-C).
+What only a fresh server shows: root and the system's systemd (a system unit, its `systemctl show` read by another
+user), an SSH session's cgroup, a real nginx (the 503 fallback), apt, PostgreSQL, the whole install.
+
 ## Test in Docker
 
 ```bash
@@ -183,7 +297,9 @@ copies the current working tree in as `SOURCE_DIR` (so it tests *your* code, not
 GitHub), runs the installer, and checks:
 
 - `postgresql`, `nginx`, `admin.service`, `genie-stats.service` are `active`
-- `GET /` → 302, `GET /admin/login` → 200 (from the `next start` prod build)
+- `GET /` → 302, `GET /admin/login` → 200 (the prod build, served by `server.mjs`)
+- `admin.service` starts `admin-ctl serve` or `server.mjs`; the terminals' socket answers 401 without a session
+  (on :3002 and through nginx) and 403 from another origin; only `ft-admin` is enabled
 - `/run/genie/stats.jsonl` is being written
 
 `test-docker.sh` sets `PUBLIC_HOST`, so the setup wizard is skipped in CI.

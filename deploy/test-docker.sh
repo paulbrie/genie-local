@@ -148,9 +148,16 @@ docker exec -e EXPECT_HOST="$EXPECT_HOST" -e EXPECT_USER="${EXPECT_USER:-}" -e E
   set +e
   echo "--- service states ---"
   systemctl is-active postgresql nginx admin.service genie-stats.service
-  echo "--- admin.service is PROD (next start) with APP_PUBLIC_HOSTS baked in ---"
-  echo "ExecStart mode : $(systemctl show -p ExecStart --value admin.service | grep -oE "next (start|dev)" | head -1)"
-  systemctl show -p Environment --value admin.service | tr " " "\n" | grep APP_PUBLIC_HOSTS || echo "APP_PUBLIC_HOSTS: MISSING"
+  echo "--- admin.service is PROD through server.mjs (admin-ctl serve), APP_PUBLIC_HOSTS baked in ---"
+  echo "ExecStart      : $(systemctl show -p ExecStart --value admin.service | grep -oE "admin-ctl serve|server\.mjs|next (start|dev)" | head -1) (want admin-ctl serve or server.mjs)"
+  systemctl show -p Environment --value admin.service | tr " " "\n" | grep -E "APP_PUBLIC_HOSTS|NODE_ENV" || echo "APP_PUBLIC_HOSTS: MISSING"
+  echo "--- the terminals socket, without a session (install.sh self-check) ---"
+  probe() { curl -s -o /dev/null -w "%{http_code}" --max-time 5 -H "Connection: Upgrade" -H "Upgrade: websocket" \
+    -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" "$@"; }
+  echo "pty :3002, own origin   -> $(probe -H "Origin: https://$EXPECT_HOST" http://127.0.0.1:3002/admin/pty) (want 401)"
+  echo "pty :3002, other origin -> $(probe -H "Origin: https://selfcheck.invalid" http://127.0.0.1:3002/admin/pty) (want 403)"
+  echo "pty :3000 through nginx -> $(probe -H "Origin: https://$EXPECT_HOST" -H "Host: $EXPECT_HOST" http://127.0.0.1:3000/admin/pty) (want 401)"
+  echo "sites enabled           : $(ls /etc/nginx/sites-enabled | tr "\n" " ")(want ft-admin only)"
   echo "--- stats-history cron installed (installer ran the crontab step) ---"
   crontab -u genie -l 2>/dev/null | grep -q stats-history.mjs && echo "cron: present" || echo "cron: MISSING"
   echo "--- HTTP: / (expect 302) ---"
