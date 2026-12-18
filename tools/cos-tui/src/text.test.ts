@@ -89,6 +89,26 @@ describe("questions", () => {
     assert.deepEqual(open(done), []);
   });
 
+  it("an answer that quotes the lead-in, cut short, closes the question as listed without it", () => {
+    const ask = cosTurn("lead1", "Checked.\n\nOne open question from before: of the two acccess tickets on Google's credentials, should I keep #957 or #963?", 200);
+    assert.deepEqual(open([ask]), ["Of the two acccess tickets on Google's credentials, should I keep #957 or #963?"]);
+    const answer = ownerTurn("o1", "About “One open question from before: of the two acccess tickets on Google's credentials, should…”: I solved it, marked it as done", 300);
+    assert.deepEqual(open([ask, answer]), []);
+    // the same quote without its lead-in, cut, and the whole sentence uncut
+    assert.deepEqual(open([ask, ownerTurn("o2", "About “Of the two acccess tickets on Google's credentials, should…”: done", 300)]), []);
+    assert.deepEqual(open([ask, ownerTurn("o3", "About “One open question from before: of the two acccess tickets on Google's credentials, should I keep #957 or #963?”: done", 300)]), []);
+  });
+
+  it("a short or unrelated quote does not close a question", () => {
+    const ask = cosTurn("short1", "Fixed.\n\nShall I commit the fix and push it to armata's main?\n\nShall I commit the notes and push them to genie-local's main?", 200);
+    const both = ["Shall I commit the fix and push it to armata's main?", "Shall I commit the notes and push them to genie-local's main?"];
+    assert.deepEqual(open([ask]), both);
+    for (const q of ["Shall I…", "Shall I commit…", "Which sho…"]) assert.deepEqual(open([ask, ownerTurn("o", `About “${q}”: yes`, 300)]), both, q);
+    // two questions fit a cut quote of 34 characters: none closes; a specific one closes only its own
+    assert.deepEqual(open([ask, ownerTurn("o", "About “Shall I commit the fix and push…”: yes", 300)]), [both[1]]);
+    assert.deepEqual(open([ask, ownerTurn("o", "About “Shall I commit the…”: yes", 300)]), both);
+  });
+
   it("a question in passing goes when the owner next writes; one that ends a message or stands on its own stays", () => {
     const text = "I checked the cache. Was it the culprit? No: the link provider was.\n\nWhich should I keep, #957 or #963?\n\nThe tests pass.";
     assert.deepEqual(

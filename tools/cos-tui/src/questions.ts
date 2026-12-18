@@ -312,12 +312,59 @@ export function quotedIn(message: string): { text: string; cut: boolean } | null
   return keyOf(text).length >= 4 ? { text, cut } : null;
 }
 
-/** Whether a kept question is the one a quoted answer names. */
-function names(k: Kept, quoted: { text: string; cut: boolean }, loose: boolean): boolean {
-  const key = keyOf(quoted.text);
-  // (an answer sent by an earlier version may quote its lead-in too)
-  const bareKey = keyOf(bare(quoted.text));
-  return k.wordings.some((w) => (quoted.cut ? keyOf(w).startsWith(key) : loose ? sameQuestion(w, quoted.text) : keyOf(w) === key || keyOf(w) === bareKey));
+/** Lower case, quotes and spaces made plain, no length limit (keyOf cuts at 72, which would cut a quote's lead-in short of the question). */
+const plainKey = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[“”«»„]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/…$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+/** A quote with the lead-in that only says "asked again" taken off, as `bare` does for a whole question (a cut quote has no "?"). */
+const QUOTE_LEAD = /^([^?]{2,70}?):\s+(\S[\s\S]*)$/;
+function unlead(q: string): string {
+  const m = QUOTE_LEAD.exec(q);
+  return m && FILLER.test(m[1]) ? m[2] : q;
+}
+/** A cut quote shorter than this (as keys) is too little to name a question by its start; longer than SPECIFIC it may close several. */
+const MIN_PREFIX = 25;
+const SPECIFIC = 40;
+
+/**
+ * Whether a kept question is the one a quoted answer names, and whether exactly as sent. A cut quote names a question
+ * whose words begin with it (or with it once its lead-in is off: the answers of an earlier version quoted the whole
+ * sentence), if it has at least MIN_PREFIX characters; one that is only the start of a longer question than the quote
+ * itself (the question's start inside a longer quote) counts too. An uncut quote names the question's words, with or
+ * without a lead-in; `loose` adds a rewording.
+ */
+function names(k: Kept, quoted: { text: string; cut: boolean }, loose: boolean): { hit: boolean; exact: boolean } {
+  const whole = plainKey(quoted.text);
+  const bareQ = plainKey(unlead(quoted.text));
+  let hit = false;
+  let exact = false;
+  for (const w of k.wordings) {
+    const wk = plainKey(w);
+    const eq = wk === whole || wk === bareQ;
+    let m = eq;
+    if (!m && quoted.cut) m = [whole, bareQ].some((c) => c.length >= MIN_PREFIX && (wk.startsWith(c) || (wk.length >= MIN_PREFIX && c.startsWith(wk))));
+    else if (!m && loose) m = sameQuestion(w, quoted.text) || sameQuestion(w, unlead(quoted.text));
+    if (m) hit = true;
+    if (eq) exact = true;
+  }
+  return { hit, exact };
+}
+
+/**
+ * The kept questions an answer closes. Several match only when the quote is specific (SPECIFIC characters or more) or
+ * is none's exact words; a short quote that fits several closes the oldest whose words are exactly it, else none.
+ */
+function answeredKept(list: readonly Kept[], quoted: { text: string; cut: boolean }, loose: boolean): number[] {
+  const found = list.map((k, j) => ({ j, ...names(k, quoted, loose) })).filter((f) => f.hit);
+  if (found.length < 2 || plainKey(unlead(quoted.text)).length >= SPECIFIC) return found.map((f) => f.j);
+  const exact = found.filter((f) => f.exact);
+  if (!exact.length) return [];
+  return [exact.reduce((a, b) => (list[b.j].at < list[a.j].at ? b : a)).j];
 }
 
 /** A kept question's place among others that may be the same: by its words exactly, else a rewording of it. */
@@ -380,8 +427,8 @@ export function trackQuestions(turns: readonly Turn[], kept: readonly Kept[], o:
     } else if (t.role === "owner" && t.delivery !== "failed") {
       const quoted = quotedIn(textOf(t));
       if (!quoted) return;
-      let hits = list.map((k, j) => (names(k, quoted, false) ? j : -1)).filter((j) => j >= 0);
-      if (!hits.length) hits = list.map((k, j) => (names(k, quoted, true) ? j : -1)).filter((j) => j >= 0);
+      let hits = answeredKept(list, quoted, false);
+      if (!hits.length) hits = answeredKept(list, quoted, true);
       for (const j of hits) if ((list[j].answered ?? -Infinity) < t.at) put(j, { ...list[j], answered: t.at });
     }
   });
