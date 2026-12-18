@@ -1,0 +1,223 @@
+// The Chief of Staff page's chat and threads, pure (chat-core.test.ts), and safe in the browser: no Node imports. The
+// main chat is the stream with no thread; a thread is a piece of work with "where it stands", its decisions, the
+// workers the chief reports and its own chat. People write on the page; the chief is told by one fixed line in its
+// terminal (chatLine, never their words), reads them with the CLI (scripts/cos.mts chat unread, chat-print.ts) and
+// answers with it. See AGENTS.md "Chief of Staff page, step 2".
+
+import { answerLine, COS_CLI, lineName, type Told } from "./core";
+
+// ─── Limits ─────────────────────────────────────────────────────────────────
+
+export const CHAT_LIMITS = {
+  /** a person's message, in characters */
+  body: 4000,
+  /** the chief's (it explains, lists, quotes code) */
+  chiefBody: 8000,
+  titleMin: 3,
+  titleMax: 120,
+  summary: 2000,
+  workerName: 60,
+  workerNote: 300,
+  /** a note on a split ("why this is a thread") */
+  splitNote: 1000,
+  /** messages in a page of a stream */
+  page: 50,
+  /** a person's messages in the window, counted in the database */
+  perWindow: 30,
+  windowMs: 10 * 60_000,
+  /** a request's body, in bytes */
+  requestBytes: 32 * 1024,
+} as const;
+
+/** Text as kept: no NUL, CRLF as LF, trimmed (core's `kept`, for chat text). */
+export const keptText = (s: string) => s.replace(/\u0000/g, "").replace(/\r\n?/g, "\n").trim();
+
+/** A client's key for a message (a retried POST is one message): letters, digits, - and _, 8 to 64. */
+export const CLIENT_KEY_RE = /^[\w-]{8,64}$/;
+
+// ─── Threads ────────────────────────────────────────────────────────────────
+
+export const THREAD_STATES = ["working", "needs_you", "done"] as const;
+export type ThreadState = (typeof THREAD_STATES)[number];
+export const isThreadState = (s: string): s is ThreadState => (THREAD_STATES as readonly string[]).includes(s);
+/** As shown: what the chief set, needs_you while a decision waits, or closed. */
+export type ThreadView = ThreadState | "closed";
+
+export const THREAD_LABEL: Record<ThreadView, string> = { working: "working", needs_you: "needs you", done: "done", closed: "closed" };
+
+/** Who opened a thread. ticket, mail and peer are kept for later (a ticket, a mail, a peer opening one by itself). */
+export const THREAD_ORIGINS = ["chief", "user", "ticket", "mail", "peer"] as const;
+export type ThreadOrigin = (typeof THREAD_ORIGINS)[number];
+
+export const WORKER_STATES = ["running", "waiting", "finished", "failed"] as const;
+export type WorkerState = (typeof WORKER_STATES)[number];
+export const isWorkerState = (s: string): s is WorkerState => (WORKER_STATES as readonly string[]).includes(s);
+export const liveWorker = (s: WorkerState) => s === "running" || s === "waiting";
+
+/** `T-4`, `M-57`: how the line, the CLI and the page name a thread and a message. */
+export const threadRef = (id: number) => `T-${id}`;
+export const messageRef = (id: number) => `M-${id}`;
+
+/** "T-4", "t4", "#4" or "4" as a thread's number (prefix "T") or a message's ("M"); null when it isn't one. */
+export function parseRef(s: string | undefined | null, prefix: "T" | "M"): number | null {
+  const m = new RegExp(`^(?:${prefix}-?|#)?(\\d{1,9})$`, "i").exec((s ?? "").trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+/** Why a thread's title won't do, or null: one line, 3 to 120 characters. */
+export function threadTitleRefusal(title: string): string | null {
+  const t = keptText(title);
+  if (/\n/.test(t)) return "a thread's title is one line";
+  if (t.length < CHAT_LIMITS.titleMin) return `a thread's title is ${CHAT_LIMITS.titleMin} characters at least`;
+  if (t.length > CHAT_LIMITS.titleMax) return `a thread's title is ${CHAT_LIMITS.titleMax} characters at most`;
+  return null;
+}
+
+/**
+ * A thread's state as shown: closed once closed; needs you while one of its decisions waits for an answer (open and
+ * not put off: a decision put off doesn't nag); else what the chief last set (working, needs_you, done).
+ */
+export function threadView(t: { state: ThreadState; closedAt: Date | string | null; waitingDecisions: number }): ThreadView {
+  if (t.closedAt) return "closed";
+  if (t.waitingDecisions > 0) return "needs_you";
+  return t.state;
+}
+
+/** How long a thread waits after its last outcome before it closes itself (the mock-up's rule, the owner's). */
+export const AUTO_CLOSE_MS = 30 * 60_000;
+
+/** What auto-closing looks at. */
+export type CloseFacts = {
+  closedAt: Date | null;
+  state: ThreadState;
+  /** its decisions open (put off too) */
+  openDecisions: number;
+  /** answered and not done, failed or withdrawn yet: the chief is carrying them out */
+  answeredDecisions: number;
+  /** workers running or waiting */
+  liveWorkers: number;
+  /** people's messages in it not answered by the chief */
+  unanswered: number;
+  /** its last outcome: the latest outcome of its decisions, or when the chief marked it done */
+  lastOutcomeAt: Date | null;
+  /** its last message or change of "where it stands" */
+  lastActivityAt: Date | null;
+};
+
+/**
+ * When a thread closes itself as things stand, or null when it won't: 30 minutes after its last outcome (or anything
+ * said after it), and only while nothing is open: no decision open or being carried out, no worker running or
+ * waiting, no message of a person unanswered, and the chief hasn't said it needs you. A thread with no outcome yet
+ * never closes itself; one can always be closed by hand.
+ */
+export function autoCloseAt(f: CloseFacts): Date | null {
+  if (f.closedAt || !f.lastOutcomeAt || f.state === "needs_you") return null;
+  if (f.openDecisions > 0 || f.answeredDecisions > 0 || f.liveWorkers > 0 || f.unanswered > 0) return null;
+  const from = Math.max(f.lastOutcomeAt.getTime(), f.lastActivityAt?.getTime() ?? 0);
+  return new Date(from + AUTO_CLOSE_MS);
+}
+
+export function autoCloseDue(f: CloseFacts, now: Date): boolean {
+  const at = autoCloseAt(f);
+  return !!at && at.getTime() <= now.getTime();
+}
+
+/**
+ * Changed since this person last looked: the rail's dot. Never for a closed thread (it's done with), and for a thread
+ * never looked at, only a change in the last day (a new user isn't greeted by a dot on every old one).
+ */
+export function changedSinceSeen(changedAt: Date, seenAt: Date | null, closedAt: Date | null, now: Date): boolean {
+  if (closedAt) return false;
+  if (!seenAt) return now.getTime() - changedAt.getTime() < 24 * 3_600_000;
+  return changedAt.getTime() > seenAt.getTime();
+}
+
+/** The rail's groups: needs you, working, done (closed ones too, the latest first). */
+export function railGroup(v: ThreadView): "needs_you" | "working" | "done" {
+  return v === "needs_you" ? "needs_you" : v === "working" ? "working" : "done";
+}
+
+// ─── Messages ───────────────────────────────────────────────────────────────
+
+export const MESSAGE_AUTHORS = ["user", "chief", "system"] as const;
+export type MessageAuthor = (typeof MESSAGE_AUTHORS)[number];
+/** text: said; pointer: the chief's card pointing into a thread; split: a person made a thread of a main-chat message; event: a line of what happened. */
+export const MESSAGE_KINDS = ["text", "pointer", "split", "event"] as const;
+export type MessageKind = (typeof MESSAGE_KINDS)[number];
+
+/** Where a person's message is: kept, the chief told (the line typed), read by it (the CLI printed it), answered. */
+export type MessageDelivery = "sent" | "told" | "read" | "answered";
+
+export function messageDelivery(m: { toldAt: Date | string | null; readAt: Date | string | null; answeredAt: Date | string | null }): MessageDelivery {
+  return m.answeredAt ? "answered" : m.readAt ? "read" : m.toldAt ? "told" : "sent";
+}
+
+export const DELIVERY_LABEL: Record<MessageDelivery, string> = { sent: "sent", told: "the chief told", read: "read", answered: "answered" };
+
+/** A person's standing on this server as the chief reads it. */
+export type Standing = "admin" | "member";
+
+/**
+ * An author's standing: an admin when they wrote AND now (the shared password login always is one); a member
+ * otherwise, with why when it changed. What the CLI prints in capitals beside each message.
+ */
+export function standingOf(
+  m: { subject: string | null; byAdmin: boolean | null; userId: number | null },
+  now: { role: Standing | null; enabled: boolean | null } | null,
+): { standing: Standing; note: string | null } {
+  if (m.subject === "admin" && m.userId === null) return { standing: "admin", note: null };
+  if (!m.byAdmin) return { standing: "member", note: null };
+  if (m.userId !== null && (!now || now.enabled === false)) return { standing: "member", note: "an admin when they wrote; no longer a user of this server" };
+  if (m.userId !== null && now?.role === "member") return { standing: "member", note: "an admin when they wrote; a member now" };
+  return { standing: "admin", note: null };
+}
+
+// ─── What the chief is told ─────────────────────────────────────────────────
+
+/** A person's message the chief wasn't told of: its id, its stream (null: the main chat), who wrote it. */
+export type ChatPending = { id: number; threadId: number | null; by: string };
+
+/**
+ * The one sentence typed into the chief's terminal for messages it wasn't told of: how many, who (names cleaned as
+ * step 1's), where (the main chat, threads by number) and the command that reads them. Never a word of a message and
+ * never a thread's title: people write both.
+ */
+export function chatLine(pending: readonly ChatPending[], cli = COS_CLI): string {
+  if (!pending.length) throw new Error("nothing to tell");
+  const n = new Set(pending.map((p) => p.id)).size;
+  const names = [...new Set(pending.map((p) => lineName(p.by)))];
+  const who = names.length <= 3 ? names.map((x) => `"${x}"`).join(" and ") : `${names.slice(0, 3).map((x) => `"${x}"`).join(", ")} and others`;
+  const main = pending.some((p) => p.threadId === null);
+  const threads = [...new Set(pending.filter((p) => p.threadId !== null).map((p) => p.threadId as number))].sort((a, b) => a - b);
+  const listed = threads.length <= 6 ? threads.map(threadRef).join(", ") : `${threads.slice(0, 5).map(threadRef).join(", ")} and ${threads.length - 5} more`;
+  const where = [main ? "main chat" : "", threads.length ? `${threads.length === 1 ? "thread" : "threads"} ${listed}` : ""].filter(Boolean).join(", ");
+  return `Chat: ${n} new ${n === 1 ? "message" : "messages"} from ${who} on the Chief of Staff page (${where}). Read ${n === 1 ? "it" : "them"} with: ${cli} chat unread`;
+}
+
+/** The line for one sweep: answered decisions (step 1's sentence), then the chat's; one of them may be empty. */
+export function deliveryLine(told: readonly Told[], chat: readonly ChatPending[], cli = COS_CLI): string {
+  const parts = [told.length ? answerLine(told, cli) : "", chat.length ? chatLine(chat, cli) : ""].filter(Boolean);
+  if (!parts.length) throw new Error("nothing to tell");
+  return parts.join(" ");
+}
+
+// ─── What the page draws ────────────────────────────────────────────────────
+
+/** "14 min", "1 h 40", "3 days": how long since, short. */
+export function elapsed(fromIso: string | Date, now: Date | number = Date.now()): string {
+  const m = Math.max(0, Math.round(((typeof now === "number" ? now : now.getTime()) - new Date(fromIso).getTime()) / 60_000));
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return m % 60 ? `${h} h ${m % 60}` : `${h} h`;
+  return `${Math.floor(h / 24)} days`;
+}
+
+/** A thread's short badge on the rail: its decisions waiting, its workers at work, or how it ended. */
+export function threadBadge(t: { view: ThreadView; waitingDecisions: number; liveWorkers: number; lastOutcome: string | null; startedLive: string | null }, now: Date | number = Date.now()): string {
+  if (t.view === "needs_you") return t.waitingDecisions ? String(t.waitingDecisions) : "you";
+  if (t.view === "working") return t.liveWorkers ? (t.startedLive ? elapsed(t.startedLive, now) : `${t.liveWorkers}`) : "working";
+  return t.lastOutcome ?? t.view;
+}

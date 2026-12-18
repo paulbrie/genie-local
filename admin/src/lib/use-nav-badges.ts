@@ -11,6 +11,8 @@ import { liveTerminals } from "@/store/terminals";
 
 /** The window event the /chief page sends with the count of decisions waiting, each time it reads them. */
 export const CHIEF_WAITING_EVENT = "spiridus:chief-waiting";
+/** The window event the /chief page sends once this person looked at a stream: the tab's count asked again now. */
+export const CHIEF_RECOUNT_EVENT = "spiridus:chief-recount";
 
 /**
  * The live counts the sidebar shows on its items (its pills, in either
@@ -92,8 +94,13 @@ export function useNavBadges(pathname: string) {
   }, [pathname]);
 
   // The Chief of Staff's decisions waiting for an answer (open, not put off), on its item (/api/chief/count; the
-  // /chief page says it at once, CHIEF_WAITING_EVENT, as it reads them every 5 s).
+  // /chief page says it at once, CHIEF_WAITING_EVENT, as it reads them every 5 s). The same answer gives the browser
+  // tab's count (title-badge.ts): the chief's chat answers to this person not looked at, and whether they're an admin.
+  // Asked in a hidden tab too, as the tab's count is for when one is elsewhere (browsers space a hidden tab's timers:
+  // within a second at first, about once a minute after five minutes hidden in Chrome).
   const [chiefWaiting, setChiefWaiting] = useState(0);
+  const [chiefAnswers, setChiefAnswers] = useState(0);
+  const [chiefAdmin, setChiefAdmin] = useState<boolean | null>(null);
   useEffect(() => {
     const told = (e: Event) => setChiefWaiting(Number((e as CustomEvent<number>).detail) || 0);
     window.addEventListener(CHIEF_WAITING_EVENT, told);
@@ -103,21 +110,26 @@ export function useNavBadges(pathname: string) {
     if (pathname === "/login") return;
     let active = true;
     const load = async () => {
-      if (document.visibilityState !== "visible") return;
       try {
         const res = await fetch(`${BASE_PATH}/api/chief/count`, { cache: "no-store" });
         if (!res.ok) return;
-        const json = (await res.json()) as { waiting?: number };
-        if (active) setChiefWaiting(json.waiting ?? 0);
+        const json = (await res.json()) as { waiting?: number; answers?: number; admin?: boolean };
+        if (!active) return;
+        setChiefWaiting(json.waiting ?? 0);
+        setChiefAnswers(json.answers ?? 0);
+        setChiefAdmin(typeof json.admin === "boolean" ? json.admin : null);
       } catch {
         /* ignore */
       }
     };
     void load();
     const id = setInterval(load, 15000);
+    const again = () => void load();
+    window.addEventListener(CHIEF_RECOUNT_EVENT, again);
     return () => {
       active = false;
       clearInterval(id);
+      window.removeEventListener(CHIEF_RECOUNT_EVENT, again);
     };
   }, [pathname]);
 
@@ -144,7 +156,7 @@ export function useNavBadges(pathname: string) {
   const peerAllowed = peer.allowed;
   const navAllowed = useCallback((href: string): boolean => href !== "/agent-to-agent" || peerAllowed, [peerAllowed]);
 
-  return { dockerStats, liveRuns, workingTerms, terms, badgeOf, navAllowed };
+  return { dockerStats, liveRuns, workingTerms, terms, badgeOf, navAllowed, chief: { waiting: chiefWaiting, answers: chiefAnswers, admin: chiefAdmin } };
 }
 
 /**

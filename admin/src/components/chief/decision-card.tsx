@@ -22,6 +22,12 @@ export function ago(iso: string, now = Date.now()): string {
   return `${Math.floor(h / 24)} days`;
 }
 
+/** "5 min ago", or "just now" (never "just now ago"). */
+export function agoText(iso: string, now = Date.now()): string {
+  const a = ago(iso, now);
+  return a === "just now" ? a : `${a} ago`;
+}
+
 /** "17:44", or "Dec 17, 17:44" when it isn't today, in the viewer's time. */
 export function clock(iso: string): string {
   const d = new Date(iso);
@@ -129,6 +135,8 @@ export type CardProps = {
   onBack: () => void;
   outcomes: OutcomeView[];
   onPick: (n: number) => void;
+  /** open the thread it belongs to (the chat tab) */
+  onOpenThread?: (id: number) => void;
 };
 
 /** A decision in full, its answer buttons (an admin's), what became of it, and what the last answers did. */
@@ -155,8 +163,13 @@ export const DecisionCard = forwardRef<HTMLTextAreaElement, CardProps>(function 
         )}
         {!d.project && d.ticket ? <span className="chf-muted">ticket #{d.ticket}</span> : null}
         {d.subject && <span className="chf-muted">· {d.subject}</span>}
+        {d.threadId && p.onOpenThread && (
+          <button type="button" className="chf-link chf-muted" onClick={() => p.onOpenThread?.(d.threadId!)}>
+            in thread T-{d.threadId}
+          </button>
+        )}
         <span className="chf-card-age" title={formatDateTime(d.askedAt)}>
-          asked {ago(d.askedAt)} ago
+          asked {agoText(d.askedAt)}
         </span>
       </div>
       <h2 className="chf-card-title">{d.title}</h2>

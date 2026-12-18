@@ -1,0 +1,543 @@
+/*
+ * The Chief of Staff page's chat, threads, team, tickets and chat bar (chat-view.tsx, chat-parts.tsx,
+ * chief-extras.tsx, chief-page.tsx). Named `chf-` classes built with @apply, as chief.css and for the same reason (a
+ * deploy's build can hand back the previous client stylesheet for utilities seen for the first time).
+ */
+@reference "../../app/globals.css";
+
+/* ─── The header's additions: tabs, the team ───────────────────────────── */
+
+.chf-tabs {
+  @apply flex items-center gap-1 rounded-lg bg-muted p-0.5;
+}
+
+.chf-tab {
+  @apply inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-sm;
+}
+
+.chf-tab-count {
+  @apply inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-muted-foreground/15 px-1 text-[11px] leading-none tabular-nums;
+}
+
+.chf-tab-count[data-tone="need"] {
+  @apply bg-red-600 text-white dark:bg-red-500;
+}
+
+.chf-hide-phone {
+  @apply hidden sm:inline;
+}
+
+.chf-team-btn {
+  @apply inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground [&_svg]:size-3.5;
+}
+
+.chf-team-btn[data-unknown] {
+  @apply border-dashed;
+}
+
+.chf-team {
+  @apply flex flex-col gap-2 rounded-lg border bg-card p-3 text-card-foreground;
+}
+
+.chf-team-head {
+  @apply flex flex-wrap items-center justify-between gap-2;
+}
+
+.chf-team-actions {
+  @apply flex items-center gap-1;
+}
+
+.chf-team-sub {
+  @apply pt-1;
+}
+
+.chf-members {
+  @apply flex flex-col divide-y;
+}
+
+.chf-member {
+  @apply flex items-start gap-2.5 py-2 text-sm;
+}
+
+.chf-member-main {
+  @apply flex min-w-0 flex-1 flex-col gap-0.5;
+}
+
+.chf-member-name {
+  @apply font-medium break-words;
+}
+
+.chf-member-doing {
+  @apply text-xs break-words text-muted-foreground;
+}
+
+.chf-member-meta {
+  @apply flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground;
+}
+
+.chf-team-note {
+  @apply text-xs text-muted-foreground;
+}
+
+/* a queue section's fold (Decisions tab): the chevron and its heading, one button */
+.chf-fold {
+  @apply -ml-1 flex items-center gap-1 rounded px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:text-muted-foreground;
+}
+
+/* ─── The chat: rail | main chat | thread ──────────────────────────────── */
+
+/* one pane on a phone (data-pane), the rail and the main chat from lg, a thread in the main chat's place below xl and
+   beside it from xl */
+.chf-chat {
+  @apply flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[264px_minmax(0,1fr)];
+}
+
+.chf-chat[data-thread] {
+  @apply xl:grid-cols-[264px_minmax(0,1fr)_minmax(400px,1.15fr)];
+}
+
+.chf-rail,
+.chf-main,
+.chf-thread {
+  @apply hidden min-h-0 flex-col;
+}
+
+.chf-chat[data-pane="rail"] .chf-rail,
+.chf-chat[data-pane="main"] .chf-main,
+.chf-chat[data-pane="thread"] .chf-thread {
+  @apply flex;
+}
+
+.chf-rail {
+  @apply bg-muted/30 lg:flex lg:border-r;
+}
+
+.chf-main {
+  @apply lg:flex;
+}
+
+.chf-chat[data-thread] .chf-main {
+  @apply lg:hidden xl:flex;
+}
+
+.chf-thread {
+  @apply lg:flex xl:border-l;
+}
+
+/* the rail */
+.chf-rail-top {
+  @apply flex flex-col gap-2 p-3;
+}
+
+.chf-rail-search {
+  @apply flex h-8 items-center gap-2 rounded-md border bg-background px-2 text-sm focus-within:ring-2 focus-within:ring-ring [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground;
+}
+
+.chf-rail-search input {
+  @apply min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground;
+}
+
+.chf-rail-scroll {
+  @apply flex flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto;
+}
+
+.chf-rail-h {
+  @apply px-3.5 pt-3 pb-1;
+}
+
+.chf-rail-item {
+  @apply flex w-full items-start gap-2 px-3 py-2 text-left transition-colors hover:bg-accent/50 focus-visible:bg-accent/60 focus-visible:outline-none;
+}
+
+.chf-rail-item[data-current] {
+  @apply bg-accent;
+}
+
+.chf-rail-item[data-closed] {
+  @apply opacity-70;
+}
+
+.chf-rail-main {
+  @apply flex min-w-0 flex-1 flex-col;
+}
+
+.chf-rail-title {
+  @apply truncate text-sm font-medium;
+}
+
+.chf-rail-line {
+  @apply truncate text-xs text-muted-foreground;
+}
+
+.chf-rail-none {
+  @apply px-3.5 py-3 text-sm text-muted-foreground;
+}
+
+.chf-rail-foot {
+  @apply border-t px-3.5 py-2 text-[11px] text-muted-foreground;
+}
+
+/* the unread dot: a place kept for it, so titles line up */
+.chf-dot {
+  @apply mt-1.5 size-2 shrink-0 rounded-full;
+}
+
+.chf-dot[data-on] {
+  @apply bg-sky-500;
+}
+
+.chf-tab .chf-dot {
+  @apply mt-0;
+}
+
+.chf-new {
+  @apply flex flex-col gap-2 border-y bg-background p-3;
+}
+
+.chf-new-row {
+  @apply flex items-center gap-2;
+}
+
+/* the panes' heads */
+.chf-pane-head {
+  @apply flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b px-4 py-2.5;
+}
+
+.chf-pane-title {
+  @apply text-sm font-semibold;
+}
+
+.chf-pane-note {
+  @apply text-xs text-muted-foreground;
+}
+
+/* ─── Messages ──────────────────────────────────────────────────────────── */
+
+.chf-stream {
+  @apply flex flex-col gap-1 px-2 py-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto;
+}
+
+.chf-thread-scroll .chf-stream {
+  @apply lg:min-h-fit lg:flex-none lg:overflow-visible;
+}
+
+.chf-older {
+  @apply self-center;
+}
+
+.chf-stream-end {
+  @apply h-px;
+}
+
+.chf-stream-none {
+  @apply px-2 text-sm;
+}
+
+.chf-msg {
+  @apply flex flex-col gap-1 rounded-lg px-2.5 py-2;
+}
+
+.chf-msg[data-author="chief"] {
+  @apply border-l-2 border-indigo-400 bg-indigo-50/60 dark:border-indigo-400/60 dark:bg-indigo-500/10;
+}
+
+.chf-msg[data-mine] {
+  @apply bg-muted/50;
+}
+
+.chf-msg-head {
+  @apply flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground;
+}
+
+.chf-msg-who {
+  @apply text-sm font-semibold text-foreground;
+}
+
+.chf-tag {
+  @apply rounded border px-1 text-[10px] leading-4 font-medium tracking-wide uppercase;
+}
+
+.chf-msg-body {
+  @apply min-w-0 text-sm leading-relaxed break-words;
+}
+
+.chf-msg-event {
+  @apply px-2.5 py-0.5 text-xs text-muted-foreground;
+}
+
+.chf-msg-threads {
+  @apply flex flex-wrap gap-1.5;
+}
+
+.chf-msg-thread {
+  @apply inline-flex items-center gap-1.5 rounded-md border bg-background px-2 py-0.5 text-xs hover:bg-accent;
+}
+
+.chf-msg-split {
+  @apply inline-flex items-center gap-1 self-start text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 [&_svg]:size-3;
+}
+
+.chf-msg:hover .chf-msg-split {
+  @apply opacity-100;
+}
+
+@media (hover: none) {
+  .chf-msg-split {
+    @apply opacity-100;
+  }
+}
+
+.chf-pill-sm {
+  @apply h-4 px-1.5 text-[10px];
+}
+
+/* the chief's card in the main chat pointing into a thread */
+.chf-pointer {
+  @apply flex w-full max-w-xl items-center gap-2.5 rounded-lg border bg-background px-3 py-2 text-left text-sm transition-colors hover:bg-accent;
+}
+
+.chf-pointer-text {
+  @apply min-w-0 flex-1 truncate;
+}
+
+.chf-pointer-go {
+  @apply size-4 shrink-0 text-muted-foreground;
+}
+
+/* markdown-light */
+.chf-light {
+  @apply flex flex-col gap-2;
+}
+
+.chf-ul {
+  @apply list-disc pl-5;
+}
+
+.chf-ol {
+  @apply list-decimal pl-5;
+}
+
+.chf-code {
+  @apply rounded bg-muted px-1 py-px font-mono text-[0.85em];
+}
+
+.chf-pre {
+  @apply overflow-x-auto rounded-md bg-muted p-2.5 font-mono text-xs leading-relaxed whitespace-pre;
+}
+
+.chf-pictures {
+  @apply mt-1.5 flex flex-wrap gap-1.5;
+}
+
+.chf-pictures img {
+  @apply h-20 max-w-40 rounded border object-cover;
+}
+
+/* the foot of a pane: Needs you */
+.chf-foot {
+  @apply border-t bg-background p-2.5;
+}
+
+.chf-needs {
+  @apply flex flex-col gap-1.5 rounded-lg border border-red-200 bg-red-50/60 p-2 dark:border-red-500/30 dark:bg-red-500/10;
+}
+
+.chf-needs-head {
+  @apply flex items-center gap-2 text-xs;
+}
+
+.chf-needs-row {
+  @apply flex items-center gap-2 py-0.5;
+}
+
+.chf-needs-title {
+  @apply min-w-0 flex-1 truncate text-left text-sm hover:underline;
+}
+
+.chf-needs-thread {
+  @apply shrink-0 text-xs;
+}
+
+.chf-needs-quick {
+  @apply flex shrink-0 gap-1;
+}
+
+.chf-needs-more {
+  @apply self-start text-xs;
+}
+
+/* ─── A thread ──────────────────────────────────────────────────────────── */
+
+.chf-thread-head {
+  @apply flex flex-wrap items-start gap-2 border-b px-4 py-2.5;
+}
+
+.chf-thread-back {
+  @apply -ml-1.5 xl:hidden;
+}
+
+.chf-thread-titles {
+  @apply flex min-w-0 flex-1 basis-60 flex-col gap-1;
+}
+
+.chf-thread-title {
+  @apply text-base leading-snug font-semibold break-words;
+}
+
+.chf-thread-meta {
+  @apply flex flex-wrap items-center gap-x-2 gap-y-1 text-xs;
+}
+
+.chf-thread-close {
+  @apply shrink-0;
+}
+
+.chf-thread-scroll {
+  @apply flex flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto;
+}
+
+.chf-thread-facts {
+  @apply flex flex-col gap-4 px-4 py-3;
+}
+
+.chf-stands {
+  @apply flex flex-col gap-1.5 text-sm;
+}
+
+.chf-close-line {
+  @apply text-xs;
+}
+
+.chf-thread-in {
+  @apply border-t px-4 pt-3;
+}
+
+.chf-tdec {
+  @apply flex flex-col gap-2 rounded-lg border border-red-200 bg-card p-3 dark:border-red-500/30;
+}
+
+.chf-tdec-top {
+  @apply flex flex-wrap items-center gap-2 text-xs;
+}
+
+.chf-tdec-title {
+  @apply text-sm leading-snug font-semibold break-words;
+}
+
+.chf-tdec-context {
+  @apply text-xs text-muted-foreground;
+}
+
+.chf-tdec-note {
+  @apply text-xs;
+}
+
+.chf-workers,
+.chf-touts {
+  @apply mt-1.5 flex flex-col gap-1.5;
+}
+
+.chf-worker {
+  @apply grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)_auto];
+}
+
+.chf-worker-name {
+  @apply truncate font-medium;
+}
+
+.chf-worker-time {
+  @apply col-start-2 text-xs sm:col-start-auto;
+}
+
+.chf-worker-note {
+  @apply col-start-2 text-xs break-words text-muted-foreground sm:col-span-2;
+}
+
+/* ─── Tickets of starred projects (the rail's foot) ────────────────────── */
+
+.chf-tickets {
+  @apply flex flex-col border-t lg:max-h-[45%] lg:min-h-0;
+}
+
+.chf-tickets-head {
+  @apply flex items-center gap-1.5 px-3 py-2 text-left hover:bg-accent/50 [&_svg]:size-3.5 [&_svg]:text-muted-foreground;
+}
+
+.chf-tickets-body {
+  @apply flex flex-col gap-3 px-3.5 pb-3 text-sm lg:min-h-0 lg:overflow-y-auto;
+}
+
+.chf-tproject {
+  @apply flex flex-col gap-1;
+}
+
+.chf-tproject-name {
+  @apply text-xs font-semibold hover:underline;
+}
+
+.chf-tproject-none,
+.chf-tproject-more {
+  @apply text-xs;
+}
+
+.chf-ticket {
+  @apply flex flex-col gap-0.5 py-0.5;
+}
+
+.chf-ticket-title {
+  @apply truncate text-sm hover:underline;
+}
+
+.chf-ticket-meta {
+  @apply flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground;
+}
+
+/* ─── The chat bar (every view's foot; sticky on a phone) ──────────────── */
+
+.chf {
+  --chf-bar-h: 0px;
+}
+
+.chf-bar {
+  @apply sticky bottom-0 z-20 flex shrink-0 flex-col gap-1.5 border-t bg-background/95 px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur lg:static lg:bg-background lg:backdrop-blur-none;
+}
+
+.chf-bar-strip {
+  @apply flex flex-col gap-0.5 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs;
+}
+
+.chf-bar-line {
+  @apply flex min-w-0 items-center gap-1.5 truncate;
+}
+
+.chf-bar-who {
+  @apply shrink-0 font-semibold;
+}
+
+.chf-bar-row {
+  @apply flex items-end gap-2;
+}
+
+.chf-bar-to {
+  @apply flex h-9 shrink-0 items-center gap-1 rounded-md border bg-muted/40 pl-2 text-xs text-muted-foreground;
+}
+
+.chf-bar-to select {
+  @apply h-full max-w-28 cursor-pointer truncate bg-transparent pr-1 text-xs font-medium text-foreground outline-none sm:max-w-56;
+}
+
+.chf-bar-input {
+  @apply min-h-9 min-w-0 flex-1 resize-none rounded-md border bg-background px-2.5 py-2 text-sm leading-5 outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.chf-bar-send {
+  @apply h-9 shrink-0;
+}
+
+.chf-bar-meta {
+  @apply flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground;
+}
+
+.chf-bar-hint {
+  @apply hidden items-center gap-1 sm:inline-flex [&_svg]:size-3;
+}

@@ -1,14 +1,19 @@
 import "server-only";
 
 import { db } from "@/db";
+import { getTeam, sessionOfTerminal } from "@/lib/agent-team";
 import { chiefOf } from "@/lib/chief-of-staff";
 import { readSessionToken, SESSION_COOKIE, sessionEmail, verifySessionToken } from "@/lib/session";
 import { sendBrief } from "@/lib/task-delegate";
 import { chiefSessions, paneStatus } from "@/lib/terminals";
 
 import { chiefApi, type ChiefApi, type ChiefNow, type Viewer } from "./api";
+import { chatApi, type ChatApi } from "./chat-api";
+import * as chat from "./chat-store";
 import { COS_CLI, DELIVERY } from "./core";
 import { ChiefDelivery } from "./delivery";
+import type { TeamSource } from "./team-core";
+import { starredTickets } from "./tickets";
 import {
   answerDecision,
   askAbout,
@@ -22,15 +27,17 @@ import {
   userByEmail,
   usersRoles,
   setUserRole,
+  type Decision,
   type Role,
 } from "./store";
 
-// The Chief of Staff's decisions in the app: the page's handlers on the app's database, who is signed in and whether
-// they're an admin, the chief's terminal, and the sweeper that tells the chief of answers (the live admin's,
-// src/instrumentation.ts, or CHIEF_ON_DEV=1; CHIEF_DECISIONS=off stops it). See AGENTS.md "Chief of Staff page".
+// The Chief of Staff page in the app: the handlers of its decisions and its chat on the app's database, who is signed
+// in and whether they're an admin, the chief's terminal, and the sweeper that tells the chief of answers and messages
+// and closes the threads due to close themselves (the live admin's, src/instrumentation.ts, or CHIEF_ON_DEV=1;
+// CHIEF_DECISIONS=off stops it). See AGENTS.md "Chief of Staff page" and "…, step 2".
 
 type State = { delivery: ChiefDelivery; timer: NodeJS.Timeout | null; run: () => void };
-const g = globalThis as unknown as { __chiefSweeper?: State; __chiefNow?: { at: number; value: Promise<ChiefNow> } };
+const g = globalThis as unknown as { __chiefSweeper?: State; __chiefNow?: { at: number; value: Promise<ChiefNow> }; __chiefTeam?: { at: number; value: Promise<TeamSource> } };
 
 /** Every 10 s, a sweep when anything waits: never throws, never holds the process up. */
 export function startChiefSweeper(): void {
@@ -44,6 +51,7 @@ export function startChiefSweeper(): void {
   });
   const state: State = { delivery, timer: null, run: () => {} };
   let notReady = false;
+  let closedAt = 0;
   state.run = () => {
     if (state.timer) clearTimeout(state.timer);
     state.timer = null;
@@ -58,7 +66,13 @@ export function startChiefSweeper(): void {
           notReady = /not ready/i.test(words);
         },
       )
-      .then(() => {
+      .then(async () => {
+        // threads that close themselves (30 min after their last outcome, nothing open): once a minute
+        if (Date.now() - closedAt >= 60_000) {
+          closedAt = Date.now();
+          const closed = await chat.closeDue(db).catch(() => []);
+          if (closed.length) console.log(`[chief] closed by themselves: ${closed.map((id) => `T-${id}`).join(", ")}`);
+        }
         state.timer = setTimeout(state.run, DELIVERY.sweepMs);
         state.timer.unref();
       });
@@ -114,6 +128,26 @@ function chiefNow(): Promise<ChiefNow> {
   return value;
 }
 
+/**
+ * The chief's sub-agents, as the Agents overlay and the sidebar's Chief of Staff row read them (lib/agent-team.ts: its
+ * terminal's Claude session, then that session's agent transcripts), kept 10 s whoever looks. Never its screen.
+ */
+function chiefTeam(): Promise<TeamSource> {
+  const c = g.__chiefTeam;
+  if (c && Date.now() - c.at < 10_000) return c.value;
+  const value = (async (): Promise<TeamSource> => {
+    const name = chiefOf(await chiefSessions());
+    if (!name) return { known: false, why: "There's no Chief of Staff terminal." };
+    const session = await sessionOfTerminal(name);
+    if (!session) return { known: false, why: `The Claude session in "${name}" wasn't found (not running Claude, or not started from this admin).` };
+    // (a session that never started an agent has no folder of them: none, known)
+    const team = await getTeam(session);
+    return { known: true, terminal: name, agents: (team?.agents ?? []).map((a) => ({ id: a.id, title: a.title, role: a.role, family: a.family, state: a.state, startedAt: a.startedAt, lastAt: a.lastAt, doing: a.doing })) };
+  })().catch((): TeamSource => ({ known: false, why: "The chief's agents couldn't be read." }));
+  g.__chiefTeam = { at: Date.now(), value };
+  return value;
+}
+
 /** The handlers of /api/chief (src/app/api/chief). */
 export function chiefRoutes(): ChiefApi {
   return chiefApi({
@@ -127,10 +161,47 @@ export function chiefRoutes(): ChiefApi {
       askAbout: (n, q, who) => askAbout(db, n, q, who),
       snooze: (n, until, who, comment) => snooze(db, n, until, who, comment),
       deliveryState: () => deliveryState(db),
+      unseenAnswers: (subject) => chat.unseenAnswers(db, subject),
     },
     who: viewerOfRequest,
     chief: chiefNow,
     answered: kickChiefSweeper,
+  });
+}
+
+/** The handlers of /api/chief/chat and /api/chief/threads (src/app/api/chief): the page's chat and threads. */
+export function chatRoutes(): ChatApi {
+  return chatApi({
+    store: {
+      listThreads: () => chat.listThreads(db),
+      threadsByIds: (ids) => chat.threadsByIds(db, ids),
+      searchThreads: (q) => chat.searchThreads(db, q),
+      closedSince: (days) => chat.closedSince(db, days),
+      stream: (threadId, opts) => chat.listStream(db, threadId, opts),
+      messagesByIds: (ids) => chat.messagesByIds(db, ids),
+      threadsFrom: (ids) => chat.threadsFrom(db, ids),
+      workersOf: (id) => chat.workersOf(db, id),
+      decisionsOfThread: (id) => chat.decisionsOfThread(db, id),
+      decisions: async (numbers) => (await Promise.all(numbers.map((n) => getDecision(db, n)))).filter((x): x is Decision => !!x),
+      eventsOf: (numbers) => eventsOf(db, numbers),
+      seenBy: (subject) => chat.seenBy(db, subject),
+      markSeen: (subject, id) => chat.markSeen(db, subject, id),
+      mainChangedAt: () => chat.mainChangedAt(db),
+      sentRecently: (subject) => chat.sentRecently(db, subject),
+      postUserMessage: (input, w) => chat.postUserMessage(db, input, w),
+      openThread: (input) => chat.openThread(db, input),
+      closeThread: (id, how, byName) => chat.closeThread(db, id, how, byName),
+      reopenThread: (id, byName) => chat.reopenThread(db, id, byName),
+      untoldCount: () => chat.untoldCount(db),
+      deliveryState: () => deliveryState(db),
+      closeDue: () => chat.closeDue(db),
+      teamWorkers: () => chat.teamWorkers(db),
+      starredTickets: (subject) => starredTickets(db, subject),
+    },
+    who: viewerOfRequest,
+    chief: chiefNow,
+    posted: kickChiefSweeper,
+    team: chiefTeam,
   });
 }
 

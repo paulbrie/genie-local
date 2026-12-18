@@ -330,6 +330,13 @@
       "when": 1797629557488,
       "tag": "0046_peer_files",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797700000000,
+      "tag": "0047_chief_threads",
+      "breakpoints": true
     }
   ]
 }

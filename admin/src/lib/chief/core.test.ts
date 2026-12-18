@@ -197,7 +197,7 @@ describe("chief decisions: the typed batch", () => {
   it("describes each for the preview", () => {
     const [a, b, c] = parseBatch("41 yes: squash it, 45 later, 42 ask: why now?", QUEUE).items;
     assert.equal(describeItem(a, QUEUE[0]), "D-41 push · Yes: squash it");
-    assert.equal(describeItem(b, QUEUE[4]), "D-45 start worker · later, 1 h");
+    assert.equal(describeItem(b, QUEUE[4]), "D-45 start staff · later, 1 h");
     assert.equal(describeItem(c, QUEUE[1]), "D-42 deploy · ask: why now?");
   });
 

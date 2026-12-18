@@ -40,6 +40,8 @@ export type ChiefApiStore = {
   askAbout(number: number, question: string, who: Who): Promise<AnswerResult>;
   snooze(number: number, until: Date, who: Who, comment?: string | null): Promise<AnswerResult>;
   deliveryState(): Promise<DeliveryState>;
+  /** the chief's chat answers to this person they haven't looked at (step 2; absent or not ready: 0) */
+  unseenAnswers?(subject: string): Promise<number>;
 };
 
 /** The chief's terminal now: its name (null: none), what its pane shows (terminals.ts' TermStatus; null: gone). */
@@ -100,6 +102,8 @@ export type DecisionView = {
   withdrawnWhy: string | null;
   closedAt: string | null;
   events: EventView[];
+  /** the thread it belongs to, or null */
+  threadId: number | null;
 };
 
 export type OutcomeView = { number: number; title: string; kind: DecisionKind; outcome: OutcomeKind; text: string; ref: string | null; at: string; state: DecisionState };
@@ -164,6 +168,7 @@ export function decisionView(d: Decision, events: readonly DecisionEvent[], now:
     withdrawnWhy: d.withdrawnWhy,
     closedAt: iso(d.closedAt),
     events: own.filter((e) => e.type !== "opened").map(eventView),
+    threadId: d.threadId,
   };
 }
 
@@ -252,13 +257,19 @@ export function chiefApi(d: ChiefApiDeps) {
       }
     },
 
-    /** GET: how many wait (open, not put off), for the sidebar. */
+    /**
+     * GET: how many decisions wait (open, not put off), for the sidebar; and for the browser tab's count (title-badge.ts)
+     * the chief's chat answers to this person not looked at, and whether they're an admin (whose count has the
+     * decisions in it).
+     */
     async count(req: Request): Promise<NextResponse> {
-      if (!(await d.who(req))) return fail(401, "Sign in first.");
+      const me = await d.who(req);
+      if (!me) return fail(401, "Sign in first.");
+      const answers = d.store.unseenAnswers ? await d.store.unseenAnswers(me.subject).catch(() => 0) : 0;
       try {
-        return json(200, { waiting: await d.store.countWaiting() });
+        return json(200, { waiting: await d.store.countWaiting(), answers, admin: me.admin });
       } catch (e) {
-        if (e instanceof ChiefNotReady) return json(200, { waiting: 0, ready: false });
+        if (e instanceof ChiefNotReady) return json(200, { waiting: 0, answers, admin: me.admin, ready: false });
         throw e;
       }
     },

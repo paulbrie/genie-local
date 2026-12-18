@@ -41,6 +41,7 @@ function decision(number: number, kind: DecisionKind, over: Partial<Decision> = 
     closedAt: null,
     withdrawnWhy: null,
     updatedAt: T0,
+    threadId: null,
     ...over,
   };
 }
@@ -146,6 +147,10 @@ describe("chief api: who may answer", () => {
     assert.equal(store.events.length, 0);
     assert.equal(store.decisions[0].state, "open");
     assert.equal(kicked, 0);
+    // the count says a member is one (the browser tab counts only the chief's answers for them)
+    const count = (await (await api().count(new Request("http://localhost/api/chief/count"))).json()) as { waiting: number; answers: number; admin: boolean };
+    assert.deepEqual([count.answers, count.admin], [0, false]);
+    assert.ok(count.waiting >= 1);
   });
 
   it("an admin answers: recorded with their name, the chief told", async () => {
@@ -220,7 +225,7 @@ describe("chief api: the rules on the server", () => {
     store.notReady = true;
     const page = (await (await api().page(new Request("http://localhost/api/chief"))).json()) as PageData;
     assert.equal(page.ready, false);
-    assert.deepEqual(await (await api().count(new Request("http://localhost/api/chief/count"))).json(), { waiting: 0, ready: false });
+    assert.deepEqual(await (await api().count(new Request("http://localhost/api/chief/count"))).json(), { waiting: 0, answers: 0, admin: true, ready: false });
     assert.equal((await send({ via: "card", items: [{ number: 41, act: "answer", option: "Yes" }] })).status, 503);
   });
 });

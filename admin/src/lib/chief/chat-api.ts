@@ -1,0 +1,507 @@
+// The Chief of Staff page's chat and threads, the API (chat-api.test.ts): what the chat tab shows, people's messages,
+// new threads, closing them. Every signed-in user reads and writes the chat (members too: each message keeps its
+// author's name and standing, and the chief reads that standing); only the server's admins close or reopen a thread,
+// checked here on every request. Nothing here types anything anywhere: a message is stored, and the sweep (delivery.ts)
+// tells the chief by one fixed line. The routes in src/app/api/chief/{chat,threads} give it the app's database,
+// session and terminals (./index.ts); the tests their own.
+
+import { NextResponse } from "next/server";
+
+import { cappedText } from "../peers/api";
+import { chiefProblem, decisionView, type ChiefNow, type ChiefView, type DecisionView, type Viewer } from "./api";
+import {
+  autoCloseAt,
+  CHAT_LIMITS,
+  changedSinceSeen,
+  CLIENT_KEY_RE,
+  keptText,
+  messageDelivery,
+  threadBadge,
+  threadTitleRefusal,
+  threadView,
+  type MessageAuthor,
+  type MessageDelivery,
+  type MessageKind,
+  type ThreadOrigin,
+  type ThreadState,
+  type ThreadView,
+  type WorkerState,
+} from "./chat-core";
+import { ChatError, closeFactsOf, type ChatMessage, type OpenThreadInput, type ThreadFacts, type Worker, type Writer } from "./chat-store";
+import { plainLine } from "./light-text";
+import { ChiefNotReady, type Decision, type DecisionEvent, type DeliveryState } from "./store";
+import { teamView, type TeamSource, type TeamView, type ThreadWorkerIn } from "./team-core";
+import { groupTickets, type TicketProject } from "./tickets-core";
+import type { StarredTickets } from "./tickets";
+
+export type ChatApiStore = {
+  listThreads(): Promise<ThreadFacts[]>;
+  threadsByIds(ids: number[]): Promise<ThreadFacts[]>;
+  searchThreads(q: string): Promise<ThreadFacts[]>;
+  closedSince(days: number): Promise<number>;
+  stream(threadId: number | null, opts: { before?: number | null; limit?: number }): Promise<{ messages: ChatMessage[]; hasMore: boolean }>;
+  messagesByIds(ids: number[]): Promise<ChatMessage[]>;
+  threadsFrom(messageIds: number[]): Promise<{ messageId: number; threadId: number }[]>;
+  workersOf(threadId: number): Promise<Worker[]>;
+  decisionsOfThread(threadId: number): Promise<number[]>;
+  decisions(numbers: number[]): Promise<Decision[]>;
+  eventsOf(numbers: number[]): Promise<DecisionEvent[]>;
+  seenBy(subject: string): Promise<Map<number, Date>>;
+  markSeen(subject: string, threadId: number): Promise<void>;
+  mainChangedAt(): Promise<Date | null>;
+  sentRecently(subject: string): Promise<number>;
+  postUserMessage(input: { threadId: number | null; body: string; clientKey?: string | null }, w: Writer): Promise<{ message: ChatMessage; repeated: boolean; reopened: boolean }>;
+  openThread(input: OpenThreadInput): Promise<{ thread: ThreadFacts; messages: ChatMessage[] }>;
+  closeThread(id: number, how: "admin", byName: string): Promise<boolean>;
+  reopenThread(id: number, byName: string): Promise<boolean>;
+  untoldCount(): Promise<number>;
+  deliveryState(): Promise<DeliveryState>;
+  /** close the threads due to close themselves (the page's read does it at most once a minute) */
+  closeDue?(): Promise<number[]>;
+  /** the threads' workers live or ended lately, for the team */
+  teamWorkers(): Promise<ThreadWorkerIn[]>;
+  /** this subject's starred projects and their tickets not done */
+  starredTickets(subject: string): Promise<StarredTickets>;
+};
+
+export type ChatApiDeps = {
+  store: ChatApiStore;
+  who(req: Request): Promise<Viewer | null>;
+  chief(): Promise<ChiefNow>;
+  /** a message or a thread was written: tell the chief soon (the sweeper, where it runs) */
+  posted?: () => void;
+  /** the chief's sub-agents (lib/agent-team.ts for its terminal's session), or why they can't be known */
+  team(): Promise<TeamSource>;
+  now?: () => Date;
+};
+
+/** GET /api/chief/team */
+export type TeamData = { team: TeamView; now: string };
+/** GET /api/chief/tickets */
+export type TicketsData = { starred: number; projects: TicketProject[]; now: string };
+
+// ─── What the page gets ─────────────────────────────────────────────────────
+
+export type ThreadLink = { id: number; title: string; view: ThreadView };
+
+export type MessageView = {
+  id: number;
+  threadId: number | null;
+  author: MessageAuthor;
+  kind: MessageKind;
+  body: string;
+  /** the author's name (people), null for the chief's and the page's own */
+  by: string | null;
+  /** a person who wasn't an admin when they wrote */
+  member: boolean;
+  mine: boolean;
+  at: string;
+  /** where a person's message is with the chief */
+  delivery: MessageDelivery | null;
+  /** a pointer card's thread */
+  refThread: (ThreadLink & { line: string; badge: string }) | null;
+  /** a split's main-chat message */
+  ref: { id: number; by: string | null; text: string } | null;
+  /** the threads made from it */
+  threads: ThreadLink[];
+};
+
+export type ThreadSummary = {
+  id: number;
+  title: string;
+  view: ThreadView;
+  state: ThreadState;
+  origin: ThreadOrigin;
+  project: string | null;
+  ticket: number | null;
+  /** one line under the title: where it stands, else its project and ticket, else who opened it */
+  line: string;
+  badge: string;
+  waitingDecisions: number;
+  openDecisions: number;
+  liveWorkers: number;
+  unanswered: number;
+  /** changed since this person looked */
+  unread: boolean;
+  changedAt: string;
+  closedAt: string | null;
+};
+
+export type WorkerView = { name: string; state: WorkerState; note: string | null; startedAt: string; updatedAt: string };
+
+export type ThreadOutcome = { number: number; title: string; outcome: string; text: string; ref: string | null; at: string };
+
+export type ThreadDetail = ThreadSummary & {
+  summary: string | null;
+  summaryAt: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  closedHow: "auto" | "admin" | "chief" | null;
+  closedBy: string | null;
+  /** when it closes itself if nothing changes, or null */
+  autoCloseAt: string | null;
+  workers: WorkerView[];
+  decisions: DecisionView[];
+  outcomes: ThreadOutcome[];
+  from: MessageView | null;
+  messages: MessageView[];
+  hasMore: boolean;
+};
+
+export type ChatData =
+  | {
+      ready: true;
+      now: string;
+      me: { name: string; admin: boolean };
+      threads: ThreadSummary[];
+      closedThisWeek: number;
+      main: { messages: MessageView[]; hasMore: boolean; unread: boolean };
+      thread: ThreadDetail | null;
+      chief: ChiefView;
+      /** people's messages not told to the chief yet, and why not */
+      delivery: { waiting: number; error: string | null };
+    }
+  | { ready: false; now: string; me: { name: string; admin: boolean }; message: string };
+
+const iso = (d: Date | null) => (d ? d.toISOString() : null);
+
+export function threadSummary(f: ThreadFacts, seen: Map<number, Date> | null, now: Date): ThreadSummary {
+  const view = threadView({ state: f.state, closedAt: f.closedAt, waitingDecisions: f.waitingDecisions });
+  const line = f.summary
+    ? plainLine(f.summary.split("\n").find((l) => l.trim()) ?? "", 120)
+    : f.project || f.ticket
+      ? [f.project, f.ticket ? `#${f.ticket}` : null].filter(Boolean).join(" ")
+      : f.origin === "user" && f.createdByName
+        ? `opened by ${f.createdByName}`
+        : f.origin === "chief"
+          ? "opened by the chief"
+          : "";
+  return {
+    id: f.id,
+    title: f.title,
+    view,
+    state: f.state,
+    origin: f.origin,
+    project: f.project,
+    ticket: f.ticket,
+    line,
+    badge: threadBadge({ view, waitingDecisions: f.waitingDecisions, liveWorkers: f.liveWorkers, lastOutcome: f.lastOutcome, startedLive: iso(f.startedLive) }, now),
+    waitingDecisions: f.waitingDecisions,
+    openDecisions: f.openDecisions,
+    liveWorkers: f.liveWorkers,
+    unanswered: f.unanswered,
+    unread: seen ? changedSinceSeen(f.lastChangeAt, seen.get(f.id) ?? null, f.closedAt, now) : false,
+    changedAt: f.lastChangeAt.toISOString(),
+    closedAt: iso(f.closedAt),
+  };
+}
+
+const link = (f: ThreadFacts): ThreadLink => ({ id: f.id, title: f.title, view: threadView({ state: f.state, closedAt: f.closedAt, waitingDecisions: f.waitingDecisions }) });
+
+/** Messages as the page shows them, with the threads they point to or were made into, and the messages splits name. */
+async function messageViews(store: ChatApiStore, list: ChatMessage[], me: Viewer, now: Date): Promise<MessageView[]> {
+  const from = await store.threadsFrom(list.filter((m) => m.threadId === null).map((m) => m.id));
+  const refMessages = await store.messagesByIds([...new Set(list.filter((m) => m.kind === "split" && m.refMessageId).map((m) => m.refMessageId!))]);
+  const threadIds = [...new Set([...from.map((f) => f.threadId), ...list.filter((m) => m.refThreadId).map((m) => m.refThreadId!)])];
+  const threads = new Map((await store.threadsByIds(threadIds)).map((t) => [t.id, t]));
+  const refs = new Map(refMessages.map((m) => [m.id, m]));
+  return list.map((m) => {
+    const rt = m.kind === "pointer" && m.refThreadId ? threads.get(m.refThreadId) : undefined;
+    const ref = m.kind === "split" && m.refMessageId ? refs.get(m.refMessageId) : undefined;
+    return {
+      id: m.id,
+      threadId: m.threadId,
+      author: m.author,
+      kind: m.kind,
+      body: m.body,
+      by: m.author === "user" ? m.byName : null,
+      member: m.author === "user" && m.byAdmin === false,
+      mine: m.author === "user" && m.bySubject === me.subject,
+      at: m.createdAt.toISOString(),
+      delivery: m.author === "user" && (m.kind === "text" || m.kind === "split") ? messageDelivery(m) : null,
+      refThread: rt ? { ...link(rt), line: threadSummary(rt, null, now).line, badge: threadSummary(rt, null, now).badge } : null,
+      ref: ref ? { id: ref.id, by: ref.author === "user" ? ref.byName : ref.author === "chief" ? "the chief" : null, text: plainLine(ref.body, 400) } : null,
+      threads: from.filter((f) => f.messageId === m.id && threads.has(f.threadId)).map((f) => link(threads.get(f.threadId)!)),
+    };
+  });
+}
+
+// ─── Requests' JSON ─────────────────────────────────────────────────────────
+
+async function jsonOf(req: Request): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; res: NextResponse }> {
+  const text = await cappedText(req, CHAT_LIMITS.requestBytes);
+  if (text === null) return { ok: false, res: fail(413, "Too much at once.") };
+  try {
+    const body = JSON.parse(text) as unknown;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, res: fail(400, "Send a JSON object.") };
+    return { ok: true, body: body as Record<string, unknown> };
+  } catch {
+    return { ok: false, res: fail(400, "Send JSON.") };
+  }
+}
+
+/** A thread's number as the page sends it: null (the main chat), or a positive integer; undefined when it's neither. */
+const threadParam = (v: unknown): number | null | undefined => (v === null || v === undefined || v === 0 || v === "main" || v === "" ? null : typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : typeof v === "string" && /^\d{1,9}$/.test(v) && Number(v) > 0 ? Number(v) : undefined);
+
+/** A person's message as posted, checked: its text and stream. */
+export function parsePost(b: Record<string, unknown>): { ok: true; threadId: number | null; body: string; clientKey: string | null } | { ok: false; message: string } {
+  const threadId = threadParam(b.thread);
+  if (threadId === undefined) return { ok: false, message: '"thread" is a thread\'s number, or null for the main chat.' };
+  if (typeof b.body !== "string") return { ok: false, message: '"body" is the message.' };
+  const body = keptText(b.body);
+  if (!body) return { ok: false, message: "The message is empty." };
+  if (body.length > CHAT_LIMITS.body) return { ok: false, message: `A message is ${CHAT_LIMITS.body} characters at most (this is ${body.length}).` };
+  const clientKey = b.clientKey === undefined || b.clientKey === null ? null : typeof b.clientKey === "string" && CLIENT_KEY_RE.test(b.clientKey) ? b.clientKey : undefined;
+  if (clientKey === undefined) return { ok: false, message: '"clientKey": 8 to 64 letters, digits, - or _.' };
+  return { ok: true, threadId, body, clientKey };
+}
+
+/** A new thread as asked for on the page: a title, and a first message or a main-chat message to make it from. */
+export function parseNewThread(b: Record<string, unknown>): { ok: true; title: string; body: string | null; fromMessage: number | null; note: string | null } | { ok: false; message: string } {
+  if (typeof b.title !== "string") return { ok: false, message: '"title" is the thread\'s title.' };
+  const title = keptText(b.title).replace(/\s+/g, " ");
+  const refused = threadTitleRefusal(title);
+  if (refused) return { ok: false, message: `${refused[0].toUpperCase()}${refused.slice(1)}.` };
+  const body = typeof b.body === "string" ? keptText(b.body) || null : null;
+  if (body && body.length > CHAT_LIMITS.body) return { ok: false, message: `A message is ${CHAT_LIMITS.body} characters at most.` };
+  const fromMessage = b.fromMessage === undefined || b.fromMessage === null ? null : typeof b.fromMessage === "number" && Number.isSafeInteger(b.fromMessage) && b.fromMessage > 0 ? b.fromMessage : -1;
+  if (fromMessage === -1) return { ok: false, message: '"fromMessage" is a main-chat message\'s number.' };
+  const note = typeof b.note === "string" ? keptText(b.note) || null : null;
+  if (note && note.length > CHAT_LIMITS.splitNote) return { ok: false, message: `A note is ${CHAT_LIMITS.splitNote} characters at most.` };
+  if (!body && !fromMessage) return { ok: false, message: "Say what the thread is about: its first message." };
+  return { ok: true, title, body, fromMessage, note };
+}
+
+// ─── The handlers ───────────────────────────────────────────────────────────
+
+const NO_STORE = { "cache-control": "no-store" };
+const json = (status: number, body: unknown) => NextResponse.json(body, { status, headers: NO_STORE });
+const fail = (status: number, message: string) => json(status, { error: message });
+
+export const NOT_ADMIN_CLOSE = "Only this server's admins close or reopen a thread. You can write in it; the chief closes it when the work is done.";
+
+/** A store's refusal or "not ready" in words; anything else is thrown on. */
+function refusal(e: unknown): NextResponse {
+  if (e instanceof ChatError) return fail(e.status, e.message);
+  if (e instanceof ChiefNotReady) return fail(503, e.message);
+  throw e;
+}
+
+export function chatApi(d: ChatApiDeps) {
+  const now = () => d.now?.() ?? new Date();
+  let closedAt = 0;
+
+  /** Close what's due at most once a minute, on a read (the sweep does it too, where it runs). */
+  const closeDue = async () => {
+    if (!d.store.closeDue || Date.now() - closedAt < 60_000) return;
+    closedAt = Date.now();
+    await d.store.closeDue().catch(() => []);
+  };
+
+  const detail = async (id: number, me: Viewer, seen: Map<number, Date>, t: Date): Promise<ThreadDetail | null> => {
+    const [f] = await d.store.threadsByIds([id]);
+    if (!f) return null;
+    const [stream, workers, numbers] = await Promise.all([d.store.stream(id, {}), d.store.workersOf(id), d.store.decisionsOfThread(id)]);
+    const [decisions, events, fromList] = await Promise.all([d.store.decisions(numbers), d.store.eventsOf(numbers), f.fromMessageId ? d.store.messagesByIds([f.fromMessageId]) : Promise.resolve([])]);
+    const views = await messageViews(d.store, [...fromList, ...stream.messages], me, t);
+    const from = f.fromMessageId ? (views.find((v) => v.id === f.fromMessageId) ?? null) : null;
+    const titles = new Map(decisions.map((x) => [x.number, x.title]));
+    const auto = autoCloseAt(closeFactsOf(f));
+    return {
+      ...threadSummary(f, seen, t),
+      summary: f.summary,
+      summaryAt: iso(f.summaryAt),
+      createdAt: f.createdAt.toISOString(),
+      createdBy: f.origin === "chief" ? "the chief" : f.createdByName,
+      closedHow: f.closedHow,
+      closedBy: f.closedByName,
+      autoCloseAt: iso(auto),
+      workers: workers.map((w) => ({ name: w.name, state: w.state, note: w.note, startedAt: w.startedAt.toISOString(), updatedAt: w.updatedAt.toISOString() })),
+      decisions: decisions.map((x) => decisionView(x, events, t)),
+      outcomes: events
+        .filter((e) => e.type === "outcome")
+        .map((e) => ({ number: e.number, title: titles.get(e.number) ?? "", outcome: e.outcome ?? "note", text: e.body ?? "", ref: e.ref, at: e.createdAt.toISOString() })),
+      from,
+      messages: views.filter((v) => !(f.fromMessageId && v.id === f.fromMessageId && v.threadId === null)),
+      hasMore: stream.hasMore,
+    };
+  };
+
+  return {
+    /** GET ?thread=<n>: the rail, the main chat's latest, the thread open (if any), the chief's state. */
+    async page(req: Request): Promise<NextResponse> {
+      const me = await d.who(req);
+      if (!me) return fail(401, "Sign in first.");
+      const t = now();
+      const meView = { name: me.name, admin: me.admin };
+      const threadId = threadParam(new URL(req.url).searchParams.get("thread"));
+      try {
+        await closeDue();
+        const [threads, seen, main, mainAt, closedThisWeek, waiting, delivery, chief] = await Promise.all([
+          d.store.listThreads(),
+          d.store.seenBy(me.subject),
+          d.store.stream(null, {}),
+          d.store.mainChangedAt(),
+          d.store.closedSince(7),
+          d.store.untoldCount(),
+          d.store.deliveryState(),
+          d.chief().catch(() => ({ name: null, status: null })),
+        ]);
+        const body: ChatData = {
+          ready: true,
+          now: t.toISOString(),
+          me: meView,
+          threads: threads.map((f) => threadSummary(f, seen, t)),
+          closedThisWeek,
+          main: {
+            messages: await messageViews(d.store, main.messages, me, t),
+            hasMore: main.hasMore,
+            unread: !!mainAt && changedSinceSeen(mainAt, seen.get(0) ?? null, null, t),
+          },
+          thread: threadId ? await detail(threadId, me, seen, t) : null,
+          chief: { ...chief, problem: chiefProblem(chief, delivery) },
+          delivery: { waiting, error: delivery.error },
+        };
+        return json(200, body);
+      } catch (e) {
+        if (e instanceof ChiefNotReady) return json(200, { ready: false, now: t.toISOString(), me: meView, message: e.message } satisfies ChatData);
+        throw e;
+      }
+    },
+
+    /** GET ?thread=<n>|main&before=<id>: an earlier page of a stream. */
+    async older(req: Request): Promise<NextResponse> {
+      const me = await d.who(req);
+      if (!me) return fail(401, "Sign in first.");
+      const q = new URL(req.url).searchParams;
+      const threadId = threadParam(q.get("thread"));
+      const before = Number(q.get("before"));
+      if (threadId === undefined || !Number.isSafeInteger(before) || before <= 0) return fail(400, "?thread=<n>|main&before=<message id>");
+      try {
+        const s = await d.store.stream(threadId, { before });
+        return json(200, { messages: await messageViews(d.store, s.messages, me, now()), hasMore: s.hasMore });
+      } catch (e) {
+        return refusal(e);
+      }
+    },
+
+    /** POST {thread, body, clientKey}: a person's message, kept; the chief is told by the sweep's line. */
+    async post(req: Request): Promise<NextResponse> {
+      const me = await d.who(req);
+      if (!me) return fail(401, "Sign in first.");
+      const j = await jsonOf(req);
+      if (!j.ok) return j.res;
+      const p = parsePost(j.body);
+      if (!p.ok) return fail(400, p.message);
+      try {
+        if ((await d.store.sentRecently(me.subject)) >= CHAT_LIMITS.perWindow) return fail(429, `${CHAT_LIMITS.perWindow} messages in ${CHAT_LIMITS.windowMs / 60_000} minutes is the most: wait a little.`);
+        const r = await d.store.postUserMessage({ threadId: p.threadId, body: p.body, clientKey: p.clientKey }, me);
+        if (!r.repeated) d.posted?.();
+        const [view] = await messageViews(d.store, [r.message], me, now());
+        return json(r.repeated ? 200 : 201, { message: view, reopened: r.reopened });
+      } catch (e) {
+        return refusal(e);
+      }
+    },
+
+    /** POST {thread}: this person looked at it now (0 or null: the main chat). */
+    async seen(req: Request): Promise<NextResponse> {
+      const me = await d.who(req);
+      if (!me) return fail(401, "Sign in first.");
+      const j = await jsonOf(req);
+      if (!j.ok) return j.res;
+      const threadId = threadParam(j.body.thread);
+      if (threadId === undefined) return fail(400, '"thread": a thread\'s number, or null for the main chat.');
+      try {
+        await d.store.markSeen(me.subject, threadId ?? 0);
+        return json(200, { ok: true });
+      } catch (e) {
+        return refusal(e);
+      }
+    },
+
+    /** GET ?q=: threads by their titles' words (and "where it stands"), closed ones too. */
+    async search(req: Request): Promise<NextResponse> {
+      const me = await d.who(req);
+      if (!me) return fail(401, "Sign in first.");
+      const q = (new URL(req.url).searchParams.get("q") ?? "").slice(0, 200);
+      try {
+        const [found, seen] = await Promise.all([d.store.searchThreads(q), d.store.seenBy(me.subject)]);
+        const t = now();
+        return json(200, { threads: found.map((f) => threadSummary(f, seen, t)) });
+      } catch (e) {
+        return refusal(e);
+      }
+    },
+
+    /** POST {title, body?, fromMessage?, note?}: a thread opened on the page (anyone), told to the chief by the line. */
+    async create(req: Request): Promise<NextResponse> {
+      const me = await d.who(req);
+      if (!me) return fail(401, "Sign in first.");
+      const j = await jsonOf(req);
+      if (!j.ok) return j.res;
+      const p = parseNewThread(j.body);
+      if (!p.ok) return fail(400, p.message);
+      try {
+        if ((await d.store.sentRecently(me.subject)) >= CHAT_LIMITS.perWindow) return fail(429, `${CHAT_LIMITS.perWindow} messages in ${CHAT_LIMITS.windowMs / 60_000} minutes is the most: wait a little.`);
+        const r = await d.store.openThread({ title: p.title, origin: "user", fromMessageId: p.fromMessage, firstBody: p.body, note: p.note, by: me });
+        d.posted?.();
+        return json(201, { thread: threadSummary(r.thread, null, now()) });
+      } catch (e) {
+        return refusal(e);
+      }
+    },
+
+    /**
+     * GET: "N staff · M advisors active" and who they are: the chief's sub-agents (never its screen) and the workers
+     * its threads report, one entry each. The chief's agents unknown (no chief, its session not found): counts null.
+     */
+    async team(req: Request): Promise<NextResponse> {
+      const me = await d.who(req);
+      if (!me) return fail(401, "Sign in first.");
+      const t = now();
+      const [source, workers] = await Promise.all([
+        d.team().catch((): TeamSource => ({ known: false, why: "The chief's agents couldn't be read." })),
+        d.store.teamWorkers().catch((e) => {
+          if (e instanceof ChiefNotReady) return [];
+          throw e;
+        }),
+      ]);
+      return json(200, { team: teamView(source, workers, t), now: t.toISOString() } satisfies TeamData);
+    },
+
+    /** GET: the tickets not done of the projects this person starred (theirs only), grouped; read only. */
+    async tickets(req: Request): Promise<NextResponse> {
+      const me = await d.who(req);
+      if (!me) return fail(401, "Sign in first.");
+      const t = now();
+      const s = await d.store.starredTickets(me.subject);
+      const projects = groupTickets(s.rows, s.links, t);
+      // a starred project with nothing open still shows, saying so
+      for (const p of s.projects) if (!projects.some((x) => x.slug === p.slug)) projects.push({ slug: p.slug, name: p.name || p.slug, inProgress: [], open: [], moreOpen: 0 });
+      return json(200, { starred: s.projects.length, projects, now: t.toISOString() } satisfies TicketsData);
+    },
+
+    /** PATCH {action: close|reopen}: an admin's only (403 otherwise, nothing changed). */
+    async patch(req: Request, idText: string): Promise<NextResponse> {
+      const me = await d.who(req);
+      if (!me) return fail(401, "Sign in first.");
+      if (!me.admin) return fail(403, NOT_ADMIN_CLOSE);
+      const id = threadParam(idText);
+      if (!id) return fail(404, "No such thread.");
+      const j = await jsonOf(req);
+      if (!j.ok) return j.res;
+      const action = j.body.action;
+      if (action !== "close" && action !== "reopen") return fail(400, '"action": close or reopen.');
+      try {
+        const changed = action === "close" ? await d.store.closeThread(id, "admin", me.name) : await d.store.reopenThread(id, me.name);
+        const [f] = await d.store.threadsByIds([id]);
+        return json(200, { changed, thread: f ? threadSummary(f, null, now()) : null });
+      } catch (e) {
+        return refusal(e);
+      }
+    },
+  };
+}
+
+export type ChatApi = ReturnType<typeof chatApi>;

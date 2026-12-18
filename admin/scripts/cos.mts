@@ -14,6 +14,20 @@
 //   … decide outcome <n> --kind pushed|deployed|sent|committed|started|closed|deleted|changed|done|failed|note
 //       --text "…" [--ref <commit, mail id…>] [--done|--failed]
 //   … decide withdraw <n> [--why "…"]
+//   (decide open --thread <T-n>: the decision belongs to that thread)
+//
+// The page's chat and threads (AGENTS.md "Chief of Staff page, step 2"): what people write there reaches you as one
+// fixed line in this terminal; read it here, each message with its author's standing (ADMIN: the owner's own channel;
+// MEMBER: a request that approves nothing), and answer here:
+//
+//   … chat unread [--peek]                  people's messages you haven't read (marked read, unless --peek)
+//   … chat read <M-n…> | --thread <T-n> | main [--last <n>]
+//   … chat post [--thread <T-n>] [--re <M-n…>] "…"   (or --text "…", - for stdin, --text-file <path>)
+//   … thread open --title "…" [--project <slug>] [--ticket <n>] [--summary "…"] [--from <M-n>]   prints T-n
+//   … thread post <T-n> "…" | thread summary <T-n> "…" | thread state <T-n> working|needs_you|done
+//   … thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
+//   … thread staff <T-n> --name "…" --state running|waiting|finished|failed [--note "…"] [--agent <sub-agent id>]
+//     (the agents the chief delegates to are "staff" on the page; `thread worker` is the same command, kept)
 //
 // The database is COS_DATABASE_URL, else DATABASE_URL in this folder's .env.local (read for that alone, never shown).
 
@@ -61,13 +75,39 @@ import {
   type OpenInput,
 } from "../src/lib/chief/store";
 import { sanitiseBody } from "../src/lib/peers/core";
+import { CHAT_LIMITS, isThreadState, isWorkerState, keptText, messageRef, parseRef, THREAD_LABEL, THREAD_STATES, threadRef, threadTitleRefusal, threadView, WORKER_STATES, elapsed } from "../src/lib/chief/chat-core";
+import { chiefPostRefusal, neutralLine, printMessages, type PrintedMessage } from "../src/lib/chief/chat-print";
+import {
+  attachDecision,
+  closeThread,
+  decisionsOfThread,
+  getThread,
+  listThreads,
+  markRead,
+  openThread,
+  postChiefMessage,
+  readByIds,
+  readStream,
+  reportWorker,
+  setSummary,
+  setThreadState,
+  unreadForChief,
+  workersOf,
+  type ReadMessage,
+} from "../src/lib/chief/chat-store";
 
 const USAGE = `usage: cos decide open --kind <${DECISION_KINDS.join("|")}> --title "…" [--context …] [--if-yes …] [--if-no …]
               [--checked …] [--not-checked …] [--risk …] [--waiting-on …] [--project <slug>] [--ticket <n>] [--subject …]
               [--option … repeated] [--key <action:target>]   (a value "-": stdin; --<field>-file <path>; --from <json file|->)
           | decide list [--open|--answered|--all] | decide show <n> | decide answers | decide ack <n…>
           | decide outcome <n> --kind <${OUTCOME_KINDS.join("|")}> --text "…" [--ref …] [--done|--failed]
-          | decide withdraw <n> [--why "…"]`;
+          | decide withdraw <n> [--why "…"]          (decide open --thread <T-n>: in that thread)
+          | chat unread [--peek] | chat read <M-n…> | chat read --thread <T-n> | chat read main [--last <n>]
+          | chat post [--thread <T-n>] [--re <M-n…>] "…"   (or --text "…", - for stdin, --text-file <path>)
+          | thread open --title "…" [--project <slug>] [--ticket <n>] [--summary "…"] [--from <M-n>]
+          | thread post <T-n> "…" | thread summary <T-n> "…" | thread state <T-n> <${THREAD_STATES.join("|")}>
+          | thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
+          | thread staff <T-n> --name "…" --state <${WORKER_STATES.join("|")}> [--note "…"] [--agent <its id>]`;
 
 class Usage extends Error {}
 
@@ -259,18 +299,33 @@ async function run(db: Db, argv: string[]): Promise<void> {
       done: { type: "boolean" },
       failed: { type: "boolean" },
       why: { type: "string" },
+      thread: { type: "string" },
+      re: { type: "string", multiple: true },
+      peek: { type: "boolean" },
+      last: { type: "string" },
+      summary: { type: "string" },
+      name: { type: "string" },
+      state: { type: "string" },
+      note: { type: "string" },
+      agent: { type: "string" },
     },
   });
   const [group, command, ...rest] = positionals;
   const cli = process.env.COS_CLI || COS_CLI;
+  if (group === "chat") return chat(db, command, rest, values, cli);
+  if (group === "thread") return thread(db, command, rest, values, cli);
   if (group !== "decide") throw new Usage(USAGE);
   const by = `cli:${os.userInfo().username}${terminal() ? `@${terminal()}` : ""}`;
 
   if (command === "open") {
     const input = await openInput(values);
+    const threadId = typeof values.thread === "string" ? parseRef(values.thread, "T") : null;
+    if (typeof values.thread === "string" && !threadId) throw new Usage("--thread is a thread's number: T-4");
+    if (threadId && !(await getThread(db, threadId))) throw new ChiefError(`Not opened: there's no thread T-${threadId}.`);
     const r = await openDecision(db, { ...input, askedBy: by });
-    if (r.kind === "opened") console.log(`Opened D-${r.decision.number}: ${r.decision.title}\nIt waits on the Chief of Staff page; you're told in this terminal when it's answered.`);
-    else if (r.kind === "merged") console.log(`Merged into D-${r.decision.number} (asked ${r.decision.timesAsked} times now): the same decision, its wording updated, its number kept.`);
+    const inThread = threadId && r.kind !== "answered" ? (await attachDecision(db, r.decision.number, threadId, r.decision.title), ` in thread T-${threadId}`) : "";
+    if (r.kind === "opened") console.log(`Opened D-${r.decision.number}${inThread}: ${r.decision.title}\nIt waits on the Chief of Staff page; you're told in this terminal when it's answered.`);
+    else if (r.kind === "merged") console.log(`Merged into D-${r.decision.number}${inThread} (asked ${r.decision.timesAsked} times now): the same decision, its wording updated, its number kept.`);
     else {
       console.log(`Not opened: D-${r.decision.number}, the same decision, was answered already (${r.decision.answerOption} by ${oneLine(r.decision.answeredByName ?? "someone")}, ${at(r.decision.answeredAt)}).`);
       console.log(`Read it: ${cli} decide show ${r.decision.number}. Record what came of it (${cli} decide outcome ${r.decision.number} … --done|--failed) or withdraw it before asking again.`);
@@ -370,6 +425,189 @@ async function run(db: Db, argv: string[]): Promise<void> {
     return;
   }
 
+  throw new Usage(USAGE);
+}
+
+// ─── The page's chat and threads ────────────────────────────────────────────
+
+type Values = Record<string, string | string[] | boolean | undefined>;
+
+/** The text of a post: --text-file, --text (- for stdin), or what follows the command (- for stdin). */
+async function textOf(values: Values, rest: string[], what: string): Promise<string> {
+  if (typeof values["text-file"] === "string") return readFileSync(values["text-file"], "utf8");
+  if (values.text === "-" || (values.text === undefined && rest.length === 1 && rest[0] === "-")) return stdinText();
+  if (typeof values.text === "string") return values.text;
+  if (rest.length) return rest.join(" ");
+  throw new Usage(`${what}: "…", --text "…", - for stdin, or --text-file <path>`);
+}
+
+const tRef = (s: string | undefined, what = "a thread's number: T-4") => {
+  const n = parseRef(s, "T");
+  if (!n) throw new Usage(what);
+  return n;
+};
+
+const printed = (m: ReadMessage): PrintedMessage => ({
+  id: m.id,
+  threadId: m.threadId,
+  threadTitle: m.threadTitle,
+  author: m.author,
+  kind: m.kind,
+  body: m.body,
+  byName: m.byName,
+  standing: m.standing,
+  standingNote: m.standingNote,
+  createdAt: m.createdAt,
+  ref: m.ref,
+  refThreadId: m.refThreadId,
+});
+
+/** Print messages and mark people's among them read (unless peeking). */
+async function show(db: Db, list: ReadMessage[], cli: string, peek: boolean, none?: string) {
+  console.log(printMessages(list.map(printed), cli, none));
+  const people = list.filter((m) => m.author === "user" && !m.readAt).map((m) => m.id);
+  if (!peek && people.length) await markRead(db, people);
+}
+
+async function post(db: Db, threadId: number | null, values: Values, rest: string[]) {
+  // (one argument: `--re M-1 M-2 "…"` would post "M-2 …" as the text)
+  if (rest.length > 1)
+    throw new Usage(`chat post takes its text as one argument, in quotes${/^M-\d+$/i.test(rest[0]) ? `; --re takes one value each: --re M-1,M-2 or --re M-1 --re M-2` : ""}`);
+  const text = keptText(await textOf(values, rest, "chat post"));
+  const refused = chiefPostRefusal(text);
+  if (refused) throw new ChiefError(`Not posted: ${refused}.`);
+  const re = (Array.isArray(values.re) ? values.re : [])
+    .flatMap((x) => x.split(/[\s,]+/))
+    .filter(Boolean)
+    .map((x) => {
+      const n = parseRef(x, "M");
+      if (!n) throw new Usage("--re names messages: M-12 (repeated, or M-12,M-14)");
+      return n;
+    });
+  const r = await postChiefMessage(db, { threadId, body: text, re });
+  console.log(
+    `Posted ${messageRef(r.message.id)} in ${threadId === null ? "the main chat" : threadRef(threadId)}${r.answered.length ? `; it answers ${r.answered.map(messageRef).join(", ")}` : ""}.`,
+  );
+}
+
+async function chat(db: Db, command: string | undefined, rest: string[], values: Values, cli: string): Promise<void> {
+  if (command === "unread") return show(db, await unreadForChief(db), cli, !!values.peek);
+  if (command === "read") {
+    const last = values.last ? Number(values.last) : 30;
+    if (!Number.isSafeInteger(last) || last <= 0 || last > 200) throw new Usage("--last: 1 to 200");
+    if (typeof values.thread === "string") return show(db, await readStream(db, tRef(values.thread), last), cli, !!values.peek, "Nothing in that thread yet.");
+    if (rest[0] === "main") return show(db, await readStream(db, null, last), cli, !!values.peek, "Nothing in the main chat yet.");
+    if (!rest.length) throw new Usage("chat read <M-n…> | chat read --thread <T-n> | chat read main");
+    const wanted = rest.map((x) => {
+      const n = parseRef(x, "M");
+      if (!n) throw new Usage("chat read takes messages' numbers: M-12");
+      return n;
+    });
+    return show(db, await readByIds(db, wanted), cli, !!values.peek, "No such message.");
+  }
+  if (command === "post") {
+    const threadId = typeof values.thread === "string" ? tRef(values.thread) : null;
+    return post(db, threadId, values, rest);
+  }
+  throw new Usage(USAGE);
+}
+
+async function thread(db: Db, command: string | undefined, rest: string[], values: Values, cli: string): Promise<void> {
+  if (command === "open") {
+    const title = keptText(String(values.title ?? ""));
+    const refused = threadTitleRefusal(title);
+    if (refused) throw new ChiefError(`Not opened: ${refused}.`);
+    const project = typeof values.project === "string" ? values.project : null;
+    if (project && !PROJECT_RE.test(project)) throw new Usage("--project is a project's folder name");
+    const ticket = typeof values.ticket === "string" ? Number(values.ticket.replace(/^#/, "")) : null;
+    if (ticket !== null && (!Number.isSafeInteger(ticket) || ticket <= 0)) throw new Usage("--ticket is a ticket's number");
+    const summary = typeof values.summary === "string" ? keptText(values.summary === "-" ? await stdinText() : values.summary) : null;
+    if (summary && summary.length > CHAT_LIMITS.summary) throw new ChiefError(`--summary is ${CHAT_LIMITS.summary} characters at most`);
+    const fromMessageId = typeof values.from === "string" ? parseRef(values.from, "M") : null;
+    if (typeof values.from === "string" && !fromMessageId) throw new Usage("--from names a main-chat message: M-12");
+    const r = await openThread(db, { title, origin: "chief", project, ticket, summary, fromMessageId });
+    console.log(`Opened ${threadRef(r.thread.id)}: ${r.thread.title}`);
+    if (fromMessageId) console.log(`A card in the main chat points to it, answering ${messageRef(fromMessageId)}.`);
+    console.log(`Keep "where it stands" current (${cli} thread summary ${threadRef(r.thread.id)} "…"), report its staff (thread staff), ask with decide open --thread ${threadRef(r.thread.id)}.`);
+    return;
+  }
+  if (command === "post") return post(db, tRef(rest[0]), values, rest.slice(1));
+  if (command === "summary") {
+    const id = tRef(rest[0]);
+    const text = keptText(await textOf(values, rest.slice(1), "thread summary <T-n>"));
+    if (text.length > CHAT_LIMITS.summary) throw new ChiefError(`"Where it stands" is ${CHAT_LIMITS.summary} characters at most`);
+    const refused = text ? chiefPostRefusal(text) : null;
+    if (refused) throw new ChiefError(`Not set: ${refused}.`);
+    await setSummary(db, id, text);
+    console.log(`${threadRef(id)}: where it stands, replaced.`);
+    return;
+  }
+  if (command === "state") {
+    const id = tRef(rest[0]);
+    const state = rest[1] ?? (typeof values.state === "string" ? values.state : "");
+    if (!isThreadState(state)) throw new Usage(`thread state <T-n> ${THREAD_STATES.join("|")}`);
+    const t = await setThreadState(db, id, state);
+    console.log(`${threadRef(id)} is ${THREAD_LABEL[threadView(t)]}${threadView(t) !== state ? ` (a decision of its waits: it shows as needing you until it's answered)` : ""}.`);
+    return;
+  }
+  if (command === "close") {
+    const id = tRef(rest[0]);
+    const why = typeof values.why === "string" ? keptText(values.why) : null;
+    console.log((await closeThread(db, id, "chief", "the chief", why)) ? `${threadRef(id)} closed.` : `${threadRef(id)} was closed already.`);
+    return;
+  }
+  if (command === "list") {
+    const list = (await listThreads(db, { recentDays: values.all ? 3650 : 3, recentLimit: values.all ? 500 : 30 })).sort((a, b) => b.lastChangeAt.getTime() - a.lastChangeAt.getTime());
+    if (!list.length) return void console.log("No threads.");
+    for (const t of list) {
+      const v = threadView(t);
+      console.log(
+        [
+          threadRef(t.id).padEnd(6),
+          THREAD_LABEL[v].padEnd(9),
+          `"${neutralLine(t.title, 70)}"`,
+          t.project ? `· ${t.project}${t.ticket ? ` #${t.ticket}` : ""}` : t.ticket ? `· #${t.ticket}` : "",
+          t.waitingDecisions ? `· ${t.waitingDecisions} decision(s) waiting` : "",
+          t.liveWorkers ? `· ${t.liveWorkers} staff at work` : "",
+          t.unanswered ? `· ${t.unanswered} message(s) unanswered` : "",
+          `· changed ${elapsed(t.lastChangeAt) === "just now" ? "just now" : `${elapsed(t.lastChangeAt)} ago`}`,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+    }
+    return;
+  }
+  if (command === "show") {
+    const id = tRef(rest[0]);
+    const t = await getThread(db, id);
+    if (!t) throw new ChiefError(`No thread T-${id}.`);
+    console.log(`${threadRef(t.id)} "${neutralLine(t.title, 120)}" · ${THREAD_LABEL[threadView(t)]}${t.project ? ` · ${t.project}` : ""}${t.ticket ? ` #${t.ticket}` : ""}`);
+    console.log(`opened ${at(t.createdAt)} by ${t.origin === "chief" ? "you" : neutralLine(t.createdByName ?? "someone", 40)}${t.fromMessageId ? ` from ${messageRef(t.fromMessageId)}` : ""}${t.closedAt ? ` · closed ${at(t.closedAt)} (${t.closedHow}${t.closedByName ? `, ${neutralLine(t.closedByName, 40)}` : ""})` : ""}`);
+    console.log(t.summary ? `where it stands (${at(t.summaryAt ?? t.createdAt)}):\n${t.summary.split("\n").map((l) => `  ${l}`).join("\n")}` : "where it stands: not said yet");
+    const numbers = await decisionsOfThread(db, id);
+    for (const n of numbers) {
+      const d = await getDecision(db, n);
+      if (d) console.log(`decision D-${d.number} ${stateOf(d)} [${KIND_LABEL[d.kind]}] ${d.title}${d.answerOption ? ` · ${d.answerOption} by ${oneLine(d.answeredByName ?? "someone")}` : ""}`);
+    }
+    for (const w of await workersOf(db, id)) console.log(`staff ${w.name}: ${w.state}${w.note ? ` · ${w.note}` : ""} (since ${at(w.startedAt)}, updated ${at(w.updatedAt)})`);
+    console.log(`${t.messages} message(s), ${t.unanswered} of people's unanswered. Read them: ${cli} chat read --thread ${threadRef(id)}`);
+    return;
+  }
+  if (command === "staff" || command === "worker") {
+    const id = tRef(rest[0]);
+    const name = keptText(String(values.name ?? "")).replace(/\s+/g, " ");
+    if (!name || name.length > CHAT_LIMITS.workerName) throw new Usage(`--name: the staffer's name, 1 to ${CHAT_LIMITS.workerName} characters`);
+    const state = String(values.state ?? "");
+    if (!isWorkerState(state)) throw new Usage(`--state: ${WORKER_STATES.join(", ")}`);
+    const note = typeof values.note === "string" ? keptText(values.note).replace(/\s+/g, " ") : undefined;
+    if (note && note.length > CHAT_LIMITS.workerNote) throw new ChiefError(`--note is ${CHAT_LIMITS.workerNote} characters at most`);
+    // (--agent: the sub-agent it is, the id the Agent tool gave; the page's team then counts it once, with its thread)
+    const agentId = typeof values.agent === "string" ? values.agent.trim() : undefined;
+    const w = await reportWorker(db, id, { name, state, note, agentId });
+    console.log(`${threadRef(id)}: staff ${w.name} is ${w.state}${w.note ? ` · ${w.note}` : ""}${w.agentId ? ` (agent ${w.agentId})` : ""}.`);
+    return;
+  }
   throw new Usage(USAGE);
 }
 

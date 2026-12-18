@@ -248,7 +248,7 @@
 /* the answer: buttons, then the comment; sticky at the foot of the screen on a phone */
 /* on a phone the last thing in the card, so it stays at the foot of the screen all the way down */
 .chf-answer {
-  @apply sticky bottom-0 z-10 order-last -mx-4 border-t bg-background/95 px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur lg:static lg:order-none lg:mx-0 lg:border-t-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none;
+  @apply sticky bottom-(--chf-bar-h) z-10 order-last -mx-4 border-t bg-background/95 px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur lg:static lg:order-none lg:mx-0 lg:border-t-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none;
 }
 
 .chf-actions {

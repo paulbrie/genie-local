@@ -86,6 +86,8 @@ export type Decision = {
   closedAt: Date | null;
   withdrawnWhy: string | null;
   updatedAt: Date;
+  /** the thread it belongs to (migration 0047; null before it, or none) */
+  threadId: number | null;
 };
 
 type DecisionRow = {
@@ -119,10 +121,12 @@ type DecisionRow = {
   closed_at: Date | null;
   withdrawn_why: string | null;
   updated_at: Date;
+  thread_id?: number | string | null;
 };
 
+// thread_id (0047) through to_jsonb: null on a database before it, so this build runs on either
 const D_COLUMNS = sql.raw(
-  "d.id, d.dedupe_key, d.kind, d.title, d.context, d.if_yes, d.if_no, d.checked, d.not_checked, d.risk, d.waiting_on, d.project, d.ticket, d.subject, d.options, d.state, d.snoozed_until, d.asked_at, d.last_asked_at, d.times_asked, d.asked_by, d.answer_option, d.answer_comment, d.answered_by_user_id, d.answered_by_name, d.answered_by_subject, d.answered_at, d.closed_at, d.withdrawn_why, d.updated_at",
+  "d.id, d.dedupe_key, d.kind, d.title, d.context, d.if_yes, d.if_no, d.checked, d.not_checked, d.risk, d.waiting_on, d.project, d.ticket, d.subject, d.options, d.state, d.snoozed_until, d.asked_at, d.last_asked_at, d.times_asked, d.asked_by, d.answer_option, d.answer_comment, d.answered_by_user_id, d.answered_by_name, d.answered_by_subject, d.answered_at, d.closed_at, d.withdrawn_why, d.updated_at, (to_jsonb(d)->>'thread_id')::int as thread_id",
 );
 
 const decisionOf = (r: DecisionRow): Decision => ({
@@ -156,6 +160,7 @@ const decisionOf = (r: DecisionRow): Decision => ({
   closedAt: date(r.closed_at),
   withdrawnWhy: r.withdrawn_why,
   updatedAt: date(r.updated_at)!,
+  threadId: r.thread_id === null || r.thread_id === undefined ? null : Number(r.thread_id),
 });
 
 /** What the chief gives when it asks (checked by the caller: core's titleRefusal, checkOptions, the limits). */

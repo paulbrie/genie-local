@@ -24,8 +24,10 @@ import { BASE_PATH } from "@/lib/config";
 import type { ProjectNavItem } from "@/lib/dashboard-metrics";
 import { navShown, SIDEBAR_ICON, sidebarWidth, sideGlyph, VSCODE_NAV } from "@/lib/desktop";
 import { sidebarProjects } from "@/lib/project-stars-core";
+import { tabCount } from "@/lib/title-badge";
 import { useIsMobile } from "@/lib/use-is-mobile";
 import { useNavBadges } from "@/lib/use-nav-badges";
+import { useTitleBadge } from "@/lib/use-title-badge";
 import { desk, liveWin, loadDesk, raisePath } from "@/store/desktop";
 import { memoryOf, projectMemory } from "@/store/project-memory";
 import { hydrateRecentBoards, recentBoards, refreshBoards } from "@/store/recent-boards";
@@ -93,7 +95,9 @@ export function AppSidebar() {
   // (what this browser chose)
   useEffect(() => loadDesk(NAV_HREFS), []);
   const size = sidebarSize ?? SIDEBAR_ICON.default;
-  const { dockerStats, liveRuns, terms, badgeOf, navAllowed } = useNavBadges(pathname);
+  const { dockerStats, liveRuns, terms, badgeOf, navAllowed, chief } = useNavBadges(pathname);
+  // the browser tab's count while one is in another tab: for whoever has the Chief of Staff in their sidebar
+  useTitleBadge(tabCount({ ...chief, shown: navShown(hiddenNav, "/chief") && navAllowed("/chief") }));
   // the items it shows, a group's children too (a group with none left is a plain item); an admin-only one only once
   // the server says this viewer is an admin (navAllowed)
   const nav = useMemo(

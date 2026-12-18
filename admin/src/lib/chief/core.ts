@@ -27,7 +27,7 @@ export const KIND_LABEL: Record<DecisionKind, string> = {
   delete: "delete",
   server_setting: "server setting",
   spend: "spend",
-  start_worker: "start worker",
+  start_worker: "start staff",
   close_ticket: "close ticket",
   other: "other",
 };
@@ -366,4 +366,28 @@ export function answerLine(told: readonly Told[], cli = COS_CLI): string {
   const who = names.length <= 3 ? names.map((n) => `"${n}"`).join(" and ") : `${names.slice(0, 3).map((n) => `"${n}"`).join(", ")} and others`;
   const whose = names.length === 1 ? "an admin of this server" : "admins of this server";
   return `${count === 1 ? "Decision" : "Decisions"} ${parts.join(" and ")} by ${who} (${whose}, on the Chief of Staff page). Read ${count === 1 ? "it" : "them"} with: ${cli} decide answers`;
+}
+
+/** The decision queue's sections below "Waiting for an answer", each folded or not. */
+export type QueueSection = "later" | "withChief" | "closed";
+
+/**
+ * Whether a queue section starts folded, before the person chose: "Closed lately" always, the others when they hold more
+ * than 3. Said once per section when it first has something (the page keeps it), so a read that changes the count never
+ * folds or unfolds it; the person's choice, once made, is kept in their browser.
+ */
+export function foldedByDefault(section: QueueSection, count: number): boolean {
+  return section === "closed" || count > 3;
+}
+
+/** The folds as kept in the browser: only the sections and booleans it knows. */
+export function parseFolds(text: string | null): Partial<Record<QueueSection, boolean>> {
+  try {
+    const v = JSON.parse(text ?? "{}") as Record<string, unknown>;
+    const out: Partial<Record<QueueSection, boolean>> = {};
+    for (const k of ["later", "withChief", "closed"] as const) if (typeof v?.[k] === "boolean") out[k] = v[k] as boolean;
+    return out;
+  } catch {
+    return {};
+  }
 }

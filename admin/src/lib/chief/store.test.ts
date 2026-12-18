@@ -205,7 +205,7 @@ describe("chief decisions' database", { skip: !URL && "no CHIEF_TEST_DATABASE_UR
     await askAbout(db, e.number, "QUESTION-WORDS", MARA);
 
     // no chief: nothing typed, the reason kept for the page, still untold
-    assert.deepEqual(await delivery().sweep(), { told: [], waiting: "no Chief of Staff terminal" });
+    assert.deepEqual(await delivery().sweep(), { told: [], chat: [], waiting: "no Chief of Staff terminal" });
     assert.equal((await deliveryState(db)).error, "no Chief of Staff terminal");
     assert.equal((await untold(db)).length, 2);
     // at a prompt (typeBrief refuses): the same
@@ -225,7 +225,7 @@ describe("chief decisions' database", { skip: !URL && "no CHIEF_TEST_DATABASE_UR
     // another answer within 20 s waits for the next line; then goes
     const { decision: f } = await openDecision(db, ask("close_ticket", "Close acccess #951, the invite page typo, as done"));
     await answerDecision(db, f.number, { option: "Yes" }, PAUL);
-    assert.deepEqual(await delivery().sweep(), { told: [], waiting: "spaced" });
+    assert.deepEqual(await delivery().sweep(), { told: [], chat: [], waiting: "spaced" });
     await q("update chief_delivery set nudged_at = now() - interval '21 seconds'");
     assert.deepEqual((await delivery().sweep()).told, [f.number]);
     assert.equal(typed.length, 2);

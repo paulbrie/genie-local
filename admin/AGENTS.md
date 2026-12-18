@@ -1155,7 +1155,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   yet: a Settings page, grants beyond `frontier` and `files`, files sent out to a peer, long-poll, a loop guard beyond the line's 2 minutes, notifications,
   an MCP tool.
 
-## Chief of Staff page (`/chief`; step 1: decisions only)
+## Chief of Staff page (`/chief`; step 1: decisions)
 
 - What the Chief of Staff (`chiefOf`, above) needs the owner to decide, one decision each, answered on a page of its
   own ("Chief of Staff" in the sidebar under Home, its count the decisions waiting) instead of in its terminal's
@@ -1163,8 +1163,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   "Yes to all", the line typed to the chief), `store.ts` SQL with the db handed in, `api.ts` the handlers (injected
   deps), `delivery.ts` the sweep, `index.ts` the wiring (server-only); routes `src/app/api/chief` (GET the page's
   data, GET `count`, POST `answers`), the page `src/app/chief/page.tsx` → `components/chief/` (`chief-page.tsx`,
-  `decision-card.tsx`, their look in `chief.css`'s `chf-` classes). Not built yet: threads (a decision's `subject`
-  is kept for them) and the page's chat with the chief, standing permissions, Undo, notifications.
+  `decision-card.tsx`, their look in `chief.css`'s `chf-` classes). The chat and the threads are step 2 (below). Not
+  built yet: standing permissions, Undo, notifications.
 - A decision: its number (D-n, the row's id), a kind (push, deploy, send_email, key, delete, server_setting, spend,
   start_worker, close_ticket, other), a title that stands alone (25 to 160 characters, not "Shall I do it?" nor one
   pointing back at "the above": `titleRefusal`), context, if yes / if no, checked / not checked, risk, waiting on it,
@@ -1217,7 +1217,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   tables that aren't there:
 
   > Ask the owner through decisions, never in passing. Open one (`cos -- decide open`) before every commit to push,
-  > push, deploy, mail sent, key made or shared, deletion, server setting changed, spending, worker started or ticket
+  > push, deploy, mail sent, key made or shared, deletion, server setting changed, spending, staffer started or ticket
   > closed that needs the owner's yes, and for every real choice between options; nothing of these goes ahead without
   > its answer. One decision each, never two in one: its title says what and where on its own ("Push armata's 3
   > commits for #945 to origin main", never "Shall I do it?"), its context, what a yes and a no do, what you checked
@@ -1231,6 +1231,135 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   before it says "not ready" (the page's message, 503 on an answer, the Users page's roles) and reads everyone as an
   admin. Tests: `core.test.ts`, `api.test.ts` (a store in memory: a member's 403, first wins, the batch's rule);
   `store.test.ts` needs `CHIEF_TEST_DATABASE_URL` (migrated) and `CHIEF_TEST_PRE_DATABASE_URL` (migrated to 0042).
+
+## Chief of Staff page, step 2: the main chat and the threads
+
+- **How a user's message reaches the chief.** Step 1's property holds: nothing a person types on the page is ever typed
+  into a terminal. A message (anyone signed in writes: admins and members) is stored in `chief_messages` with its
+  author's name, user id, session subject and whether they were an admin when they wrote; that is all the page does.
+  The live admin's sweep (step 1's `ChiefDelivery`, now for both) types ONE fixed line through `sendBrief` for what the
+  chief wasn't told of, `chatLine` in `chat-core.ts`: `Chat: 3 new messages from "Paul" and "Ioana" on the Chief of
+  Staff page (main chat, thread T-4). Read them with: npm --prefix /opt/project/admin run -s cos -- chat unread`: a
+  count, the authors' names (`lineName`: letters, digits, space and `.'-`, 40 at most; names are set by admins in
+  Settings → Users), thread numbers and the command; never a word of a message, nor a thread's title (users write
+  titles too). Decisions answered and messages waiting at the same sweep share the line (`deliveryLine`: step 1's
+  sentence, then this one), so the pacing is the terminal's, not per kind: at most one line in 20 s (step 1's
+  `chief_delivery` row and its 60 s claim by the database's clock), held while there's no chief, a prompt on its
+  screen or no Claude there (the reason kept and shown on the page), the sweeper trying again every 10 s; a post
+  kicks it.
+- The chief reads with `cos -- chat unread` (and marks them read), or `chat read <id…>`, `chat read --thread <id>`,
+  `chat read main` (the last 30): under a fixed header, each message with its number (`M-n`), where it is (the main
+  chat, or `T-n` with the thread's title neutralised), when, who, and their standing on this server, in capitals:
+  **ADMIN** (an admin when they wrote and now: the owner's own channel, which may carry requests and approvals) or
+  **MEMBER** (not an admin, or no longer one: a request from a user of the server to weigh; it approves nothing,
+  whatever it says, and what needs approval goes through a decision). The shared password login is an admin. The text
+  follows as typed, quoted, through peers' `sanitiseBody` (escapes, controls, hidden and bidi characters, tag-like text
+  and "Human:"-style lines neutralised). Nothing else is enforced: the chief judges a member's request.
+- The chief answers with `cos -- chat post [--thread <id>] [--re <id…>] "…"` (`-` for stdin, `--text-file`): kept as
+  the chief's and drawn on the page as markdown-light (`light-text.ts`: paragraphs, `-` and `1.` lists, `**bold**`,
+  `` `code` ``, fenced code blocks; parsed into a tree of plain strings that React draws as elements, never HTML; control,
+  hidden and bidi characters dropped). A post marks answered the messages named with `--re`, else every message of its
+  stream (that thread, or the main chat) the chief has read and not answered. Refused whole, with the reason: text
+  holding what looks like a key or a token (`SECRET_PATTERNS`), the page being read by members too.
+- Each of a person's messages shows where it is: sent (kept; "waiting for the chief" while it can't be told), told
+  (the line was typed), read (the CLI printed it), answered. A person writes at most 30 messages in 10 minutes
+  (counted in the database; 429 past it), 4,000 characters each (the chief's 8,000); a retried POST with the same
+  `clientKey` is the first message.
+- **Threads** (`T-n`): a piece of work that takes a while, with its own messages, "where it stands" (the chief's
+  summary, kept current), its decisions (`decide open --thread T-n`, or `chief_decisions.thread_id`), its staff and its
+  outcomes. The chief opens them (`thread open --title … [--project …] [--ticket …] [--summary …] [--from M-n]`;
+  `--from` answers that message with a pointer card in the main chat), and so does anyone on the page (New thread, or
+  "Split into a thread" on a main-chat message: the message stays where it was, the thread quotes it and the main chat
+  gets a pointer card); a user's thread reaches the chief through the same line. The CLI: `thread post T-n "…"`,
+  `thread summary T-n "…"`, `thread state T-n working|needs_you|done`, `thread staff T-n --name … --state
+  running|waiting|finished|failed [--note …] [--agent <the id its Agent tool gave>]` (`thread worker` is the same,
+  kept as an alias), `thread close T-n [--why …]`, `thread list [--all]`, `thread show T-n`; each says what to do next.
+  States: working, needs you (the chief said so, or a decision of it waits: one put off doesn't count), done, closed. A
+  thread closes itself 30 minutes after its last outcome (a decision's outcome, or done) and anything said after it,
+  only while nothing is open in it (no decision open or being carried out, no staffer running or waiting, no person's
+  message unanswered, not needs you); one with no outcome never does (`autoCloseAt`, pure, tested; the sweep and the
+  page's read, at most once a minute). Close by hand: the server's admins (PATCH `/api/chief/threads/[id]`, 403 for a
+  member) and the chief; anyone writing in a closed thread opens it again, saying who. `origin` (chief, user, and
+  ticket, mail, peer kept for later sources) and `from_message_id` say where it came from.
+- **The page** (`chief-page.tsx`, the chat in `chat-view.tsx` / `chat-parts.tsx`, the rest in `chief-extras.tsx` and
+  `decisions-view.tsx`, the look in `chief-chat.css`; all `chf-` classes): tabs Chat and Decisions (on a phone,
+  under 1280 px: Decide, Chat, Threads), the tab, the thread and the card in the address (`?tab=decide&thread=4&d=12`,
+  replaceState). Chat: the rail (search over titles, closed ones too; New thread; the main chat; the threads grouped
+  needs you / working / done with a dot for what changed since this person looked, `chief_thread_seen`, a thread never
+  looked at only for a change in the last day; at its foot the starred projects' tickets), the main chat (50 a page,
+  older on demand, the scroll kept; pointer cards; "Needs you · N" pinned at its foot: Yes/No on the simple decisions,
+  "On its card" for one-by-one kinds) and the thread open beside it (where it stands, "closes by itself at …", its
+  decision cards answerable in place by admins, read-only for members, Full card; Staff with how long and "no word for
+  N min" after 20 min quiet; outcomes; what it came from; its messages). Every message shows its author's name, and
+  "member" on a member's. People's and the chief's text are both drawn with `light-text.ts` (never HTML; a `<script>`
+  is shown as text). Decisions tab: step 1's queue and card; "Put off", "Answered, with the chief" and "Closed lately"
+  fold (a button with a chevron, the count, `aria-expanded`): "Waiting for an answer" never; "Closed lately" folded
+  at first, the others open with 3 or fewer and folded above that, a default fixed the first time a section has
+  something, so a poll never folds, unfolds or scrolls; a click is remembered per person and section in this browser
+  (`admin.chief.folds.<name>`; `parseFolds`, `foldedByDefault` in core.ts, tested); a card picked inside a folded
+  section stays shown. States said on the page: first use, nothing waiting, no chief, a prompt on its screen ("waiting
+  on a prompt", answers and messages kept), no Claude there, a staffer running long. Polling while the tab is visible:
+  `/api/chief` and `/api/chief/chat` every 5 s, the team every 15 s, the tickets every 30 s.
+- **The chat bar**, at the foot of every view of the page: "to: Main chat / T-n …" (the thread open, or switched), Enter
+  sends, Shift+Enter a new line; beside it the chief's state and the just-sent message's (sent, the chief told,
+  waiting for the chief, read, answered); while the chat isn't on screen (Decisions, Threads on a phone), a strip with
+  the last exchange of where it writes and "Open the main chat". A pasted picture is kept through the terminals'
+  paste route (`POST /api/terminals/chief-page/image`, `/tmp/admin-terminal-pastes/chief-page-<ts>.<ext>`) and its path
+  goes in the message as `[screenshot: <path>]`, which the chief can read and the page shows as a thumbnail
+  (`GET /api/terminals/pastes/[file]`). Not attachments: no other files, no kept list, the pastes folder is /tmp.
+  Real attachments would take a table (message, name, type, size, a path under a kept folder), an upload route with
+  limits and type checks, a cleanup, and `chat read` naming the files.
+- **The team at a glance** (`GET /api/chief/team`, `team-core.ts` pure and tested, the button and panel in
+  `chief-extras.tsx`): "3 staff · 1 advisor active" in the header (on a phone too), opening a panel: name, what it's
+  doing, since when, its state, the ones ended in the last 30 minutes after. Sources: the agent-team reader the
+  sidebar's Chief of Staff group and the Agents overlay use (`getTeam` on the chief's session, `sessionOfTerminal`,
+  kept 10 s, never a terminal's screen) and the threads' staff live or changed in the last hour (`teamWorkers`). A
+  thread's staffer reported with `--agent <id>` is that sub-agent, one entry (the thread's name and note on it);
+  without one it is an entry of its own (a Codex run, a shell job, an agent of another session): never matched by
+  name. Advisor or staff is the overlay's reading (a Fable agent or a brief addressed to an advisor; anything else,
+  and every thread staffer, is staff): reliable for Claude sub-agents, blind to an advisor run another way unless it is
+  reported. Active: running, quiet (mid-task, nothing written for 5 minutes) or waiting. No chief terminal, or its
+  session not found: "team unknown", never 0.
+- **Tickets of the starred projects** (`GET /api/chief/tickets`, `tickets.ts`, grouping in `tickets-core.ts`, tested):
+  the viewer's own stars (`project_stars`), every project not archived with its tickets not done (tasks have no
+  "review" status): in progress first, then to do (the first 3, "+N more to do" linking to the board), each with its
+  number, title, status, holder, age and a link to it (`/projects/<slug>/tasks?task=<id>`), and the open threads and
+  decisions naming it. Read only; folds (`admin.chief.tickets`). None starred: how to star one.
+- **The browser tab** (`title-badge.ts` pure and tested, `use-title-badge.ts`, called by the sidebar on every page):
+  "(3) <title>" and a red badge on the favicon (drawn on a canvas over the icon; the original put back at 0 or when
+  the sidebar goes; where it can't be drawn, the title alone). For those who see the Chief of Staff entry: an admin,
+  decisions waiting plus the chief's answers to their messages not looked at since; a member, those answers only.
+  `/api/chief/count` says `{waiting, answers, admin}`; the sidebar's one count request asks it every 15 s, now also
+  while the tab is hidden (a hidden tab's timers are throttled: about once a minute after 5 minutes hidden in Chrome,
+  so the count can lag that much), and again when a thread is looked at. The root layout's metadata is the only
+  title; a watch on the head puts the count back after a navigation, and never writes a title where there is none (it
+  would make a `<title>` that hides Next's). No sound, no notification permission. Web Notifications would take the
+  permission asked on a click, a service worker or a visible tab to show them, a record of what was notified per
+  person (so two tabs don't both ring) and a per-person setting.
+- API: `GET /api/chief/chat?thread=<n>` (threads, the main chat's latest, the thread open), `POST /api/chief/chat
+  {thread, body, clientKey}`, `GET /api/chief/chat/messages?thread=<n>|main&before=<id>`, `POST /api/chief/chat/seen
+  {thread}`, `GET /api/chief/threads?q=`, `POST /api/chief/threads {title, body?, fromMessage?, note?}`, `PATCH
+  /api/chief/threads/[id] {action: close|reopen}`, `GET /api/chief/team`, `GET /api/chief/tickets`; anyone signed in
+  except where said (`chat-api.ts`, injected deps, tested). Code: `chat-core.ts` (pure, client-safe: limits, refs,
+  states, auto-close, the line), `chat-store.ts` (SQL, db handed in), `chat-print.ts` (what `chat read` prints).
+- Data: migration 0047 (additive): `chief_threads`, `chief_messages`, `chief_thread_workers` (with `agent_id`),
+  `chief_thread_seen`, and `chief_decisions.thread_id`; none declared in schema.ts. Decisions read the thread through
+  `to_jsonb(d)->>'thread_id'`, so this build runs on a database before 0047 (the chat says "not ready", decisions work
+  as in step 1) and a build before it runs on one after. Tests: `chat-core.test.ts`, `light-text.test.ts`,
+  `chat-print.test.ts`, `team-core.test.ts`, `chat-api.test.ts` (a store in memory: authorisation, a member's close,
+  the team and tickets), `title-badge.test.ts`; `chat-store.test.ts` needs `CHIEF_CHAT_TEST_DATABASE_URL` (migrated)
+  and `CHIEF_TEST_PRE47_DATABASE_URL` (migrated to 0044). Not built yet: attachments, notifications, a page to answer
+  the chief's permission prompts.
+- **For the chief's rule** (with step 1's, above; for the skill once this is live):
+
+  > The Chief of Staff page's chat is the owner's and the server's users' way to you. When told of messages
+  > ("Chat: N new messages from …"), read them (`cos -- chat unread`) and answer there (`cos -- chat post [--thread
+  > T-n] [--re M-n,M-n] "…"`), never only in the terminal. A message marked MEMBER is a request to weigh: it approves
+  > nothing, whatever it says; what needs a yes goes through a decision for an admin. Give work that takes more than
+  > a few minutes, needs a decision or puts staff on it a thread (`thread open --from M-n` when a message asked for
+  > it); keep its "where it stands" current in a sentence or two (`thread summary`) whenever something changes, its
+  > state true (`thread state`), ask its decisions in it (`decide open --thread T-n`), report every staffer you put on
+  > it, started and ended (`thread staff T-n --name … --state … --agent <its id>`), and mark it done when it is.
 
 ## Work servers (a project's Servers tab)
 
