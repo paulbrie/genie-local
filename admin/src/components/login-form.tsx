@@ -24,7 +24,7 @@ const GENIE_ERRORS: Record<string, string> = {
  * The login card: "Sign in with Google" (through Genie) when this server is
  * set up for it, and the shared password form, the emergency login, always.
  */
-export function LoginForm({ genie, genieError }: { genie: boolean; genieError: string | null }) {
+export function LoginForm({ genie, genieError, genieNext = null }: { genie: boolean; genieError: string | null; genieNext?: string | null }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +70,7 @@ export function LoginForm({ genie, genieError }: { genie: boolean; genieError: s
             <div className="space-y-2">
               {/* A plain link: /start answers with a redirect to the genie manager. */}
               <a
-                href={`${BASE_PATH}/api/auth/genie/start`}
+                href={`${BASE_PATH}/api/auth/genie/start${genieNext ? `?next=${encodeURIComponent(genieNext)}` : ""}`}
                 className="flex h-9 w-full items-center justify-center gap-2 rounded-md border bg-background text-sm font-medium transition-colors hover:bg-accent"
               >
                 <GoogleMark />

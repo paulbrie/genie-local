@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 
 import { recordProxyRequest } from "@/lib/activity";
 import { originAllowed } from "@/lib/origin";
-import { BARE_HEADER, isPortalPage, isPublicPath, skipsOriginCheck } from "@/lib/proxy-rules";
+import { BARE_HEADER, isConsentPage, isPortalPage, isPublicPath, skipsOriginCheck } from "@/lib/proxy-rules";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/session";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -74,6 +74,15 @@ export async function proxy(req: NextRequest) {
   }
 
   if (authed) {
+    // The Claude connector's consent page (src/lib/mcp): drawn alone, and never in a frame, so Approve is the owner's own click.
+    if (isConsentPage(path)) {
+      const headers = new Headers(req.headers);
+      headers.set(BARE_HEADER, "1");
+      const res = NextResponse.next({ request: { headers } });
+      res.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
+      res.headers.set("X-Frame-Options", "DENY");
+      return res;
+    }
     return bareStripped(req);
   }
 

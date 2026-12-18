@@ -18,6 +18,31 @@ export const PORTAL_API_PREFIX = "/api/portal/";
  */
 export const PEER_API = "/api/peer";
 export const isPeerApi = (path: string) => path === PEER_API || path.startsWith(`${PEER_API}/`);
+/**
+ * The Claude connector (src/lib/mcp): its MCP endpoint (a bearer token of its own OAuth, checked by the route; every
+ * method, the route answers 405 to all but POST), the resource's and the authorization server's metadata, the JWKS
+ * those name, the authorization endpoint (which only sends the browser on to the consent page, behind the login) and
+ * the token endpoint. Exactly these. Not exempt from the origin check: Anthropic's servers send no Origin, and a
+ * browser's foreign one must get a 403 (MCP's Streamable HTTP rule). The consent page and its POST keep the session.
+ */
+export const MCP_API = "/api/mcp";
+const MCP_GETS = new Set([
+  "/api/mcp/resource-metadata",
+  "/api/oauth/authorize",
+  "/api/oauth/jwks",
+  "/api/oauth/.well-known/openid-configuration",
+  "/api/oauth/.well-known/oauth-authorization-server",
+]);
+export const MCP_TOKEN = "/api/oauth/token";
+export function isMcpPublic(path: string, method: string): boolean {
+  const m = method.toUpperCase();
+  if (path === MCP_API) return true;
+  if (MCP_GETS.has(path)) return m === "GET" || m === "HEAD";
+  return path === MCP_TOKEN && m === "POST";
+}
+/** The connector's consent page: behind the login, drawn alone and never in a frame (proxy.ts). */
+export const CONSENT_PAGE_PREFIX = "/oauth/consent/";
+export const isConsentPage = (path: string) => path.startsWith(CONSENT_PAGE_PREFIX) && path.length > CONSENT_PAGE_PREFIX.length && !path.slice(CONSENT_PAGE_PREFIX.length).includes("/");
 /** Set by the proxy on a portal page's request, for the root layout: render the page alone (no sidebar, docks, polling). */
 export const BARE_HEADER = "x-spiridus-bare";
 export const isPortalPage = (path: string) => path === PORTAL_PAGE || path.startsWith(`${PORTAL_PAGE}/`);
@@ -45,8 +70,8 @@ export function skipsOriginCheck(path: string, method: string): boolean {
 /**
  * Reachable signed out: the login page (GET), the login / logout routes, Sign in with Genie, the
  * extension's routes (which refuse anything without a paired browser's token themselves), the project portal
- * (its page, GET only, and its API, which refuses anything without an invitation's token), and the peers' API
- * (which refuses anything without a peer's key).
+ * (its page, GET only, and its API, which refuses anything without an invitation's token), the peers' API
+ * (which refuses anything without a peer's key), and the Claude connector's routes (isMcpPublic).
  */
 export function isPublicPath(path: string, method: string): boolean {
   if (path === "/login" || isPortalPage(path)) return SAFE_METHODS.has(method.toUpperCase());
@@ -56,6 +81,7 @@ export function isPublicPath(path: string, method: string): boolean {
     path.startsWith("/api/auth/genie/") ||
     path.startsWith(BROWSER_EXT_PREFIX) ||
     path.startsWith(PORTAL_API_PREFIX) ||
-    isPeerApi(path)
+    isPeerApi(path) ||
+    isMcpPublic(path, method)
   );
 }

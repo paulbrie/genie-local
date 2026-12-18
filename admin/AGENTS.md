@@ -126,7 +126,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   terminal/board sockets are re-checked every 30 s in server.mjs. The shared
   `ADMIN_USER`/`ADMIN_PASSWORD` login (`sub: "admin"`) stays as the emergency login.
   The proxy lets exactly `POST /api/auth/genie/callback` skip its origin check
-  (`src/lib/proxy-rules.ts`).
+  (`src/lib/proxy-rules.ts`). The callback lands on the admin's home, except when the
+  sign-in started from the Claude connector's consent page (`/login?next=/oauth/consent/<id>`):
+  `/start` keeps that one path in a cookie beside the nonce (`genie_sso_next`; `signInReturn`
+  in `src/lib/mcp/paths.ts` takes nothing else) and the callback goes back to it.
 - Server Actions require `experimental.serverActions.allowedOrigins` to include
   the public domain — the proxy changes the origin, so dropping this breaks
   notes/tasks/rescan with a CSRF error. Both this and `allowedDevOrigins` derive
@@ -1630,3 +1633,125 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   stuck" and the card turns amber. Recent jobs (the last 8 finished) fold under each server: ok, failed (with the
   exit code and the log's verdict), stopped (by whom), lost, how long, by whom, and their last lines on demand. Read
   only: no stop button (stopping is `servers stop`).
+
+## The Claude connector (`/api/mcp`; step 1 of 4: a connector that reads)
+
+- **What**: a remote MCP server inside the admin, for the owner's Claude app (web, desktop, phone, its voice mode) as
+  a custom connector (the owner's brief, 2026-12-18: the factory driven by voice, answers to be read aloud in French).
+  Step 1 reads only: the projects, the factory's state, the tasks started by voice (none yet). `src/lib/mcp`:
+  `core.ts` (pure: limits, addresses, the metadata documents, the authorization and token requests' checks, tokens'
+  shapes, PKCE, the 401's challenge, the consent's owner rule, the audit's arguments), `paths.ts` (the consent page's
+  path, imported by the login page and Sign in with Genie), `spoken-core.ts` and `tools-core.ts` (pure: the sentences
+  and the tools' answers), `tools.ts` (the MCP server and its tools), `store.ts` (SQL, db handed in), `api.ts` (the
+  handlers, injected deps), `index.ts` (the wiring, server-only); routes `src/app/api/mcp`, `src/app/api/oauth`; the
+  page `src/app/oauth/consent/[id]`; the CLI `scripts/mcp.mts`. How the owner sets it up: `docs/voice-mcp.md`.
+- **The SDK**: `@modelcontextprotocol/server` 2.6.0 (npm, published 2026-12-17; its dependencies
+  `@modelcontextprotocol/core` 2.6.0, `@opentelemetry/api` ~1.9 and zod ^4.2, which the admin already has), as its docs
+  say (https://ts.sdk.modelcontextprotocol.io/v2/serving/http, /v2/servers/tools). The 2026-07-28 revision (stateless:
+  `server/discover`, the `_meta` envelope, `Mcp-Method`/`Mcp-Name` headers) through `createMcpHandler(factory, {legacy:
+  "reject", responseMode: "json", maxRequestBodySize})`, one handler a process, a new `McpServer` a request; a 2025-era
+  request (`initialize` first; `isLegacyRequest`) through a fresh `McpServer` and `WebStandardStreamableHTTPServerTransport
+  ({sessionIdGenerator: undefined, enableJsonResponse: true})` a request, not the handler's own `legacy: "stateless"`,
+  which answers each request as a one-event SSE stream. Both answer `application/json`, no sessions, nothing held open.
+  The SDK's own auth helpers aren't used: the bearer check is ours, before the SDK, the caller handed in `authInfo.extra`.
+- **Routes** (under the basePath; `isMcpPublic` in proxy-rules.ts lets exactly these past the session, never past the
+  origin check: Anthropic's servers send no Origin, a browser's foreign one gets the proxy's 403):
+  `POST /api/mcp` (GET, PUT, PATCH, DELETE, OPTIONS: 405, `Allow: POST`); `GET /api/mcp/resource-metadata` (RFC 9728:
+  `resource` = `https://<host>/admin/api/mcp`, one authorization server, scope `factory`); `GET
+  /api/oauth/.well-known/oauth-authorization-server` and `…/openid-configuration` (issuer `https://<host>/admin/api/oauth`,
+  S256 only, `token_endpoint_auth_methods_supported: ["none"]`, `iss` in the response, scopes `factory` and
+  `offline_access`, no registration endpoint, no CIMD; the OpenID form adds `jwks_uri`, `subject_types_supported` and
+  `id_token_signing_alg_values_supported`, which the MCP client SDK requires of a document at that address, and `GET
+  /api/oauth/jwks` answers `{"keys": []}`: no ID token is ever issued); `GET /api/oauth/authorize`; `POST
+  /api/oauth/token`. Behind the session: the page `/oauth/consent/<request id>` and its `POST /api/oauth/consent/<id>`.
+  The host is `MCP_PUBLIC_ORIGIN` when set (a test instance: http on a loopback host), else the request's host if it
+  is one of APP_PUBLIC_HOSTS, else their first. Off (every route 404) unless NODE_ENV=production or `MCP_ON_DEV=1`;
+  `MCP=off` turns it off.
+- **Discovery, as observed** (2026-12-18, the MCP client SDK 2.6.0 against a throwaway admin behind an nginx shaped as
+  ft-admin, `/admin` to the app and nothing else at the root): `POST /admin/api/mcp` 401 → `GET
+  /admin/api/mcp/resource-metadata` 200 (from the 401's `resource_metadata`) → `GET
+  /.well-known/oauth-authorization-server/admin/api/oauth` 404 and `GET /.well-known/openid-configuration/admin/api/oauth`
+  404 (the host's root: nginx's) → `GET /admin/api/oauth/.well-known/openid-configuration` 200, and on with it. Those
+  are the three the spec lists for an issuer with a path, in its order. Whether Claude itself reads the third is not
+  known until the owner connects: if it stops at the first two, one nginx `location` for `/.well-known/oauth-*` and
+  `/.well-known/openid-configuration/*` sending them to the admin is the fix (design question 6), here and in the
+  manager's recipe.
+- **Authorizing** (OAuth 2.1, one person): `/authorize` checks the client (`mcpc_…`, not revoked), its redirect URI
+  exactly (the one client the CLI makes has only `https://claude.ai/api/mcp/auth_callback`; loopback http redirects
+  on any port only with `MCP_ON_DEV=1`, for scripted clients and the Inspector), PKCE S256, the scope and `resource`
+  (absent or ours; RFC 8707's case and trailing slash tolerated); an unknown client or a redirect not allowed is said on
+  a page of ours and never redirected, the rest goes back with `error`, `state` and `iss`. A request is kept 10 minutes
+  (`mcp_auth_requests`) and the browser sent (303) to `/oauth/consent/<id>`: the id in the path, as the proxy's login
+  keeps only the path in `next`, and Sign in with Genie comes back to it (above). The page is drawn alone and never in
+  a frame (`frame-ancestors 'none'`, X-Frame-Options); it asks only **the owner** (`mcp owner set`: an enabled admin of
+  Settings → Users, signed in with Google through Genie) and tells anyone else why in words (the shared password login,
+  another person, a member, nobody named yet); it names the client, the person and the redirect's host in clear. Approve
+  or Deny is a plain same-origin form POST (the proxy's origin check), the owner rule checked again, the request
+  answered once: a code (`mcp_ac_…`, 60 s, one use, bound to the client, the redirect, the challenge, the resource and a
+  token family) and `state` and `iss` back to the redirect, or `access_denied`.
+- **Tokens** (`/token`, form-urlencoded only, 8 KB, a public client: its id in the body, a secret refused):
+  `authorization_code` (redeemed once in the database: a code presented again revokes the tokens it gave; the client,
+  the redirect, the PKCE verifier and `resource` must match; the person who approved still the owner, enabled and an
+  admin) or `refresh_token` (rotated at each use: the old one spent in the same conditional update, a spent one presented
+  again revokes its whole family and is logged; its client and `resource` must match). Answers `{access_token,
+  token_type: "Bearer", expires_in: 3600, refresh_token, scope}`, no-store; refusals are RFC 6749's `invalid_grant`,
+  `invalid_client`, `invalid_target`, `invalid_request`, `unsupported_grant_type`. Tokens are opaque, `mcp_at_<12>_<43>`
+  and `mcp_rt_<12>_<43>`: the 12 find the row (`lookup_id`), only the SHA-256 is kept and compared in constant time;
+  access an hour, refresh 60 days from its issue (each rotation gives a new one). At `/api/mcp` a token is the
+  `Authorization: Bearer` header only, an access token of this resource (`tokenRefusal`: kind, revoked, expired,
+  another resource's, no `factory` scope), its client live, its person still the owner, enabled and an admin (read at
+  each call): else 401 with `WWW-Authenticate: Bearer resource_metadata="…/api/mcp/resource-metadata", scope="factory"`
+  (and `error="invalid_token"` when one was sent), which is how Claude starts and renews.
+- **Where requests may come from**: `/api/mcp` and `/token` answer only Anthropic's published ranges for connectors
+  (160.79.104.0/21 and 153.61.216.0/21, https://platform.claude.com/docs/en/api/ip-addresses, read 2026-12-18) unless
+  `MCP_ALLOWED_FROM` (addresses or ranges, commas or spaces; set but with nothing valid: nothing) says otherwise; the
+  address is `clientAddressOf` (X-Real-IP, as the peers). Elsewhere: 403 saying the address seen, and `[mcp] refused:
+  from <address>, …` in the log. The owner's browser only ever opens `/authorize` and the consent page.
+- **Transport and limits** (`MCP_LIMITS` in core.ts): a body 64 KB (read capped), one JSON-RPC message (a batch 400),
+  `application/json` (415 else); 60 calls a minute per token (429 with Retry-After, audited as `limited`), 10 refused
+  tokens per address in 15 minutes (only tokens sent count: no token is the normal start), 20 token requests a minute
+  per address, 20 authorizations a minute per address (in memory, the portal's `RateLimiter`).
+- **Tools** (read-only, closed world, idempotent: `readOnlyHint: true`, `openWorldHint: false`; strict input schemas;
+  `outputSchema` `{spoken, details?, needs_input?}`, returned as structured content and as the same JSON in a text
+  block): `list_projects` (projects not archived), `get_factory_status` (the chief's terminal: running, at a prompt, no
+  Claude, none; its threads working and needing the owner, decisions waiting, tickets in progress, staff and advisors
+  active, unknown without a session; the Chief of Staff page's own reads, `chiefNow`/`chiefTeam` exported for it, each
+  read on its own so one failing leaves its part at its default), `list_recent_tasks` (`waiting_only`; step 1 has no
+  voice tasks, so it says none was started). `spoken` comes from `spoken-core.ts`'s templates, in French, never a
+  model: at most two sentences and 240 characters, no markdown, no `/`, no URL or domain, no identifier with `_`, no
+  run of 7 digits or 7 characters with a digit, no control, hidden or bidi character, nothing `SECRET_PATTERNS` matches
+  (`spokenRefusal`, which every answer passes through: a template that failed it would answer the error sentence).
+  Project names are made speakable (`speakableName`: separators as spaces, ids dropped, 30 characters). A read that
+  fails answers a spoken sentence and `isError`, never a trace; `McpNotReady` its own sentence.
+- **Audit**: one `mcp_audit` row per tool call (token row, client, address, tool, arguments as JSON capped at 2,000
+  characters with secrets and `mcp_*` tokens masked, outcome ok/error/not_ready/limited, the spoken answer, ms); kept
+  180 days (pruned on a write, at most hourly). Logs (`[mcp] …`) say approvals, refusals with the address, reuse; never
+  a token.
+- **The CLI** (`npm --prefix /opt/project/admin run -s mcp -- …`, straight on the database: `MCP_DATABASE_URL`, else
+  DATABASE_URL from this folder's .env.local, never shown): `owner set <email>` (an enabled admin of Settings → Users;
+  naming another owner revokes the one before's connections) and `owner show`; `client create [--name …]` (prints the
+  client id, no secret, the redirect and the server URL to type into Claude: from APP_PUBLIC_HOSTS or
+  MCP_PUBLIC_ORIGIN when the shell has them), `client list`, `client revoke <id>` (and its tokens); `tokens [--all]`
+  (connections by family, never a token); `revoke <fam_…>` and `revoke --all`; `audit [--limit 50]`.
+- **Data**: migration 0050 (additive; none of it declared in schema.ts, read with SQL): `mcp_owner` (one row),
+  `mcp_clients`, `mcp_auth_requests` (the code's SHA-256, its expiry and use, the family), `mcp_tokens` (`lookup_id`,
+  kind, family, the SHA-256 checked as 64 hex, person, client, resource, scope, expiry, used, revoked and why, last
+  used), `mcp_audit`. `mcp_tasks` and `mcp_questions` come with step 2's migration. Before 0050 everything throws
+  `McpNotReady` (the routes 503, the CLI says so); a build before it names none of it. The column is `lookup_id`, not
+  `public_id`: peers' store.test.ts holds that only peer_keys has one (chief_attachments' of 0048 already breaks it).
+- **Tests**: `core.test.ts`, `spoken-core.test.ts` (every template for 0, 1, many and awkward names, every chief state
+  and count; the tools' answers), `api.test.ts` (a store in memory and the real SDK: authorize and consent, the owner
+  rule, codes once and 60 s, PKCE, redirect and resource binding, rotation and reuse revoking the family, the 401's
+  header, addresses, limits, the audit, both eras), `proxy-rules.test.ts`; `store.test.ts` needs
+  `MCP_TEST_DATABASE_URL` (migrated) and `MCP_TEST_PRE_DATABASE_URL` (migrated to 0049). Tried 2026-12-18 on a
+  throwaway admin (`next dev`, its own Postgres, HOME and tmux socket, `MCP_ON_DEV=1`) behind a throwaway nginx with
+  the `/admin` prefix: the MCP client SDK 2.6.0's whole flow (discovery above, the consent page signed out, refused to
+  the shared login, another admin and a member, Approve, the code with `iss`, tokens, `initialize` and tools, a client
+  pinned to 2026-07-28, a bad token, GET 405, rotation, reuse, a code twice, another resource's token, an address not
+  allowed, a foreign Origin): 33 of 33; MCP Inspector 2.20.0's CLI listed and called the tools with a token. Not tried:
+  Claude itself (the dialog's client id field, its discovery, the phone, voice mode), the platform's edge, a
+  production build, the live database.
+- **Not built yet**: step 2, tasks (`start_task`, `get_task_status`, `get_task_result`, a thread with the Chief of
+  Staff per dictated task, the VOICE standing in `chat unread`, `--spoken` sentences from the chief, its skill rule);
+  step 3, questions back with up to three choices, cancel, mails to the owner; step 4 (optional), direct agents for
+  chosen projects and a Settings page for the connections and the audit. Never: answering decisions by voice.

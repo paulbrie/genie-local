@@ -10,6 +10,8 @@ export const GENIE_INSTANCE_FILE = "/opt/project/.genie-instance.json";
 
 export const NONCE_COOKIE = "genie_sso_nonce";
 export const NONCE_MAX_AGE_S = 600;
+/** Where to land after signing in, when it is the Claude connector's consent page (src/lib/mcp/paths.ts signInReturn); beside the nonce. */
+export const NEXT_COOKIE = "genie_sso_next";
 export const CLOCK_SKEW_S = 60;
 export const JWKS_TTL_MS = 5 * 60_000;
 // A token with an unknown kid makes us refetch the JWKS, at most this often, so

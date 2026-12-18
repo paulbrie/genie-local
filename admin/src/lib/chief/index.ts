@@ -134,8 +134,8 @@ export async function viewerOf(token: string | null): Promise<Viewer | null> {
 
 export const viewerOfRequest = (req: Request) => viewerOf(cookieOf(req, SESSION_COOKIE));
 
-/** The chief's terminal and what its pane shows, asked at most every 3 s whoever looks. */
-function chiefNow(): Promise<ChiefNow> {
+/** The chief's terminal and what its pane shows, asked at most every 3 s whoever looks (also the Claude connector's). */
+export function chiefNow(): Promise<ChiefNow> {
   const c = g.__chiefNow;
   if (c && Date.now() - c.at < 3_000) return c.value;
   const value = (async (): Promise<ChiefNow> => {
@@ -150,9 +150,10 @@ function chiefNow(): Promise<ChiefNow> {
 
 /**
  * The chief's sub-agents, as the Agents overlay and the sidebar's Chief of Staff row read them (lib/agent-team.ts: its
- * terminal's Claude session, then that session's agent transcripts), kept 10 s whoever looks. Never its screen.
+ * terminal's Claude session, then that session's agent transcripts), kept 10 s whoever looks (also the Claude
+ * connector's). Never its screen.
  */
-function chiefTeam(): Promise<TeamSource> {
+export function chiefTeam(): Promise<TeamSource> {
   const c = g.__chiefTeam;
   if (c && Date.now() - c.at < 10_000) return c.value;
   const value = (async (): Promise<TeamSource> => {

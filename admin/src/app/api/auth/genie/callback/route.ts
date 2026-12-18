@@ -3,8 +3,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { recordActivity } from "@/lib/activity";
 import { clientIp, openSession, recordLoginAttempt, sessionIdOf } from "@/lib/admin-auth-log";
 import { accountFor, noteLogin } from "@/lib/admin-users";
-import { NONCE_COOKIE, verifyAssertion, type GenieIdentity } from "@/lib/genie-sso-core";
+import { NEXT_COOKIE, NONCE_COOKIE, verifyAssertion, type GenieIdentity } from "@/lib/genie-sso-core";
 import { BASE_PATH, genieIdentity, jwks, markJtiUsed, NONCE_COOKIE_PATH } from "@/lib/genie-sso";
+import { signInReturn } from "@/lib/mcp/paths";
 import { createSessionToken, SESSION_COOKIE, SESSION_TTL_SECONDS, userSubject } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +35,7 @@ function back(location: string) {
   const res = new NextResponse(null, { status: 303, headers: { Location: location, "Cache-Control": "no-store" } });
   // The nonce is single use, whatever happens.
   res.cookies.set(NONCE_COOKIE, "", { httpOnly: true, secure: true, sameSite: "none", path: NONCE_COOKIE_PATH, maxAge: 0 });
+  res.cookies.set(NEXT_COOKIE, "", { httpOnly: true, secure: true, sameSite: "none", path: NONCE_COOKIE_PATH, maxAge: 0 });
   return res;
 }
 
@@ -73,7 +75,8 @@ async function signIn(req: NextRequest, identity: GenieIdentity) {
   await noteLogin(user.id).catch((err) => console.error("[genie-sso] last login:", err instanceof Error ? err.message : err));
   recordActivity("auth.login", { session: sessionId, ip, ua: userAgent, props: { via: "genie" } });
 
-  const res = back(`${BASE_PATH}/`);
+  // (back to the Claude connector's consent page when the sign-in started from it, else home)
+  const res = back(`${BASE_PATH}${signInReturn(req.cookies.get(NEXT_COOKIE)?.value) ?? "/"}`);
   res.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
