@@ -151,6 +151,7 @@ export const API_ROUTES = [
   "/api/peer/[...rest]",
   "/api/peer/frontier",
   "/api/peer/frontier/[server]/v1/[op]",
+  "/api/peer/frontier/[server]/v1/[op]/[job]",
   "/api/peer/messages",
   "/api/processes",
   "/api/portal-extension",

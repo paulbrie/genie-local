@@ -1,5 +1,6 @@
-// The database half of peers, on a throwaway Postgres: PEER_TEST_DATABASE_URL, migrated (all of drizzle/), and
-// PEER_TEST_PRE_DATABASE_URL, migrated up to 0041 only (a build live before 0042). Skipped without them. Never point
+// The database half of peers, on a throwaway Postgres: PEER_TEST_DATABASE_URL, migrated (all of drizzle/),
+// PEER_TEST_PRE_DATABASE_URL, migrated up to 0041 only (a build live before 0042), and PEER_TEST_PRE43_DATABASE_URL,
+// migrated up to 0042 (this build on a database before 0043). Skipped without them. Never point
 // them at a database that matters: the tests delete what they find. Also the API (api.ts) and the delivery
 // (delivery.ts) on that database, with a stand-in for the chief's terminal.
 import assert from "node:assert/strict";
@@ -29,6 +30,7 @@ import {
   readForChief,
   replyToPeer,
   revokeKey,
+  setAllowed,
   setPaused,
   setScope,
   threadByName,
@@ -38,6 +40,7 @@ import {
 
 const URL = process.env.PEER_TEST_DATABASE_URL;
 const PRE = process.env.PEER_TEST_PRE_DATABASE_URL;
+const PRE43 = process.env.PEER_TEST_PRE43_DATABASE_URL;
 
 describe("peers' database", { skip: !URL && "no PEER_TEST_DATABASE_URL" }, () => {
   let pool: Pool;
@@ -309,6 +312,29 @@ describe("peers' database", { skip: !URL && "no PEER_TEST_DATABASE_URL" }, () =>
     assert.equal(t1.last_used_at.getTime(), t2.last_used_at.getTime());
   });
 
+  it("a key's allowed addresses: added once each in one spelling, taken off, at most 32, read with the key; the API holds to them", async () => {
+    const { key, row } = await createKey(db, { name: "ana" });
+    assert.deepEqual(row.allowedFrom, []);
+    assert.deepEqual(await setAllowed(db, "ana", "73.159.40.48", true), ["73.159.40.48"]);
+    assert.deepEqual(await setAllowed(db, "ana", "73.159.40.48/32", true), ["73.159.40.48"]);
+    assert.deepEqual(await setAllowed(db, "ana", "2001:DB8::/32", true), ["73.159.40.48", "2001:db8::/32"]);
+    await assert.rejects(setAllowed(db, "ana", "nowhere", true), PeerError);
+    assert.equal(await setAllowed(db, "nobody", "1.2.3.4", true), null);
+    assert.deepEqual((await keyByPublicId(db, row.publicId))?.allowedFrom, ["73.159.40.48", "2001:db8::/32"]);
+    assert.deepEqual((await listKeys(db)).find((k) => k.name === "ana")?.allowedFrom, ["73.159.40.48", "2001:db8::/32"]);
+    const ask = (ip: string) => api().about(new Request("http://localhost/api/peer", { headers: { "x-api-key": key, "x-real-ip": ip } }));
+    assert.equal((await ask("73.159.40.48")).status, 200);
+    assert.equal((await ask("198.51.100.1")).status, 403);
+    assert.deepEqual(await setAllowed(db, "ana", "2001:db8::/32", false), ["73.159.40.48"]);
+    assert.deepEqual(await setAllowed(db, "ana", "73.159.40.48", false), []);
+    assert.equal((await ask("198.51.100.1")).status, 200);
+    for (let i = 0; i < 32; i++) await setAllowed(db, "ana", `10.0.${i}.0/24`, true);
+    await assert.rejects(setAllowed(db, "ana", "10.1.0.0/24", true), /32 allowed addresses already/);
+    assert.equal((await setAllowed(db, "ana", "10.0.3.0/24", true))?.length, 32);
+    await revokeKey(db, "ana");
+    assert.equal(await setAllowed(db, "ana", "10.1.0.0/24", true), null);
+  });
+
   it("stays out of every other table", async () => {
     const tables = await q<{ table_name: string }>("select table_name from information_schema.columns where column_name in ('key_hash', 'public_id') and table_schema = 'public'");
     assert.deepEqual([...new Set(tables.map((t) => t.table_name))], ["peer_keys"]);
@@ -342,5 +368,34 @@ describe("peers on a database before 0042", { skip: !PRE && "no PEER_TEST_PRE_DA
     assert.equal((await res.json()).error.code, "not_ready");
     // and the delivery's sweep fails quietly (the sweeper logs it once)
     await assert.rejects(new PeerDelivery({ db, findChief: async () => null, type: async () => {} }).sweep(), PeerNotReady);
+  });
+});
+
+describe("peers on a database before 0043", { skip: !PRE43 && "no PEER_TEST_PRE43_DATABASE_URL" }, () => {
+  let pool: Pool;
+  let db: Db;
+  before(async () => {
+    pool = new Pool({ connectionString: PRE43, max: 2 });
+    db = drizzle(pool, { schema });
+    await pool.query("delete from peer_messages; delete from peer_keys");
+  });
+  after(async () => {
+    await pool?.end();
+  });
+
+  it("keys work as before, from any address; only setting addresses says not ready, naming 0043", async () => {
+    const { key, row } = await createKey(db, { name: "ana" });
+    assert.deepEqual(row.allowedFrom, []);
+    assert.deepEqual((await keyByPublicId(db, row.publicId))?.allowedFrom, []);
+    assert.deepEqual((await listKeys(db)).map((k) => k.allowedFrom), [[]]);
+    await assert.rejects(setAllowed(db, "ana", "73.159.40.48", true), (e: Error) => e instanceof PeerNotReady && /0043/.test(e.message));
+    const api = peerApi({
+      store: { keyByPublicId: (p) => keyByPublicId(db, p), touchKey: (id) => touchKey(db, id), postPeerMessage: (k, b, i) => postPeerMessage(db, k, b, i), peerThread: (k, a) => peerThread(db, k, a) },
+      limiters: { reads: new RateLimiter(), badAuth: new RateLimiter() },
+      basePath: "/admin",
+    });
+    const res = await api.about(new Request("http://localhost/api/peer", { headers: { "x-api-key": key, "x-real-ip": "198.51.100.1" } }));
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).allowedFrom, "any address");
   });
 });

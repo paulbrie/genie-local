@@ -890,7 +890,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `MAIL_TEST_ACT_DATABASE_URL` (and `MAIL_TEST_PRE41_DATABASE_URL`, migrated to 0040), each its own throwaway
   database (the files run at once).
 
-## Peers: outside agents with an API key (step 1: talk only; the frontier bridge)
+## Peers: outside agents with an API key (step 1: talk only; the frontier bridge; allowed addresses)
 
 - An agent elsewhere holding a key talks with the Chief of Staff (`chiefOf`, above) over `…/admin/api/peer`
   (`src/lib/peers`: `core.ts` pure, `store.ts` SQL with the db handed in, `api.ts` the handlers, `delivery.ts` the
@@ -901,13 +901,26 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   compared in constant time (`sameHash`). A name is `[a-z0-9-]{2,32}` (a check in the table too): the only string of a
   peer's ever typed into the chief's terminal. Expires after 30 days unless `--expires <days>` or `--expires never` (the owner chose 30 days); revoked (the name freed, the thread
   kept), paused (401 `key_paused`), `last_used_at` (one write a minute), `scopes` (`frontier`, below; none: talk only).
+- **Allowed addresses** (`allowed_from`, migration 0043, a text[] not declared in schema.ts and read through
+  `to_jsonb(k)`, so this build runs on a database before 0043, every key then from anywhere, and an older build on one
+  after; an older build ignores the list, so a rollback lifts it): up to 32 IPv4/IPv6 addresses or ranges
+  (`parseAllowEntry`, one spelling), empty = any address. Every request with the key, messages and bridge alike, from
+  elsewhere gets 403 `address_not_allowed` (saying the address seen), counts as a failed attempt for that address, and
+  logs `[peers] key=<name> refused: from <address>, …` (checked before the pause, so a stranger isn't told of it). The
+  address is `clientAddressOf`: X-Real-IP only, never X-Forwarded-For. The admin listens on the loopback, so every
+  request comes through nginx, which replaces X-Real-IP with its `$remote_addr`, and ft-admin's `set_real_ip_from
+  10.0.0.0/8; real_ip_header X-Forwarded-For; real_ip_recursive on` makes that the right-most X-Forwarded-For element
+  outside 10/8: the address the platform's edge appended. Checked 2026-12-18: through the edge, a request sent with
+  `X-Forwarded-For: 203.0.113.9, 10.1.2.3` and `X-Real-IP: 203.0.113.10` was logged under its real address. Left open:
+  anything inside 10.0.0.0/8 reaching nginx's :3000 directly can claim any address (narrowing set_real_ip_from to the
+  edge's own addresses would close it). GET /api/peer shows the key its `allowedFrom` and `seenFrom`.
 - The API, a key in `X-Api-Key` or `Authorization: Bearer` and never a cookie: `proxy-rules.ts` lets exactly
   `/api/peer` and what's under it past the session and the origin check (`isPeerApi`), and every handler authenticates
   first. `GET /api/peer` (who, the scope in words, what it may ask and will never be told, limits, endpoints; never the
   key's note), `POST /api/peer/messages {body, idempotencyKey?}` → 201 `{message}` (the same idempotency key again: the
   first message, 200, not counted), `GET /api/peer/messages?after=<id>` (its own thread, both sides, 200 a page; a
   message has `delivered`, the other side was told, and `read`). Errors `{error: {code, message}}`: 400, 401, 403 (no
-  scope), 413, 429 with Retry-After, 503 `not_ready` before migration 0042, anything else 404 (a catch-all route, and
+  scope, or `address_not_allowed`), 413, 429 with Retry-After, 503 `not_ready` before migration 0042, anything else 404 (a catch-all route, and
   the other methods exported as 404). No CORS headers, `no-store`. Limits: a body 4,000 characters, a request 16 KB
   (read capped, whatever Content-Length says), 20 messages an hour and 100 a day per key (counted from the thread under
   an advisory lock per key, so they hold across restarts and admins), 60 reads a minute per key and 10 failed attempts
@@ -928,8 +941,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   resume <name>`, `key scope <name> add|remove frontier`, `key list`, `inbox` (unanswered, no text), `read <id…>` or
   `read <name>` (its unread: the text under a fixed UNTRUSTED header, as JSON, `sanitiseBody`: escapes, controls, hidden
   and bidi characters gone, anything shaped like a tag opened with ‹, "Human:"/"Assistant:"/"System:"/"User:" at a
-  line's start bracketed; marked read), `reply <name> "…"` (`-` for stdin; refused whole, with the reason, by
-  `replyRefusal`: a peer key, the secrets hook's patterns, an env-style line, anything mail-requests' `mailSafe` would
+  line's start bracketed; marked read), `key allow <name> add|remove <address or range>`, `key allow <name> list`,
+  `reply <name> "…"` (`-` for stdin; refused whole, with the reason, by `replyRefusal`: a peer key, the secrets hook's patterns, an env-style line, anything mail-requests' `mailSafe` would
   mask, a private or local address, a path on this server), `thread <name>`.
 - Data: migration 0042 (additive): `peer_keys`, `peer_messages` (author `peer` | `chief`, the idempotency key unique
   per key, `delivered_at`, `read_at`). Declared in schema.ts as brand-new tables are (mail_work): nothing a build before
@@ -943,18 +956,49 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `not_configured`. A keep-alive `https.Agent` made from cert/key/ca (kept while the files don't change), connecting to
   the ip with the TLS name `host` (SNI and the identity check against `ca`). In: the JSON body as sent (1 MiB, checked
   to be JSON, never rewritten) and `X-Frontier-Session` alone; out: the worker's status and body, streamed, with only
-  its content type (and our `no-store`). Timeouts: status 10 s, session 30 s, battle 15 min (`maxDuration` 900 on the
-  route, read by platforms only: server.mjs sets no limit on an answer, so nginx's `proxy_read_timeout` in front can cut a
-  battle silent longer than it). Limits per key a minute: 120 statuses, 30 pools, 60 sessions made or ended; battles
-  none of ours (each worker takes 8). Every worker's session is bound to the bridge's one certificate, so keys with the
-  scope share it (a 409). Answers never hold an address, a host name, a path or a certificate detail: failures are our
-  words (`upstreamFailure`), the pool's statuses masked of the inventory's values (`scrubInventory`); a call's body is
-  the worker's own, untouched. A log line per session made or ended and per failure (`[peers] frontier key= server=
-  op= status= ms=`), never per battle, never a body; the key file's content only goes to TLS.
+  its content type (and our `no-store`). Timeouts: status 10 s, session 30 s, battle 65 min (the owner: a battle can
+  take an hour; `maxDuration` 3960 on the route, read by platforms only: server.mjs sets no limit on an answer, so the
+  proxies in front decide, nginx's `proxy_read_timeout` 300 s and the platform's edge, whose limit isn't known).
+  Limits per key a minute: 120 statuses, 30 pools, 60 sessions made or ended; battles none of ours (each worker takes 8).
+  Every worker's session is bound to the bridge's one certificate, so keys with the scope share it (a 409). Answers
+  never hold an address, a host name, a path or a certificate detail: failures are our words (`upstreamFailure`), the
+  pool's statuses masked of the inventory's values (`scrubInventory`); a call's body is the worker's own, untouched. A
+  log line per session made or ended and per failure (`[peers] frontier key= server= op= status= ms=`), never per
+  battle, never a body; the key file's content only goes to TLS.
+- **Waiting for a battle** (`X-Bridge-Wait` on `POST …/v1/battle`, `waitModeOf`; another word 400, ignored on other
+  calls). A worker answers a battle with one JSON object at its end and nothing before. `plain` (or none): as above,
+  unchanged; any proxy cuts it past its idle limit (nginx answers 504 at 300 s and the bridge's call is closed).
+  `stream`: 200 at once, `application/x-ndjson`, `cache-control: no-store, no-transform` (Next's compression and any
+  proxy honouring it leave it alone), `X-Accel-Buffering: no`; a line `{"state":"running","elapsed":s}` at once (Next
+  sends the head with the first bytes) and every 15 s (`FRONTIER_WAIT.heartbeatMs`; `FRONTIER_HEARTBEAT_MS`, 1 to 15 s,
+  for a test instance), then one final line. `async`: 202 `{job, state, since, poll}` + Location at once, and
+  `GET …/v1/battle/<job>` (the one extra path, `v1/[op]/[job]/route.ts`; 600 a minute per key): 202 running (Retry-After
+  10) or 200 with the final object. The final object is the same in both: `{"state":"done","status":<the worker's>,
+  "body":<its JSON as it wrote it, raw newlines made spaces so it stays one line and no number is re-read>}` (an empty
+  answer `body: null`, one not JSON `body: null, text`), or `{"state":"failed","status":502|504,"error":{code,message}}`
+  when its answer never came (`doneText` / `failedText`). NDJSON, not JSON behind leading whitespace: the HTTP status is
+  spent before the worker answers either way, a line reader and JSON.parse read it, a stream cut short has no final
+  line, and its last line is async's answer. In both, the worker's answer is held whole, 4 MiB at most. The client
+  leaving a stream (Next aborts the request's signal and cancels the body) closes the call to the worker; whether the
+  worker then drops the battle isn't in its README (DELETE /v1/session "cancels outstanding tasks"; never sent for a
+  peer that left, it would end every battle of the shared session). Jobs (`frontier-jobs.ts`, one `FrontierJobs` on
+  globalThis, as each route is a bundle of its own) live in the memory of the one admin process, not tied to the POST:
+  only their 65 minutes end them. An id is `fj_` + 40 bytes: this process's 8 random bytes, 16 random, 16 of an HMAC
+  over them, the key's id and the server under a secret derived from APP_ENC_KEY (`newJobId` / `jobOrigin`): another
+  key's job, or one under another server, is a 404; after a restart (a deploy) every job is gone, the worker's
+  connection closed with the process, and its id reads `{"state":"lost"}` to its key; kept 30 minutes after it ended,
+  then `{"state":"expired"}`. At most 64 jobs per key not collected (running, or finished and never read: 429
+  `too_many_jobs` before the worker is asked); outcomes already read stay for a repeat GET, the oldest dropped past
+  64 MiB in all. Not known (the worker's author was asked): whether a battle under way keeps its session from the
+  10-minute idle expiry; `battleModes` (in GET /api/peer and the pool) says so. Tried on 2026-12-18 with a throwaway
+  admin behind a throwaway nginx cutting at 5 s, heartbeats at 2 s, a 20 s stand-in battle: plain 504 at 5.0 s (the
+  worker's call closed), stream and async whole at 20 s; a job across a restart read "lost".
 - Tests: `core.test.ts`, `api.test.ts` (a store in memory), `frontier.test.ts` (stand-in workers with mutual TLS on
-  throwaway certificates, openssl), `proxy-rules.test.ts`; `store.test.ts` needs `PEER_TEST_DATABASE_URL` (migrated)
-  and `PEER_TEST_PRE_DATABASE_URL` (migrated to 0041). Not built yet: a Settings page, grants beyond `frontier`,
-  long-poll, a loop guard beyond the line's 2 minutes, notifications, an MCP tool.
+  throwaway certificates, openssl; the wait modes with a 40 ms heartbeat, one through Next's own `pipeToNodeResponse`
+  and compression middleware), `proxy-rules.test.ts`; `store.test.ts` needs `PEER_TEST_DATABASE_URL` (migrated),
+  `PEER_TEST_PRE_DATABASE_URL` (migrated to 0041) and `PEER_TEST_PRE43_DATABASE_URL` (migrated to 0042). Not built
+  yet: a Settings page, grants beyond `frontier`, long-poll, a loop guard beyond the line's 2 minutes, notifications,
+  an MCP tool.
 
 ## Work servers (a project's Servers tab)
 

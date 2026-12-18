@@ -5,9 +5,24 @@
 
 import { NextResponse } from "next/server";
 
-import { clientIpOf } from "../activity-core.mjs";
 import type { RateLimiter } from "../portal/core";
-import { aboutKey, BAD_AUTH_LIMIT, errorBody, keyFrom, keyHash, keyRefusal, messageView, parseAfter, parseKey, parsePost, PEER_LIMITS, READ_LIMIT, sameHash } from "./core";
+import {
+  aboutKey,
+  addressAllowed,
+  BAD_AUTH_LIMIT,
+  clientAddressOf,
+  errorBody,
+  keyFrom,
+  keyHash,
+  keyRefusal,
+  messageView,
+  parseAfter,
+  parseKey,
+  parsePost,
+  PEER_LIMITS,
+  READ_LIMIT,
+  sameHash,
+} from "./core";
 import { PeerNotReady, type PeerKey, type PostResult, type PeerMessage } from "./store";
 
 /** What the API needs of the database (store.ts, bound to a db). */
@@ -68,22 +83,30 @@ export async function cappedText(req: Request, max: number): Promise<string | nu
 export type Authed = { key: PeerKey; ip: string };
 
 /**
- * The key behind a request, or the answer to give: 401 for no key, one not ours, revoked or expired, each counted
- * against the address, which past 10 in 15 minutes gets 429 instead (as the portal: only failures count, so a working
- * key is answered whatever its neighbours sent); paused, 401 (not counted: it is ours).
+ * The key behind a request, or the answer to give: 401 for no key, one not ours, revoked or expired, and 403 for a
+ * key kept to other addresses than the one the request came from (`clientAddressOf`, logged), each counted against
+ * the address, which past 10 in 15 minutes gets 429 instead (as the portal: only failures count, so a working key is
+ * answered whatever its neighbours sent); paused, 401 (not counted: it is ours).
  */
 export async function authenticate(req: Request, d: PeerApiDeps): Promise<Authed | NextResponse> {
-  const ip = clientIpOf(req.headers.get("x-real-ip"), req.headers.get("x-forwarded-for")) ?? "unknown";
+  const seen = clientAddressOf(req.headers);
+  const ip = seen ?? "unknown";
   const raw = keyFrom(req.headers);
   const parsed = parseKey(raw);
   const row = parsed ? await d.store.keyByPublicId(parsed.publicId) : null;
   // (compared even with no row, so a guess takes as long either way)
   const matches = sameHash(row?.keyHash, raw ? keyHash(raw) : "");
   const refusal = row && matches ? keyRefusal(row, (d.now ?? (() => new Date()))()) : null;
-  if (!row || !matches || refusal === "revoked" || refusal === "expired") {
+  // (before the pause: a stranger's address isn't told the key is paused)
+  const elsewhere = row && matches && (refusal === null || refusal === "paused") && !addressAllowed(seen, row.allowedFrom);
+  if (!row || !matches || refusal === "revoked" || refusal === "expired" || elsewhere) {
     const badKey = `peer-bad:${ip}`;
     if (!d.limiters.badAuth.take(badKey, BAD_AUTH_LIMIT)) {
       return fail(429, "rate_limited", "Too many failed attempts from this address. Try again later.", retryHeaders(waitOf(d.limiters.badAuth, badKey, BAD_AUTH_LIMIT)));
+    }
+    if (elsewhere) {
+      (d.log ?? console.warn)(`[peers] key=${row.name} refused: from ${seen ?? "an unknown address"}, not one of its allowed addresses`);
+      return fail(403, "address_not_allowed", `This API key may only be used from the addresses its owner allowed; this request came from ${seen ?? "an address this server couldn't read"}.`);
     }
     return fail(401, "unauthorized", raw ? "This API key isn't valid (unknown, revoked or expired)." : "An API key is needed: X-Api-Key: <key> (or Authorization: Bearer <key>).");
   }
@@ -118,7 +141,7 @@ export function peerApi(d: PeerApiDeps) {
       guarded(d, async () => {
         const a = await authenticate(req, d);
         if (a instanceof NextResponse) return a;
-        return readLimited(d, a.key) ?? answer(200, aboutKey(a.key, d.basePath));
+        return readLimited(d, a.key) ?? answer(200, aboutKey(a.key, d.basePath, a.ip === "unknown" ? null : a.ip));
       }),
 
     /** GET /api/peer/messages?after=<id>: the key's own thread, both sides. */

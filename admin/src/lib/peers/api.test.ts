@@ -14,7 +14,7 @@ function keyRow(id: number, name: string, over: Partial<PeerKey> = {}): { key: s
   const k = newKey();
   return {
     key: k.key,
-    row: { id, publicId: k.publicId, keyHash: k.hash, name, note: "the owner's own note", scopes: [], createdBy: "t", createdAt: new Date("2026-12-18T10:00:00Z"), expiresAt: null, revokedAt: null, lastUsedAt: null, paused: false, nudgedAt: null, nudgeError: null, ...over },
+    row: { id, publicId: k.publicId, keyHash: k.hash, name, note: "the owner's own note", scopes: [], createdBy: "t", createdAt: new Date("2026-12-18T10:00:00Z"), expiresAt: null, revokedAt: null, lastUsedAt: null, paused: false, nudgedAt: null, nudgeError: null, allowedFrom: [], ...over },
   };
 }
 
@@ -47,6 +47,7 @@ class FakeStore implements PeerApiStore {
 let store: FakeStore;
 let api: ReturnType<typeof peerApi>;
 let posted = 0;
+let logs: string[] = [];
 let ana: { key: string; row: PeerKey };
 let bo: { key: string; row: PeerKey };
 
@@ -65,7 +66,8 @@ beforeEach(() => {
   bo = keyRow(2, "bo-agent");
   store.keys.push(ana.row, bo.row);
   posted = 0;
-  api = peerApi({ store, limiters: { reads: new RateLimiter(), badAuth: new RateLimiter() }, basePath: "/admin", posted: () => posted++ });
+  logs = [];
+  api = peerApi({ store, limiters: { reads: new RateLimiter(), badAuth: new RateLimiter() }, basePath: "/admin", posted: () => posted++, log: (l) => logs.push(l) });
 });
 
 const noCookie = (res: Response) => assert.equal(res.headers.get("set-cookie"), null);
@@ -223,5 +225,83 @@ describe("/api/peer/messages", () => {
   it("a hash of the key, never the key, is what's compared", () => {
     assert.equal(ana.row.keyHash, keyHash(ana.key));
     assert.ok(!JSON.stringify(ana.row).includes(ana.key));
+  });
+});
+
+describe("/api/peer: a key kept to some addresses", () => {
+  const kept = (allowedFrom: string[]) => {
+    const k = keyRow(7, "kept-agent", { allowedFrom });
+    store.keys.push(k.row);
+    return k;
+  };
+  // the address is X-Real-IP's, as this box's nginx sets it (req() sets it; x-forwarded-for is what a client may write)
+  const from = (k: { key: string }, ip: string | null, headers: Record<string, string> = {}) => {
+    const h = new Headers({ "x-api-key": k.key, ...headers });
+    if (ip !== null) h.set("x-real-ip", ip);
+    return new Request(BASE, { headers: h });
+  };
+
+  it("an empty list allows any address, as before; GET /api/peer says so and where the request was seen from", async () => {
+    const res = await api.about(req("", { key: ana.key, ip: "198.51.100.77" }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.allowedFrom, "any address");
+    assert.equal(body.seenFrom, "198.51.100.77");
+  });
+
+  it("from an allowed address: answered on every endpoint; GET /api/peer lists the key's own addresses", async () => {
+    const k = kept(["73.159.40.48"]);
+    const res = await api.about(from(k, "73.159.40.48"));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body.allowedFrom, ["73.159.40.48"]);
+    assert.equal(body.seenFrom, "73.159.40.48");
+    assert.equal((await api.thread(from(k, "73.159.40.48"))).status, 200);
+    assert.equal((await api.post(new Request(`${BASE}/messages`, { method: "POST", headers: { "x-api-key": k.key, "x-real-ip": "73.159.40.48" }, body: JSON.stringify({ body: "hi" }) }))).status, 201);
+    assert.equal(logs.length, 0);
+  });
+
+  it("from elsewhere: 403 address_not_allowed saying the address seen, one log line, nothing done; counted as a failure for that address", async () => {
+    const k = kept(["73.159.40.48"]);
+    const res = await api.post(new Request(`${BASE}/messages`, { method: "POST", headers: { "x-api-key": k.key, "x-real-ip": "198.51.100.9" }, body: JSON.stringify({ body: "hi" }) }));
+    assert.equal(res.status, 403);
+    const body = await res.json();
+    assert.equal(body.error.code, "address_not_allowed");
+    assert.match(body.error.message, /198\.51\.100\.9/);
+    assert.equal(store.messages.length, 0);
+    assert.deepEqual(store.touched, []);
+    assert.deepEqual(logs, ["[peers] key=kept-agent refused: from 198.51.100.9, not one of its allowed addresses"]);
+    for (let i = 0; i < 9; i++) assert.equal((await api.about(from(k, "198.51.100.9"))).status, 403);
+    const over = await api.about(from(k, "198.51.100.9"));
+    assert.equal(over.status, 429);
+    assert.ok(Number(over.headers.get("retry-after")) > 800);
+    assert.equal(logs.length, 10, "a 429 isn't logged again");
+    // (the allowed address goes on)
+    assert.equal((await api.about(from(k, "73.159.40.48"))).status, 200);
+    assert.equal((await api.notFound(from(k, "198.51.100.10"))).status, 403);
+  });
+
+  it("ranges, IPv6 and IPv4 mapped into IPv6", async () => {
+    const k = kept(["203.0.113.0/24", "2001:db8:aa::/48", "2001:db8::7"]);
+    for (const ip of ["203.0.113.1", "203.0.113.254", "::ffff:203.0.113.9", "2001:db8:aa:1::5", "2001:DB8:0:0:0:0:0:7"]) assert.equal((await api.about(from(k, ip))).status, 200, ip);
+    for (const ip of ["203.0.114.1", "2001:db8:ab::1", "2001:db8::8", "::1"]) assert.equal((await api.about(from(k, ip))).status, 403, ip);
+  });
+
+  it("only X-Real-IP counts: an X-Forwarded-For a client wrote is never read, and with no address seen a kept key is refused", async () => {
+    const k = kept(["73.159.40.48"]);
+    // a client's own X-Forwarded-For goes first in the header nginx passes on: ignored
+    assert.equal((await api.about(from(k, "198.51.100.9", { "x-forwarded-for": "73.159.40.48, 198.51.100.9" }))).status, 403);
+    assert.equal((await api.about(from(k, null, { "x-forwarded-for": "73.159.40.48" }))).status, 403);
+    assert.equal((await api.about(from(k, "not-an-address"))).status, 403);
+    assert.match(logs[1], /from an unknown address/);
+    // and the right one, whatever a client put before it
+    assert.equal((await api.about(from(k, "73.159.40.48", { "x-forwarded-for": "10.9.9.9" }))).status, 200);
+  });
+
+  it("a paused key kept elsewhere says nothing of its pause to a stranger's address", async () => {
+    const k = keyRow(8, "kept-paused", { allowedFrom: ["73.159.40.48"], paused: true });
+    store.keys.push(k.row);
+    assert.equal((await (await api.about(from(k, "198.51.100.9"))).json()).error.code, "address_not_allowed");
+    assert.equal((await (await api.about(from(k, "73.159.40.48"))).json()).error.code, "key_paused");
   });
 });

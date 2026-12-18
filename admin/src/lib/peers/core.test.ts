@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 import { RateLimiter } from "../portal/core";
 import {
   aboutKey,
+  addressAllowed,
+  clientAddressOf,
   expiryOf,
   keyFrom,
   keyHash,
@@ -13,6 +15,7 @@ import {
   newKey,
   nudgeLine,
   parseAfter,
+  parseAllowEntry,
   parseKey,
   parsePost,
   PEER_LIMITS,
@@ -212,5 +215,48 @@ describe("peers: GET /api/peer", () => {
     assert.deepEqual(a.peer.scopes, ["talk", "frontier"]);
     assert.ok(Object.keys(a.endpoints).includes("GET /admin/api/peer/frontier"));
     assert.ok(Object.keys(a.endpoints).includes("POST /admin/api/peer/frontier/<server>/v1/battle"));
+  });
+});
+
+describe("peers: the addresses a key is kept to", () => {
+  it("an entry is an address or a range, in one spelling; anything else is refused in words", () => {
+    const ok = (s: string) => {
+      const p = parseAllowEntry(s);
+      assert.ok("entry" in p, s);
+      return p.entry;
+    };
+    assert.equal(ok(" 73.159.40.48 "), "73.159.40.48");
+    assert.equal(ok("73.159.40.48/32"), "73.159.40.48");
+    assert.equal(ok("203.0.113.0/24"), "203.0.113.0/24");
+    assert.equal(ok("2001:DB8:0:0::1"), "2001:db8::1");
+    assert.equal(ok("2001:db8::/48"), "2001:db8::/48");
+    assert.equal(ok("::ffff:198.51.100.4"), "198.51.100.4");
+    for (const bad of ["", "73.159.40", "073.159.40.48", "73.159.40.48/33", "73.159.40.48/0", "2001:db8::/129", "73.159.40.48/08", "example.com", "1.2.3.4/24/1", "1.2.3.4 5.6.7.8", "*"]) {
+      assert.ok("error" in parseAllowEntry(bad), bad);
+    }
+  });
+
+  it("matches addresses and ranges of either family; an empty list is any address, a missing address none", () => {
+    const list = ["73.159.40.48", "203.0.113.0/24", "2001:db8::/32"];
+    for (const ip of ["73.159.40.48", "203.0.113.200", "::ffff:203.0.113.5", "2001:db8:1::1"]) assert.ok(addressAllowed(ip, list), ip);
+    for (const ip of ["73.159.40.49", "203.0.112.255", "2001:db9::1", "::1", "garbage"]) assert.ok(!addressAllowed(ip, list), ip);
+    assert.ok(!addressAllowed(null, list));
+    assert.ok(addressAllowed(null, []));
+    assert.ok(addressAllowed("198.51.100.1", []));
+  });
+
+  it("the client's address is X-Real-IP's (nginx sets it), never X-Forwarded-For's", () => {
+    assert.equal(clientAddressOf(new Headers({ "x-real-ip": "73.159.40.48", "x-forwarded-for": "1.2.3.4, 73.159.40.48" })), "73.159.40.48");
+    assert.equal(clientAddressOf(new Headers({ "x-forwarded-for": "73.159.40.48" })), null);
+    assert.equal(clientAddressOf(new Headers({ "x-real-ip": "::FFFF:73.159.40.48" })), "73.159.40.48");
+    assert.equal(clientAddressOf(new Headers({ "x-real-ip": "1.2.3.4, 5.6.7.8" })), null);
+  });
+
+  it("GET /api/peer shows the key its own addresses and where this request was seen from", () => {
+    const k = { name: "a", createdAt: new Date(), expiresAt: null, scopes: [] as string[] };
+    assert.equal(aboutKey(k, "/admin").allowedFrom, "any address");
+    const a = aboutKey({ ...k, allowedFrom: ["73.159.40.48"] }, "/admin", "73.159.40.48");
+    assert.deepEqual(a.allowedFrom, ["73.159.40.48"]);
+    assert.equal(a.seenFrom, "73.159.40.48");
   });
 });

@@ -895,7 +895,8 @@ export const mailReplies = pgTable(
  * Peers (src/lib/peers; migration 0042): outside agents holding an API key, each with one thread with the Chief of
  * Staff. Two new tables, declared here as mail_work and mail_replies are (nothing a build before 0042 reads selects
  * them), but read and written only with SQL in src/lib/peers/store.ts, which says "not ready" (the API's 503) while
- * they're missing.
+ * they're missing. peer_keys.allowed_from (migration 0043, text[], default empty: the addresses a key may be used from)
+ * is not declared here, on purpose (as mail_settings.act): store.ts reads it without naming it.
  */
 
 /** A peer's API key: only its SHA-256 is kept; `public_id` is the 8 characters after `spk_` that find it. */

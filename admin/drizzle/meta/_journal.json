@@ -302,6 +302,13 @@
       "when": 1797610862549,
       "tag": "0042_peers",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797614462549,
+      "tag": "0043_peer_allowed_from",
+      "breakpoints": true
     }
   ]
 }

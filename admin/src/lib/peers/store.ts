@@ -2,20 +2,22 @@
 // thread itself, and the claim on telling the chief. No "server-only" import and the db handed in, so the tests and the
 // CLI (scripts/peer.mts) give their own; the app's is in ./index.ts. SQL rather than Drizzle's selects, as
 // mail-requests' store: everything throws PeerNotReady while migration 0042 hasn't run (a build live before it), which
-// the API answers with 503.
+// the API answers with 503. A key's allowed addresses (`allowed_from`, migration 0043), not declared in schema.ts, are
+// read through to_jsonb(k), which names no column: before 0043 a key has no allowed addresses (any address, as
+// before), and only setting them says "not ready".
 
 import { sql, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
 import type * as schema from "../../db/schema";
-import { isPeerScope, messageRetryAfter, NAME_RE, newKey, PEER_LIMITS, type SentCounts } from "./core";
+import { isPeerScope, messageRetryAfter, NAME_RE, newKey, parseAllowEntry, PEER_LIMITS, type SentCounts } from "./core";
 
 export type Db = NodePgDatabase<typeof schema>;
 
-/** The migration hasn't run: the tables aren't there. */
+/** The migration hasn't run: the tables (0042) or the allowed addresses' column (0043) aren't there. */
 export class PeerNotReady extends Error {
-  constructor() {
-    super("Peers aren't ready on this server: its database change (migration 0042) hasn't run yet.");
+  constructor(migration = "0042") {
+    super(`Peers aren't ready on this server: its database change (migration ${migration}) hasn't run yet.`);
   }
 }
 
@@ -32,12 +34,12 @@ function pgCode(e: unknown): string | undefined {
   return undefined;
 }
 
-async function ready<T>(f: () => Promise<T>): Promise<T> {
+async function ready<T>(f: () => Promise<T>, migration?: string): Promise<T> {
   try {
     return await f();
   } catch (e) {
     // undefined_table, undefined_column
-    if (["42P01", "42703"].includes(pgCode(e) ?? "")) throw new PeerNotReady();
+    if (["42P01", "42703"].includes(pgCode(e) ?? "")) throw new PeerNotReady(migration);
     throw e;
   }
 }
@@ -65,6 +67,8 @@ export type PeerKey = {
   paused: boolean;
   nudgedAt: Date | null;
   nudgeError: string | null;
+  /** the addresses and ranges it may be used from (core.ts' parseAllowEntry); empty: any */
+  allowedFrom: string[];
 };
 
 type KeyRow = {
@@ -82,10 +86,12 @@ type KeyRow = {
   paused: boolean;
   nudged_at: Date | null;
   nudge_error: string | null;
+  allowed_from: unknown;
 };
 
+// (allowed_from through the row as JSON: null before 0043, rather than an error)
 const KEY_COLUMNS = sql.raw(
-  "k.id, k.public_id, k.key_hash, k.name, k.note, k.scopes, k.created_by, k.created_at, k.expires_at, k.revoked_at, k.last_used_at, k.paused, k.nudged_at, k.nudge_error",
+  "k.id, k.public_id, k.key_hash, k.name, k.note, k.scopes, k.created_by, k.created_at, k.expires_at, k.revoked_at, k.last_used_at, k.paused, k.nudged_at, k.nudge_error, to_jsonb(k) -> 'allowed_from' as allowed_from",
 );
 
 const keyOf = (r: KeyRow): PeerKey => ({
@@ -103,6 +109,7 @@ const keyOf = (r: KeyRow): PeerKey => ({
   paused: r.paused,
   nudgedAt: date(r.nudged_at),
   nudgeError: r.nudge_error,
+  allowedFrom: Array.isArray(r.allowed_from) ? r.allowed_from.filter((a): a is string => typeof a === "string") : [],
 });
 
 /** A key by the id in it (`spk_<id>_…`): the caller compares the hash. */
@@ -172,6 +179,28 @@ export async function setScope(db: Db, name: string, scope: string, on: boolean)
     );
     return r ? r.scopes : null;
   });
+}
+
+/**
+ * Add an address or range to a name's live key's allowed ones, or take it off (as parseAllowEntry spells it). Returns
+ * the list after, or null for no live key; PeerNotReady("0043") before that migration.
+ */
+export async function setAllowed(db: Db, name: string, entry: string, on: boolean): Promise<string[] | null> {
+  const p = parseAllowEntry(entry);
+  if ("error" in p) throw new PeerError(p.error);
+  return ready(async () => {
+    const [r] = await rows<{ allowed_from: string[] }>(
+      db,
+      on
+        ? sql`update peer_keys set allowed_from = case when ${p.entry} = any(allowed_from) then allowed_from else array_append(allowed_from, ${p.entry}) end
+              where name = ${name} and revoked_at is null and (${p.entry} = any(allowed_from) or cardinality(allowed_from) < ${PEER_LIMITS.allowEntries})
+              returning allowed_from`
+        : sql`update peer_keys set allowed_from = array_remove(allowed_from, ${p.entry}) where name = ${name} and revoked_at is null returning allowed_from`,
+    );
+    if (r) return r.allowed_from;
+    if (on && (await keyByName(db, name))?.revokedAt === null) throw new PeerError(`"${name}" has ${PEER_LIMITS.allowEntries} allowed addresses already: use a range, or take one off.`);
+    return null;
+  }, "0043");
 }
 
 /** Note that a key was used: at most one write a minute. */

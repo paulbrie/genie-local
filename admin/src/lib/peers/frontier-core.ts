@@ -4,11 +4,16 @@
 // what comes back is the worker's status and JSON, and nothing of where it lives (no address, host name, path or
 // certificate detail ever leaves here: errors are words of our own). See AGENTS.md "Peers".
 
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+
 /** One call the bridge passes: its method, the worker's path, how long it may take, whether it's logged when it goes well. */
 export type FrontierOp = { method: "GET" | "POST" | "DELETE"; op: "status" | "session" | "battle"; path: string; timeoutMs: number; body: boolean; logged: boolean };
 
-/** a battle can take minutes: the route's own limit (maxDuration) and nginx's in front are the ones that matter */
-export const BATTLE_TIMEOUT_MS = 15 * 60_000;
+/**
+ * A battle can take up to an hour (the owner): 65 minutes, in every wait mode. In the plain one the proxies in front
+ * decide first: nginx's proxy_read_timeout (300 s) and the hosting platform's edge cut an answer silent for longer.
+ */
+export const BATTLE_TIMEOUT_MS = 65 * 60_000;
 
 export const FRONTIER_OPS: readonly FrontierOp[] = [
   { method: "GET", op: "status", path: "/v1/status", timeoutMs: 10_000, body: false, logged: false },
@@ -48,6 +53,116 @@ export function sessionOf(headers: Headers): string | null | undefined {
 
 /** A worker's name as a peer gives it. */
 export const SERVER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+// ─── Waiting for a battle: plain, stream, async ────────────────────────────
+//
+// A worker answers a battle with one JSON object at its end and nothing before, and a battle can take an hour, while
+// every proxy in front of the admin cuts an answer that stays silent too long (nginx 300 s; the platform's edge: not
+// known, maybe 60 s). So the peer picks how to wait, with X-Bridge-Wait on POST …/v1/battle:
+//   plain (or none): the worker's status and body as they come (unchanged);
+//   stream: 200 at once, application/x-ndjson, a line {"state":"running","elapsed":<s>} at once and every 15 s, then
+//     ONE final line, the same object async's GET gives: {"state":"done","status":<the worker's>,"body":<its JSON>}
+//     or {"state":"failed","status":502|504,"error":{code,message}} (the worker's answer never came);
+//   async: 202 {job} at once; GET …/v1/battle/<job>: 202 {"state":"running"} until that final object, 200.
+// NDJSON rather than JSON behind leading whitespace: the HTTP status is spent (200) before the worker answers, so a
+// client has to read the real one from the body either way; one object a line is read with any line reader and
+// JSON.parse, the heartbeats say how long it has run, a stream cut short is plain to see (no final line), and the
+// final line is the very object the async mode returns.
+
+/** the request header that picks the mode */
+export const WAIT_HEADER = "x-bridge-wait";
+export type WaitMode = "plain" | "stream" | "async";
+
+/** X-Bridge-Wait as sent: none (or "plain") is plain; another word than the three, null (400). */
+export function waitModeOf(headers: Headers): WaitMode | null {
+  const v = (headers.get(WAIT_HEADER) ?? "").trim().toLowerCase();
+  if (v === "" || v === "plain") return "plain";
+  return v === "stream" || v === "async" ? v : null;
+}
+
+export const FRONTIER_WAIT = {
+  /** a heartbeat line in stream mode this often: well under any proxy's idle limit we know of (60 s and up) */
+  heartbeatMs: 15_000,
+  /** stream and async hold the worker's whole answer to wrap it: this much at most (the plain mode streams 32 MiB) */
+  answerBytes: 4 * 1024 * 1024,
+  /** a finished job's outcome is kept this long */
+  keepMs: 30 * 60_000,
+  /** async jobs a key may hold, running or finished and not read yet */
+  jobsPerKey: 64,
+  /** outcomes already read once, all keys together, past which the oldest of them go (they then read "expired") */
+  readKeptBytes: 64 * 1024 * 1024,
+  /** a key's GETs of its jobs, in a minute */
+  pollsPerMinute: 600,
+  /** what a running job's answer suggests between two polls */
+  pollAfterSeconds: 10,
+} as const;
+
+/** One line of the stream: JSON on one line, then a newline. */
+export const ndjsonLine = (v: unknown) => `${JSON.stringify(v)}\n`;
+
+/**
+ * The outcome of a battle the worker answered, as one line of JSON text: `{"state":"done","status":…,"body":…}`. A
+ * JSON answer goes in as the worker wrote it (its numbers never re-read, so a 64-bit id stays exact): a raw newline in
+ * valid JSON can only be whitespace between tokens, so they become spaces and the object stays on one line. An empty
+ * answer is `"body":null`; one that isn't JSON is `"body":null,"text":"…"`.
+ */
+export function doneText(status: number, text: string): string {
+  const head = `{"state":"done","status":${Math.trunc(status)},"body":`;
+  const t = text.trim();
+  if (!t) return `${head}null}`;
+  try {
+    JSON.parse(t);
+  } catch {
+    return `${head}null,"text":${JSON.stringify(text)}}`;
+  }
+  return `${head}${t.replace(/[\r\n]+/g, " ")}}`;
+}
+
+/** A battle whose answer never came (refused, timed out, cut, too large), as one line of JSON text. */
+export const failedText = (f: { status: number; code: string; message: string }) => JSON.stringify({ state: "failed", status: f.status, error: { code: f.code, message: f.message } });
+
+// ─── Async jobs' ids ────────────────────────────────────────────────────────
+//
+// `fj_` and 40 bytes, base64url: the process that made it (8 random bytes drawn at its start), 16 random bytes, and 16
+// of an HMAC over those, the key's id and the server, under a secret that outlives a restart (derived from
+// APP_ENC_KEY). So nobody guesses one; another key's job, or one asked for under another server, is a plain 404; and
+// after a restart the admin still knows a job was this key's and made by an earlier process, gone with it: "lost".
+
+export const JOB_ID_RE = /^fj_[A-Za-z0-9_-]{54}$/;
+
+const jobMac = (secret: Buffer, keyId: number, server: string, head: Buffer) =>
+  createHmac("sha256", secret).update(`fj1|${keyId}|${server}|`).update(head).digest().subarray(0, 16);
+
+/** A new job id for this key, server and process. */
+export function newJobId(secret: Buffer, boot: Buffer, keyId: number, server: string, random: (n: number) => Buffer = randomBytes): string {
+  const head = Buffer.concat([boot.subarray(0, 8), random(16)]);
+  return `fj_${Buffer.concat([head, jobMac(secret, keyId, server, head)]).toString("base64url")}`;
+}
+
+/** Whether `id` is one made for this key and server (else null: unknown to it), and by which process. */
+export function jobOrigin(id: string, secret: Buffer, keyId: number, server: string): { boot: Buffer } | null {
+  if (!JOB_ID_RE.test(id)) return null;
+  const raw = Buffer.from(id.slice(3), "base64url");
+  if (raw.length !== 40) return null;
+  const head = raw.subarray(0, 24);
+  if (!timingSafeEqual(raw.subarray(24), jobMac(secret, keyId, server, head))) return null;
+  return { boot: Buffer.from(head.subarray(0, 8)) };
+}
+
+/** The three ways to wait for a battle, for GET /api/peer and the pool (`at`: …/api/peer). */
+export function battleModes(at: string) {
+  const battleMinutes = BATTLE_TIMEOUT_MS / 60_000;
+  const battle = `${at}/frontier/<server>/v1/battle`;
+  return {
+    header: "X-Bridge-Wait: plain | stream | async (on POST …/v1/battle only; none is plain)",
+    plain: `The worker's own status and JSON when it answers. The bridge waits ${battleMinutes} minutes, but the proxies in front of this server cut an answer that stays silent longer than theirs (one of them after 300 s; another's limit isn't known), so use it only for short battles.`,
+    stream: `200 at once, Content-Type application/x-ndjson, one JSON object a line: {"state":"running","elapsed":<seconds>} at once and every ${FRONTIER_WAIT.heartbeatMs / 1000} s, then exactly one final line: {"state":"done","status":<the worker's HTTP status>,"body":<its JSON>} or {"state":"failed","status":502|504,"error":{"code","message"}} (the worker's answer never came: it may or may not have run the battle). No final line: the connection was cut. Leaving closes the bridge's call to the worker; whether the worker then drops the battle isn't in its documentation (DELETE …/v1/session cancels a session's outstanding tasks).`,
+    async: `202 {"job","state":"running","since","poll"} at once (Location: the poll address); GET ${battle}/<job> → 202 {"state":"running"} (poll every ${FRONTIER_WAIT.pollAfterSeconds} s or so), then 200 with the same final object as stream's ("done" or "failed"), kept ${FRONTIER_WAIT.keepMs / 60_000} minutes; 200 {"state":"lost"} if this server restarted meanwhile (the outcome is gone), {"state":"expired"} once it's no longer kept; 404 for another key's job. At most ${FRONTIER_WAIT.jobsPerKey} jobs a key, running or finished and not read yet (429).`,
+    limits: `${battleMinutes} minutes a battle in every mode; in stream and async the worker's answer is ${FRONTIER_WAIT.answerBytes / (1024 * 1024)} MiB at most.`,
+    workerSession:
+      "A worker's session ends after 10 idle minutes. Whether a battle under way counts as activity isn't documented (asked of the worker's author); until it is, a GET …/v1/status with X-Frontier-Session every few minutes during a long battle is cheap, though whether that counts isn't documented either.",
+  };
+}
 
 export type FrontierServer = { name: string; host: string; ip: string; port: number };
 export type Inventory = { servers: FrontierServer[]; cert: string; key: string; ca: string; version: string | null };

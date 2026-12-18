@@ -1,11 +1,13 @@
 // The frontier bridge (frontier.test.ts, against a stand-in worker with mutual TLS): `GET|POST|DELETE
-// /api/peer/frontier/<server>/v1/<status|session|battle>` and `GET /api/peer/frontier`, for a peer key holding the
-// `frontier` scope. The rules are frontier-core.ts; here, the inventory and the client certificate read at each
-// request from FRONTIER_BRIDGE_DIR (else ~/.config/frontier-bridge, a 0700 folder outside the repo), an https.Agent
-// made from them (kept while they don't change, keep-alive), and the call: the peer's JSON body as sent (1 MiB at
-// most), X-Frontier-Session the one header passed in, the worker's status and body (streamed) back with only its
-// content type. A log line per session made or ended and per failure, never per battle and never a body. The key
-// file's content goes only to TLS: never logged, never answered, never copied.
+// /api/peer/frontier/<server>/v1/<status|session|battle>`, `GET …/v1/battle/<job>` and `GET /api/peer/frontier`, for a
+// peer key holding the `frontier` scope. The rules are frontier-core.ts; here, the inventory and the client certificate
+// read at each request from FRONTIER_BRIDGE_DIR (else ~/.config/frontier-bridge, a 0700 folder outside the repo), an
+// https.Agent made from them (kept while they don't change, keep-alive), and the call: the peer's JSON body as sent (1
+// MiB at most), X-Frontier-Session the one header passed in, the worker's status and body (streamed) back with only its
+// content type. A battle may be waited for three ways (X-Bridge-Wait, frontier-core.ts): plain as above, stream
+// (heartbeat lines, then the outcome as a line) or async (a job, frontier-jobs.ts). A log line per session made or
+// ended and per failure, never per battle and never a body. The key file's content goes only to TLS: never logged,
+// never answered, never copied.
 
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -20,17 +22,26 @@ import type { RateLimiter } from "../portal/core";
 import { answer, authenticate, fail, guarded, type PeerApiDeps } from "./api";
 import {
   answerContentType,
+  battleModes,
+  doneText,
+  failedText,
   FRONTIER_LIMITS,
+  FRONTIER_WAIT,
   frontierOp,
+  JOB_ID_RE,
+  ndjsonLine,
   parseInventory,
   scrubInventory,
   sessionOf,
   SERVER_NAME_RE,
   upstreamFailure,
+  WAIT_HEADER,
+  waitModeOf,
   type FrontierOp,
   type FrontierServer,
   type Inventory,
 } from "./frontier-core";
+import type { FrontierJobs } from "./frontier-jobs";
 
 /** Where the inventory and the certificate are: FRONTIER_BRIDGE_DIR, else ~/.config/frontier-bridge. */
 export const bridgeDir = () => process.env.FRONTIER_BRIDGE_DIR || path.join(os.homedir(), ".config", "frontier-bridge");
@@ -167,18 +178,27 @@ async function textOf(r: Upstream, max: number): Promise<string> {
 export type FrontierDeps = PeerApiDeps & {
   /** the bridge's own limits, per key, all by the minute */
   frontierLimiter: RateLimiter;
+  /** the async battles: one store for the process (./index.ts keeps it on globalThis) */
+  jobs: FrontierJobs;
   /** the inventory's folder (tests) */
   dir?: () => string;
   /** shorter timeouts (tests) */
   timeoutMs?: (op: FrontierOp) => number;
+  /** the stream mode's heartbeat (tests) */
+  heartbeatMs?: number;
 };
 
 const NOT_CONFIGURED = () => fail(503, "not_configured", "The frontier bridge isn't configured on this server.");
+
+/** A JSON text we made ourselves (a job's outcome kept as text), answered as JSON, never cached. */
+const jsonText = (status: number, text: string, headers: Record<string, string> = {}) =>
+  new NextResponse(text, { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 
 /** The bridge's handlers, bound to their dependencies. */
 export function frontierApi(d: FrontierDeps) {
   const log = d.log ?? ((line: string) => console.warn(line));
   const minute = (limit: number): [number, number] => [limit, 60_000];
+  const at = `${d.basePath.replace(/\/$/, "")}/api/peer`;
 
   /** Authenticated, with the scope: the key, or the answer to give. */
   async function scoped(req: Request) {
@@ -193,8 +213,101 @@ export function frontierApi(d: FrontierDeps) {
     return fail(429, "rate_limited", `${limit} a minute at most.`, { "retry-after": String(Math.max(1, Math.ceil(d.frontierLimiter.waitMs(key, minute(limit)) / 1000))) });
   }
 
+  /**
+   * A battle waited for in full (stream and async): the final object's JSON text, the worker's outcome or our words
+   * for why it never came. Logged as the plain mode is: a failure or a worker's 4xx/5xx, never a body.
+   */
+  async function battleOutcome(
+    target: FrontierServer,
+    b: Loaded,
+    op: FrontierOp,
+    body: Buffer | null,
+    session: string | null,
+    signal: AbortSignal | undefined,
+    what: string,
+  ): Promise<string> {
+    const started = Date.now();
+    try {
+      const r = await callWorker(target, b.agent, { ...op, timeoutMs: d.timeoutMs?.(op) ?? op.timeoutMs }, body, session, signal);
+      if (r.status < 200 || r.status > 599) {
+        r.body.destroy();
+        log(`${what} status=${r.status} ms=${Date.now() - started}`);
+        return failedText({ status: 502, code: "upstream_error", message: `${target.name} gave an answer of another kind.` });
+      }
+      const text = await textOf(r, FRONTIER_WAIT.answerBytes);
+      if (r.status >= 400) {
+        log(`${what} status=${r.status} ms=${Date.now() - started}`);
+      }
+      return doneText(r.status, text);
+    } catch (e) {
+      if (signal?.aborted) {
+        log(`${what} client gone, call to the worker closed ms=${Date.now() - started}`);
+        return failedText({ status: 502, code: "client_gone", message: "The client left." });
+      }
+      const f = upstreamFailure(e, target.name);
+      log(`${what} status=${f.status} ${f.code} ms=${Date.now() - started}`);
+      return failedText(f);
+    }
+  }
+
+  /**
+   * Stream mode: 200 at once and a heartbeat line every 15 s while the worker works, then the outcome as the last line.
+   * The client leaving (Next aborts the request's signal and cancels this stream) closes the call to the worker.
+   * `no-transform` keeps Next's compression (and any proxy honouring it) off it: gzip would hold the small lines back.
+   */
+  function streamed(req: Request, run: (signal: AbortSignal) => Promise<string>): NextResponse {
+    const enc = new TextEncoder();
+    const gone = new AbortController();
+    const leave = () => gone.abort();
+    req.signal.addEventListener("abort", leave, { once: true });
+    const t0 = Date.now();
+    let beat: NodeJS.Timeout | null = null;
+    let open = true;
+    const stop = () => {
+      open = false;
+      if (beat) clearInterval(beat);
+      req.signal.removeEventListener("abort", leave);
+    };
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        const send = (line: string) => {
+          if (!open) return;
+          try {
+            c.enqueue(enc.encode(line));
+          } catch {
+            stop();
+          }
+        };
+        const running = () => send(ndjsonLine({ state: "running", elapsed: Math.round((Date.now() - t0) / 1000) }));
+        // (at once: Next sends the head with the first bytes, and the client knows the battle went to the worker)
+        running();
+        beat = setInterval(running, d.heartbeatMs ?? FRONTIER_WAIT.heartbeatMs);
+        // (battleOutcome doesn't throw; should it ever, the stream still ends on a final line)
+        const pending = run(gone.signal).catch(() => failedText({ status: 502, code: "upstream_error", message: "The battle's outcome couldn't be read." }));
+        void pending.then((outcome) => {
+          if (!open) return;
+          send(`${outcome}\n`);
+          stop();
+          try {
+            c.close();
+          } catch {
+            /* cancelled meanwhile */
+          }
+        });
+      },
+      cancel() {
+        stop();
+        gone.abort();
+      },
+    });
+    return new NextResponse(stream, {
+      status: 200,
+      headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" },
+    });
+  }
+
   return {
-    /** GET /api/peer/frontier: the workers by name, each with its status or why it couldn't be read. */
+    /** GET /api/peer/frontier: the workers by name, each with its status or why it couldn't be read; the wait modes. */
     pool: (req: Request) =>
       guarded(d, async () => {
         const a = await scoped(req);
@@ -229,7 +342,7 @@ export function frontierApi(d: FrontierDeps) {
             }
           }),
         );
-        return answer(200, { servers });
+        return answer(200, { servers, battleModes: battleModes(at) });
       }),
 
     /** GET|POST|DELETE /api/peer/frontier/<server>/v1/<op>: the call passed to that worker. */
@@ -239,6 +352,9 @@ export function frontierApi(d: FrontierDeps) {
         if (a instanceof NextResponse) return a;
         const op = frontierOp(req.method, opName);
         if (!op || !SERVER_NAME_RE.test(server)) return fail(404, "not_found", "No such endpoint: GET /api/peer lists them.");
+        // (only a battle is waited for; the header on another call is ignored)
+        const mode = op.op === "battle" ? waitModeOf(req.headers) : "plain";
+        if (mode === null) return fail(400, "bad_request", `${WAIT_HEADER} is plain, stream or async.`);
         let b: Loaded;
         try {
           b = await loadBridge(d.dir?.());
@@ -265,6 +381,23 @@ export function frontierApi(d: FrontierDeps) {
         }
         const started = Date.now();
         const what = `[peers] frontier key=${a.key.name} server=${server} op=${op.method} ${op.op}`;
+
+        if (mode === "stream") return streamed(req, (signal) => battleOutcome(target, b, op, body, session ?? null, signal, `${what} wait=stream`));
+        if (mode === "async") {
+          const job = d.jobs.create(a.key.id, server);
+          if (!job) {
+            return fail(429, "too_many_jobs", `${FRONTIER_WAIT.jobsPerKey} async battles a key at most, running or finished and not read yet: read the finished ones (GET …/v1/battle/<job>).`, {
+              "retry-after": String(FRONTIER_WAIT.pollAfterSeconds),
+            });
+          }
+          // (not tied to this request: the job runs on after the 202; only its timeout ends it)
+          void battleOutcome(target, b, op, body, session ?? null, undefined, `${what} wait=async`)
+            .catch(() => failedText({ status: 502, code: "upstream_error", message: "The battle's outcome couldn't be read." }))
+            .then((outcome) => d.jobs.finish(job.id, outcome));
+          const poll = `${at}/frontier/${server}/v1/battle/${job.id}`;
+          return answer(202, { job: job.id, state: "running", since: job.since.toISOString(), poll }, { location: poll, "retry-after": String(FRONTIER_WAIT.pollAfterSeconds) });
+        }
+
         let r: Upstream;
         try {
           r = await callWorker(target, b.agent, { ...op, timeoutMs: d.timeoutMs?.(op) ?? op.timeoutMs }, body, session ?? null, req.signal);
@@ -286,7 +419,35 @@ export function frontierApi(d: FrontierDeps) {
         }
         return new NextResponse(Readable.toWeb(r.body) as ReadableStream<Uint8Array>, { status: r.status, headers });
       }),
+
+    /**
+     * GET /api/peer/frontier/<server>/v1/battle/<job>: an async battle of this key's. 202 while it runs; 200 with the
+     * final object once in, or "lost" (made by an earlier process of the admin) or "expired" (no longer kept); 404 for
+     * anything not this key's under this server.
+     */
+    job: (req: Request, server: string, opName: string, id: string) =>
+      guarded(d, async () => {
+        const a = await scoped(req);
+        if (a instanceof NextResponse) return a;
+        if (req.method !== "GET" || opName !== "battle" || !SERVER_NAME_RE.test(server)) return fail(404, "not_found", "No such endpoint: GET /api/peer lists them.");
+        const over = limited(`jobs:${a.key.id}`, FRONTIER_WAIT.pollsPerMinute);
+        if (over) return over;
+        const v = JOB_ID_RE.test(id) ? d.jobs.view(id, a.key.id, server) : ({ kind: "unknown" } as const);
+        switch (v.kind) {
+          case "unknown":
+            return fail(404, "not_found", "No such job for this key and server.");
+          case "running":
+            return answer(202, { job: id, state: "running", since: v.since.toISOString(), elapsed: v.elapsed }, { "retry-after": String(FRONTIER_WAIT.pollAfterSeconds) });
+          case "finished":
+            return jsonText(200, `{"job":${JSON.stringify(id)},${v.outcome.slice(1)}`);
+          case "lost":
+            return answer(200, { job: id, state: "lost", message: "This server restarted while the job ran or was kept: its outcome is gone. The worker may or may not have run the battle." });
+          case "expired":
+            return answer(200, { job: id, state: "expired", message: `Its outcome is no longer kept (${FRONTIER_WAIT.keepMs / 60_000} minutes after it finished).` });
+        }
+      }),
   };
 }
 
 export type FrontierApi = ReturnType<typeof frontierApi>;
+

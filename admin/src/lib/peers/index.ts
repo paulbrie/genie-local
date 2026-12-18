@@ -1,5 +1,7 @@
 import "server-only";
 
+import { createHmac, randomBytes } from "node:crypto";
+
 import { db } from "@/db";
 import { chiefOf } from "@/lib/chief-of-staff";
 import { RateLimiter } from "@/lib/portal/core";
@@ -10,13 +12,19 @@ import { peerApi, type PeerApi } from "./api";
 import { PEER_CLI, PEER_LIMITS } from "./core";
 import { PeerDelivery } from "./delivery";
 import { frontierApi, type FrontierApi } from "./frontier";
+import { FRONTIER_WAIT } from "./frontier-core";
+import { FrontierJobs } from "./frontier-jobs";
 import { keyByPublicId, peerThread, postPeerMessage, touchKey } from "./store";
 
 // Peers in the app: the API's handlers on the app's database, and the sweeper that tells the chief (the live admin's,
 // src/instrumentation.ts, or PEERS_ON_DEV=1; PEERS=off stops it). See AGENTS.md "Peers".
 
 type State = { delivery: PeerDelivery; timer: NodeJS.Timeout | null; run: () => void };
-const g = globalThis as unknown as { __peerSweeper?: State; __peerLimiters?: { reads: RateLimiter; badAuth: RateLimiter; frontier: RateLimiter } };
+const g = globalThis as unknown as {
+  __peerSweeper?: State;
+  __peerLimiters?: { reads: RateLimiter; badAuth: RateLimiter; frontier: RateLimiter };
+  __frontierJobs?: FrontierJobs;
+};
 
 /** Every 30 s, a sweep: never throws, never holds the process up. */
 export function startPeerSweeper(): void {
@@ -82,7 +90,29 @@ export function peerRoutes(): PeerApi {
   return peerApi(deps());
 }
 
+/**
+ * The async battles of this process, one store for every route (each is a bundle of its own). Their ids are signed
+ * with a secret derived from APP_ENC_KEY, so after a restart a job of the process before reads "lost" to its key;
+ * without APP_ENC_KEY, a secret of this process's (such a job is then a 404). Finished ones are swept every minute.
+ */
+function jobs(): FrontierJobs {
+  if (!g.__frontierJobs) {
+    const enc = process.env.APP_ENC_KEY;
+    const secret = enc ? createHmac("sha256", enc).update("frontier-bridge-jobs").digest() : randomBytes(32);
+    const store = new FrontierJobs({ secret });
+    setInterval(() => store.prune(), 60_000).unref();
+    g.__frontierJobs = store;
+  }
+  return g.__frontierJobs;
+}
+
+/** A test instance's shorter heartbeat (FRONTIER_HEARTBEAT_MS, 1 to 15 s), to try it behind a proxy cutting at 5 s. */
+function heartbeatMs(): number | undefined {
+  const v = Number(process.env.FRONTIER_HEARTBEAT_MS);
+  return Number.isInteger(v) && v >= 1000 && v <= FRONTIER_WAIT.heartbeatMs ? v : undefined;
+}
+
 /** The frontier bridge's handlers (src/app/api/peer/frontier), for keys with the frontier scope. */
 export function frontierRoutes(): FrontierApi {
-  return frontierApi({ ...deps(), frontierLimiter: limiters().frontier });
+  return frontierApi({ ...deps(), frontierLimiter: limiters().frontier, jobs: jobs(), heartbeatMs: heartbeatMs() });
 }

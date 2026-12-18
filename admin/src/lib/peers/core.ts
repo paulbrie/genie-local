@@ -4,11 +4,12 @@
 // saying whose words they are) and what it may answer (nothing a redaction would mask). See AGENTS.md "Peers".
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { BlockList, isIP } from "node:net";
 
 import { mailSafe } from "../mail-requests/digest-core";
 import { cleanText } from "../mail-requests/core";
 import { SECRET_PATTERNS } from "../repo-file-guard";
-import { FRONTIER_LIMITS } from "./frontier-core";
+import { BATTLE_TIMEOUT_MS, battleModes, FRONTIER_LIMITS, FRONTIER_WAIT } from "./frontier-core";
 
 // ─── Limits ─────────────────────────────────────────────────────────────────
 
@@ -31,6 +32,8 @@ export const PEER_LIMITS = {
   sweepMs: 30_000,
   /** messages in one answer of the thread */
   threadPage: 200,
+  /** a key's allowed addresses and ranges */
+  allowEntries: 32,
 } as const;
 
 /** [how many, within how many ms], as the portal's RateLimiter takes them. */
@@ -241,17 +244,27 @@ export const NEVER_TOLD = [
   "this server's internals: paths, addresses, configuration, other agents or terminals",
 ];
 
-/** GET /api/peer's answer for a key. */
-export function aboutKey(k: { name: string; createdAt: Date; expiresAt: Date | null; scopes: readonly string[] }, basePath: string) {
+/**
+ * GET /api/peer's answer for a key. `seenFrom`: the address this request came from as the admin sees it
+ * (`clientAddressOf`), what its allowed addresses are checked against.
+ */
+export function aboutKey(
+  k: { name: string; createdAt: Date; expiresAt: Date | null; scopes: readonly string[]; allowedFrom?: readonly string[] },
+  basePath: string,
+  seenFrom: string | null = null,
+) {
   const at = `${basePath.replace(/\/$/, "")}/api/peer`;
   const frontier = k.scopes.includes("frontier");
   return {
     peer: { name: k.name, createdAt: k.createdAt.toISOString(), expiresAt: k.expiresAt?.toISOString() ?? null, scopes: ["talk", ...k.scopes.filter(isPeerScope)] },
+    allowedFrom: k.allowedFrom?.length ? [...k.allowedFrom] : "any address",
+    seenFrom,
     scope: SCOPE_STATEMENT,
     ...(frontier
       ? {
           frontier:
-            "This key also holds the frontier scope: four calls on the frontier workers, passed as you send them (the JSON body and X-Frontier-Session; nothing else) and answered with the worker's own status and JSON. A worker has one session at a time, held by this server's certificate, so every key with this scope shares it: a 409 means one is open.",
+            "This key also holds the frontier scope: four calls on the frontier workers, passed as you send them (the JSON body and X-Frontier-Session; nothing else) and answered with the worker's own status and JSON. A worker has one session at a time, held by this server's certificate, so every key with this scope shares it: a 409 means one is open. A battle may take a long time: battleModes says how to wait for it.",
+          battleModes: battleModes(at),
         }
       : {}),
     mayAsk: MAY_ASK,
@@ -273,10 +286,14 @@ export function aboutKey(k: { name: string; createdAt: Date; expiresAt: Date | n
             frontierSessionsPerMinute: FRONTIER_LIMITS.sessionsPerMinute,
             frontierRequestBytes: FRONTIER_LIMITS.requestBytes,
             frontierBattles: "no limit of ours: each worker takes 8 at once",
+            frontierBattleMinutes: BATTLE_TIMEOUT_MS / 60_000,
+            frontierAsyncJobs: FRONTIER_WAIT.jobsPerKey,
+            frontierJobPollsPerMinute: FRONTIER_WAIT.pollsPerMinute,
           }
         : {}),
     },
-    errors: '{"error": {"code": "…", "message": "…"}}: 400 bad request, 401 no valid key, 413 too large, 429 too many (see Retry-After), 404 anything else.',
+    errors:
+      '{"error": {"code": "…", "message": "…"}}: 400 bad request, 401 no valid key, 403 not allowed (address_not_allowed: this key is limited to other addresses), 413 too large, 429 too many (see Retry-After), 404 anything else.',
     endpoints: {
       [`GET ${at}`]: "this: who the key is, what it may do, the limits",
       [`POST ${at}/messages`]: '{"body": "…", "idempotencyKey": "…" (optional)} → 201 {"message"}: a message to the Chief of Staff (the same idempotencyKey again returns the first, 200)',
@@ -286,7 +303,8 @@ export function aboutKey(k: { name: string; createdAt: Date; expiresAt: Date | n
             [`GET ${at}/frontier`]: "the frontier workers by name, each with its status (or why it couldn't be read)",
             [`GET ${at}/frontier/<server>/v1/status`]: "a worker's status",
             [`POST ${at}/frontier/<server>/v1/session`]: "{version, count, mode, base, settings} → 201 with the session's id: one session per worker, ended after 10 idle minutes",
-            [`POST ${at}/frontier/<server>/v1/battle`]: "{seq, task}, with X-Frontier-Session: <id>; may take minutes",
+            [`POST ${at}/frontier/<server>/v1/battle`]: "{seq, task}, with X-Frontier-Session: <id>; may take long: X-Bridge-Wait: plain | stream | async (battleModes)",
+            [`GET ${at}/frontier/<server>/v1/battle/<job>`]: "an async battle of this key's: 202 running, then 200 with its outcome (battleModes.async)",
             [`DELETE ${at}/frontier/<server>/v1/session`]: "with X-Frontier-Session: <id>: ends it",
           }
         : {}),
@@ -296,3 +314,76 @@ export function aboutKey(k: { name: string; createdAt: Date; expiresAt: Date | n
 
 /** The error body every peer route answers with. */
 export const errorBody = (code: string, message: string) => ({ error: { code, message } });
+
+// ─── Where a request comes from, and the addresses a key is kept to ────────
+//
+// The admin listens on the loopback only, so every request reaches it through this box's nginx (ft-admin), which sets
+// X-Real-IP to its $remote_addr, replacing whatever a client sent. nginx itself sits behind the platform's edge (a
+// 10.x address): with `set_real_ip_from 10.0.0.0/8; real_ip_header X-Forwarded-For; real_ip_recursive on`, its
+// $remote_addr is the right-most X-Forwarded-For element that isn't a 10.x address, that is the address the edge saw
+// the connection come from and appended. Checked on 2026-12-18: a request through the edge sent with
+// `X-Forwarded-For: 203.0.113.9, 10.1.2.3` and `X-Real-IP: 203.0.113.10` was logged by nginx under the sender's real
+// address. So X-Real-IP is the one header read here, never X-Forwarded-For (its first elements are whatever the
+// client wrote). What it can't tell: a sender inside 10.0.0.0/8 talking to nginx's port directly can claim any address.
+
+/**
+ * The address a request came from, as this box's nginx resolved it (X-Real-IP; an IPv4 address mapped into IPv6 as
+ * the IPv4 one), or null when there is none or it isn't an address (a request that didn't come through nginx).
+ */
+export function clientAddressOf(headers: Headers): string | null {
+  const v = (headers.get("x-real-ip") ?? "").trim();
+  return v ? canonicalIp(v) : null;
+}
+
+/** An IP address in one spelling (IPv6 lowercase and shortened, ::ffff:a.b.c.d as a.b.c.d), or null. */
+function canonicalIp(s: string): string | null {
+  const v = s.trim();
+  if (isIP(v) === 4) return v;
+  if (isIP(v) !== 6) return null;
+  let host: string;
+  try {
+    host = new URL(`http://[${v}]/`).hostname.slice(1, -1);
+  } catch {
+    return null;
+  }
+  const mapped = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mapped) {
+    const [hi, lo] = [parseInt(mapped[1], 16), parseInt(mapped[2], 16)];
+    return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  }
+  return host;
+}
+
+/**
+ * An entry of a key's allowed addresses as typed (`73.159.40.48`, `203.0.113.0/24`, `2001:db8::1`, `2001:db8::/48`),
+ * in one spelling, or why not. A range's prefix is 1 to 32 (IPv4) or 1 to 128 (IPv6): none at all is what an empty
+ * list already means.
+ */
+export function parseAllowEntry(s: string): { entry: string } | { error: string } {
+  const m = s.trim().match(/^([^/\s]+)(?:\/(\d{1,3}))?$/);
+  const ip = m ? canonicalIp(m[1]) : null;
+  if (!m || !ip) return { error: `"${s.trim().slice(0, 60)}" isn't an IP address or a range (address/prefix).` };
+  if (m[2] === undefined) return { entry: ip };
+  const prefix = Number(m[2]);
+  const max = isIP(ip) === 4 ? 32 : 128;
+  if (prefix < 1 || prefix > max || String(prefix) !== m[2]) return { error: `A range's prefix is 1 to ${max} here.` };
+  return { entry: prefix === max ? ip : `${ip}/${prefix}` };
+}
+
+/** Whether a request from `address` may use a key kept to `allowed` (empty: any address, as before 0043). */
+export function addressAllowed(address: string | null, allowed: readonly string[]): boolean {
+  if (!allowed.length) return true;
+  const ip = address ? canonicalIp(address) : null;
+  if (!ip) return false;
+  const type = isIP(ip) === 4 ? "ipv4" : "ipv6";
+  const list = new BlockList();
+  for (const a of allowed) {
+    const p = parseAllowEntry(a);
+    if ("error" in p) continue;
+    const [net, prefix] = p.entry.split("/");
+    if ((isIP(net) === 4 ? "ipv4" : "ipv6") !== type) continue;
+    if (prefix === undefined) list.addAddress(net, type);
+    else list.addSubnet(net, Number(prefix), type);
+  }
+  return list.check(ip, type);
+}

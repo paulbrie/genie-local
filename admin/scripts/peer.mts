@@ -5,6 +5,7 @@
 //   npm --prefix /opt/project/admin run -s peer -- key create <name> [--note "…"] [--expires <days>|never]
 //   … key revoke <name> | key pause <name> | key resume <name> | key list
 //   … key scope <name> add|remove frontier
+//   … key allow <name> add|remove <address or range> | key allow <name> list   (none: any address)
 //   … inbox                     the peers' messages not answered yet (no text: `read` shows it)
 //   … read <id> [<id>…]         a message's text, as untrusted outside text, marked read
 //   … read <name>               that peer's unread messages
@@ -26,12 +27,14 @@ import { expiryOf, keptBody, NAME_RE, PEER_CLI, READ_HEADER, replyRefusal, sanit
 import {
   createKey,
   inbox,
+  keyByName,
   listKeys,
   PeerError,
   PeerNotReady,
   readForChief,
   replyToPeer,
   revokeKey,
+  setAllowed,
   setPaused,
   setScope,
   threadByName,
@@ -40,7 +43,8 @@ import {
 } from "../src/lib/peers/store";
 
 const USAGE = `usage: peer key create <name> [--note "…"] [--expires <days>|never] | key revoke|pause|resume <name> | key list
-            | key scope <name> add|remove frontier | inbox | read <id…> | read <name> | reply <name> "…" (or - for stdin)
+            | key scope <name> add|remove frontier | key allow <name> add|remove <address or range> | key allow <name> list
+            | inbox | read <id…> | read <name> | reply <name> "…" (or - for stdin)
             | thread <name> [--limit 30]`;
 
 class Usage extends Error {}
@@ -121,6 +125,22 @@ async function run(db: Db, argv: string[]): Promise<void> {
       console.log(`"${who}": ${["talk", ...scopes].join(", ")}`);
       return;
     }
+    if (sub === "allow") {
+      const [how, entry] = more;
+      const n = name(who);
+      const from = (list: string[]) => (list.length ? list.join(", ") : "any address");
+      if (how === "list" && !entry) {
+        const key = await keyByName(db, n);
+        if (!key || key.revokedAt) throw new PeerError(`No live key named "${n}".`);
+        console.log(`"${n}" may be used from: ${from(key.allowedFrom)}`);
+        return;
+      }
+      if ((how !== "add" && how !== "remove") || !entry) throw new Usage("key allow <name> add|remove <address or range> | key allow <name> list");
+      const list = await setAllowed(db, n, entry, how === "add");
+      if (!list) throw new PeerError(`No live key named "${n}".`);
+      console.log(`"${n}" may be used from: ${from(list)}${list.length ? " (a request from elsewhere gets 403)" : ""}`);
+      return;
+    }
     if (sub === "list") {
       const list = await listKeys(db);
       if (!list.length) return void console.log("No peer keys.");
@@ -131,6 +151,7 @@ async function run(db: Db, argv: string[]): Promise<void> {
             k.name.padEnd(20),
             state.padEnd(8),
             ["talk", ...k.scopes].join(",").padEnd(14),
+            `from ${k.allowedFrom.length ? k.allowedFrom.join(",") : "any"}`,
             `made ${at(k.createdAt)}`,
             `used ${at(k.lastUsedAt)}`,
             `expires ${k.expiresAt ? at(k.expiresAt) : "never"}`,
