@@ -11,8 +11,8 @@ type Ctx = { params: Promise<{ server: string; op: string }> };
 
 /**
  * The frontier bridge (src/lib/peers/frontier.ts): exactly GET v1/status, POST v1/session, DELETE v1/session and
- * POST v1/battle on a worker (X-Bridge-Wait: plain, stream or async), for a key with the frontier scope; anything
- * else 404.
+ * POST v1/battle on a worker (X-Bridge-Wait: plain, stream or async; Idempotency-Key with async), for a key with the
+ * frontier scope, and GET v1/battle, the bridge's own: the key's async battles on that worker; anything else 404.
  */
 const call = async (req: Request, { params }: Ctx) => {
   const { server, op } = await params;

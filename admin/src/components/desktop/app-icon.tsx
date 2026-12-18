@@ -38,6 +38,7 @@ const TINTS: Record<string, Tint> = {
   "/nginx": { from: "#22c55e", to: "#14532d" },
   "/firewall": { from: "#fdba74", to: "#c2410c" },
   "/railway": { from: "#3b3486", to: "#13112e", glyph: "#e9d5ff" },
+  "/frontier": { from: "#a5b4fc", to: "#1e3a8a" },
   "/diagrams": { from: "#67e8f9", to: "#0e7490" },
   "/recipes": { from: "#d9f99d", to: "#4d7c0f" },
   "/logs": { from: "#d6d3d1", to: "#57534e" },

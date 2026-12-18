@@ -1,0 +1,256 @@
+/*
+ * The Frontier page (src/app/frontier, frontier-page.tsx and its parts import it). Its look is here, as named classes
+ * built with @apply, not as utilities in globals.css's sheet: a deploy's build reuses the last build's webpack cache,
+ * which has handed back the client stylesheet of the build before (see agent-team-overlay.css), so utilities seen for
+ * the first time in a new component can be missing on the live admin. A stylesheet of its own is compiled when it is
+ * new or changed.
+ * @reference: the theme and variants of globals.css, none of its CSS emitted again here.
+ */
+@reference "../../app/globals.css";
+
+.fr {
+  @apply mx-auto w-full max-w-5xl min-w-0 flex-1 space-y-4 p-4 sm:p-6;
+}
+
+.fr-head {
+  @apply flex flex-wrap items-start justify-between gap-3;
+}
+
+.fr-title {
+  @apply text-2xl font-semibold tracking-tight;
+}
+
+.fr-lead {
+  @apply max-w-3xl text-sm text-muted-foreground;
+}
+
+/* On · 3 workers / Off / Not set up */
+.fr-state {
+  @apply inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-medium;
+}
+
+.fr-tabs-list {
+  @apply max-w-full justify-start overflow-x-auto;
+}
+
+.fr-section {
+  @apply min-w-0 space-y-3 pt-2;
+}
+
+.fr-bar {
+  @apply flex flex-wrap items-center justify-between gap-2;
+}
+
+.fr-bar-actions {
+  @apply flex flex-wrap items-center gap-2;
+}
+
+.fr-summary {
+  @apply text-sm text-muted-foreground;
+}
+
+.fr-list {
+  @apply grid min-w-0 gap-2;
+}
+
+.fr-card {
+  @apply min-w-0 space-y-2 rounded-lg border bg-card p-3 text-sm text-card-foreground shadow-xs;
+}
+
+.fr-card[data-off] {
+  @apply bg-muted/30;
+}
+
+.fr-card[data-alert="bad"] {
+  @apply border-destructive/50;
+}
+
+.fr-card[data-alert="warn"] {
+  @apply border-amber-500/60;
+}
+
+.fr-card-top {
+  @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1;
+}
+
+.fr-card-title {
+  @apply flex min-w-0 items-center gap-2;
+}
+
+.fr-name {
+  @apply font-mono text-sm font-semibold;
+}
+
+.fr-muted {
+  @apply text-xs text-muted-foreground;
+}
+
+.fr-mono {
+  @apply font-mono text-xs break-all;
+}
+
+.fr-actions {
+  @apply ml-auto flex flex-wrap items-center gap-1;
+}
+
+.fr-status {
+  @apply flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs;
+}
+
+.fr-good {
+  @apply text-emerald-700 dark:text-emerald-400;
+}
+
+.fr-bad {
+  @apply text-destructive;
+}
+
+.fr-amber {
+  @apply text-amber-700 dark:text-amber-400;
+}
+
+.fr-badge {
+  @apply inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap;
+}
+
+.fr-badge[data-tone="good"] {
+  @apply border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300;
+}
+
+.fr-badge[data-tone="warn"] {
+  @apply border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-300;
+}
+
+.fr-badge[data-tone="bad"] {
+  @apply border-destructive/40 bg-destructive/10 text-destructive;
+}
+
+.fr-badge[data-tone="off"] {
+  @apply text-muted-foreground;
+}
+
+.fr-empty {
+  @apply space-y-3 rounded-lg border border-dashed bg-card p-5 text-sm sm:p-6;
+}
+
+.fr-empty-title {
+  @apply text-base font-semibold;
+}
+
+.fr-note {
+  @apply rounded-md border px-3 py-2 text-sm text-muted-foreground;
+}
+
+.fr-warn {
+  @apply rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200;
+}
+
+.fr-error {
+  @apply rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive;
+}
+
+.fr-problems {
+  @apply list-disc space-y-0.5 pl-5;
+}
+
+/* a copyable block: commands, a certificate, an address */
+.fr-code {
+  @apply relative max-h-72 min-w-0 overflow-auto rounded-md border bg-muted/50 p-2 pr-11 font-mono text-xs break-all whitespace-pre-wrap;
+}
+
+.fr-code-copy {
+  @apply absolute top-1.5 right-1.5;
+}
+
+.fr-dl {
+  @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs;
+}
+
+.fr-dl dt {
+  @apply text-muted-foreground;
+}
+
+.fr-dl dd {
+  @apply min-w-0 break-all;
+}
+
+.fr-form {
+  @apply grid min-w-0 gap-3;
+}
+
+.fr-field {
+  @apply grid min-w-0 gap-1;
+}
+
+.fr-row2 {
+  @apply grid gap-3 sm:grid-cols-2;
+}
+
+.fr-help {
+  @apply text-xs text-muted-foreground;
+}
+
+.fr-dialog {
+  @apply max-h-[90vh] overflow-y-auto sm:max-w-lg;
+}
+
+.fr-textarea {
+  @apply min-h-28 font-mono text-xs;
+}
+
+.fr-choice {
+  @apply flex items-center gap-2 text-sm;
+}
+
+.fr-choices {
+  @apply flex flex-wrap gap-x-4 gap-y-2;
+}
+
+.fr-chips {
+  @apply flex flex-wrap gap-1;
+}
+
+.fr-chip {
+  @apply rounded border px-1.5 py-0.5 font-mono text-[11px];
+}
+
+/* the key, shown once */
+.fr-key {
+  @apply rounded-md border border-amber-500/60 bg-amber-500/10 p-3 font-mono text-xs break-all;
+}
+
+.fr-steps {
+  @apply list-decimal space-y-4 pl-5 text-sm;
+}
+
+.fr-steps > li {
+  @apply space-y-2;
+}
+
+.fr-details {
+  @apply rounded-lg border bg-card p-3 text-sm;
+}
+
+.fr-details > summary {
+  @apply cursor-pointer font-medium select-none;
+}
+
+.fr-details[open] > summary {
+  @apply mb-3;
+}
+
+.fr-select {
+  @apply h-8 max-w-full min-w-0 rounded-md border bg-background px-2 text-sm;
+}
+
+.fr-inline {
+  @apply flex min-w-0 flex-wrap items-end gap-2;
+}
+
+.fr-table-wrap {
+  @apply min-w-0 overflow-x-auto rounded-lg border;
+}
+
+.fr-filters {
+  @apply flex flex-wrap items-center gap-2;
+}

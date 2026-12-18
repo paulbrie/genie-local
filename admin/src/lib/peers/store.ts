@@ -2,9 +2,10 @@
 // thread itself, and the claim on telling the chief. No "server-only" import and the db handed in, so the tests and the
 // CLI (scripts/peer.mts) give their own; the app's is in ./index.ts. SQL rather than Drizzle's selects, as
 // mail-requests' store: everything throws PeerNotReady while migration 0042 hasn't run (a build live before it), which
-// the API answers with 503. A key's allowed addresses (`allowed_from`, migration 0043), not declared in schema.ts, are
-// read through to_jsonb(k), which names no column: before 0043 a key has no allowed addresses (any address, as
-// before), and only setting them says "not ready".
+// the API answers with 503. A key's allowed addresses (`allowed_from`, migration 0043) and its frontier grant
+// (`frontier_grant`, migration 0045), neither declared in schema.ts, are read through to_jsonb(k), which names no
+// column: before 0043 a key has no allowed addresses (any address, as before), before 0045 no grant (everything the
+// scope gives, as before), and only setting them says "not ready".
 
 import { sql, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -25,7 +26,7 @@ export class PeerNotReady extends Error {
 export class PeerError extends Error {}
 
 /** Postgres's error code, through Drizzle's wrapping. */
-function pgCode(e: unknown): string | undefined {
+export function pgCode(e: unknown): string | undefined {
   let x = e as { code?: unknown; cause?: unknown } | undefined;
   for (let i = 0; i < 4 && x; i++) {
     if (typeof x.code === "string" && /^[0-9A-Z]{5}$/.test(x.code)) return x.code;
@@ -34,7 +35,7 @@ function pgCode(e: unknown): string | undefined {
   return undefined;
 }
 
-async function ready<T>(f: () => Promise<T>, migration?: string): Promise<T> {
+export async function ready<T>(f: () => Promise<T>, migration?: string): Promise<T> {
   try {
     return await f();
   } catch (e) {
@@ -44,11 +45,11 @@ async function ready<T>(f: () => Promise<T>, migration?: string): Promise<T> {
   }
 }
 
-async function rows<T>(db: Db, q: SQL): Promise<T[]> {
+export async function rows<T>(db: Db, q: SQL): Promise<T[]> {
   return ((await db.execute(q)) as unknown as { rows: T[] }).rows;
 }
 
-const date = (v: unknown): Date | null => (v === null || v === undefined ? null : v instanceof Date ? v : new Date(String(v)));
+export const date = (v: unknown): Date | null => (v === null || v === undefined ? null : v instanceof Date ? v : new Date(String(v)));
 
 // ─── Keys ───────────────────────────────────────────────────────────────────
 
@@ -69,9 +70,11 @@ export type PeerKey = {
   nudgeError: string | null;
   /** the addresses and ranges it may be used from (core.ts' parseAllowEntry); empty: any */
   allowedFrom: string[];
+  /** which workers and calls the frontier scope gives it, as stored (frontier-core.ts' parseGrant reads it); null: all */
+  frontierGrant: unknown;
 };
 
-type KeyRow = {
+export type KeyRow = {
   id: number;
   public_id: string;
   key_hash: string;
@@ -87,14 +90,15 @@ type KeyRow = {
   nudged_at: Date | null;
   nudge_error: string | null;
   allowed_from: unknown;
+  frontier_grant: unknown;
 };
 
-// (allowed_from through the row as JSON: null before 0043, rather than an error)
-const KEY_COLUMNS = sql.raw(
-  "k.id, k.public_id, k.key_hash, k.name, k.note, k.scopes, k.created_by, k.created_at, k.expires_at, k.revoked_at, k.last_used_at, k.paused, k.nudged_at, k.nudge_error, to_jsonb(k) -> 'allowed_from' as allowed_from",
+// (allowed_from and frontier_grant through the row as JSON: null before 0043 and 0045, rather than an error)
+export const KEY_COLUMNS = sql.raw(
+  "k.id, k.public_id, k.key_hash, k.name, k.note, k.scopes, k.created_by, k.created_at, k.expires_at, k.revoked_at, k.last_used_at, k.paused, k.nudged_at, k.nudge_error, to_jsonb(k) -> 'allowed_from' as allowed_from, to_jsonb(k) -> 'frontier_grant' as frontier_grant",
 );
 
-const keyOf = (r: KeyRow): PeerKey => ({
+export const keyOf = (r: KeyRow): PeerKey => ({
   id: r.id,
   publicId: r.public_id,
   keyHash: r.key_hash,
@@ -110,6 +114,7 @@ const keyOf = (r: KeyRow): PeerKey => ({
   nudgedAt: date(r.nudged_at),
   nudgeError: r.nudge_error,
   allowedFrom: Array.isArray(r.allowed_from) ? r.allowed_from.filter((a): a is string => typeof a === "string") : [],
+  frontierGrant: r.frontier_grant ?? null,
 });
 
 /** A key by the id in it (`spk_<id>_…`): the caller compares the hash. */

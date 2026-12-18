@@ -21,6 +21,7 @@ export const PAGE_ROUTES = [
   "/docker",
   "/files",
   "/firewall",
+  "/frontier",
   "/login",
   "/logins",
   "/logs",

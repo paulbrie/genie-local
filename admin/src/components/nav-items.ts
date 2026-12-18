@@ -16,6 +16,7 @@ import {
   MessagesSquare,
   Network,
   FolderOpen,
+  Satellite,
   FolderKanban,
   ScrollText,
   Server,
@@ -61,6 +62,8 @@ export const NAV: NavItem[] = [
   { href: "/nginx", label: "Nginx", icon: Network },
   { href: "/firewall", label: "Firewall", icon: BrickWallShield },
   { href: "/railway", label: "Railway", icon: TrainFront },
+  // the simulation workers lent to outside agents (the frontier bridge, src/lib/peers)
+  { href: "/frontier", label: "Frontier", icon: Satellite },
   { href: "/diagrams", label: "Diagrams", icon: Share2 },
   { href: "/recipes", label: "Recipes", icon: ChefHat },
   { href: "/logs", label: "Logs", icon: ScrollText },

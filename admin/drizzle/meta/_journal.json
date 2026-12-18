@@ -316,6 +316,13 @@
       "when": 1797615157488,
       "tag": "0044_chief_decisions",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797625262549,
+      "tag": "0045_frontier",
+      "breakpoints": true
     }
   ]
 }

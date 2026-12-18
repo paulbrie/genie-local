@@ -2,19 +2,26 @@ import "server-only";
 
 import { createHmac, randomBytes } from "node:crypto";
 
+import { cookies } from "next/headers";
+
 import { db } from "@/db";
+import { viewerOf } from "@/lib/chief";
 import { chiefOf } from "@/lib/chief-of-staff";
 import { RateLimiter } from "@/lib/portal/core";
+import { requireAdmin } from "@/lib/require-admin";
+import { SESSION_COOKIE } from "@/lib/session";
 import { sendBrief } from "@/lib/task-delegate";
 import { chiefSessions } from "@/lib/terminals";
 
 import { peerApi, type PeerApi } from "./api";
 import { PEER_CLI, PEER_LIMITS } from "./core";
 import { PeerDelivery } from "./delivery";
-import { frontierApi, type FrontierApi } from "./frontier";
+import { bridgeDir, frontierApi, readConfig, type FrontierApi } from "./frontier";
+import { frontierAdmin, type FrontierAdmin } from "./frontier-admin";
 import { FRONTIER_WAIT } from "./frontier-core";
 import { FrontierJobs } from "./frontier-jobs";
-import { keyByPublicId, peerThread, postPeerMessage, touchKey } from "./store";
+import { changeKey, createFrontierKey, frontierDbState, recentFrontierEvents, recordFrontierEvent, type FrontierEvent } from "./frontier-store";
+import { keyByPublicId, listKeys, PeerNotReady, peerThread, postPeerMessage, touchKey } from "./store";
 
 // Peers in the app: the API's handlers on the app's database, and the sweeper that tells the chief (the live admin's,
 // src/instrumentation.ts, or PEERS_ON_DEV=1; PEERS=off stops it). See AGENTS.md "Peers".
@@ -82,8 +89,27 @@ const deps = () => {
     limiters: { reads, badAuth },
     basePath: process.env.APP_BASE_PATH ?? "/admin",
     posted: kickPeerSweeper,
+    // (a battle's limit as the Frontier page set it, for GET /api/peer)
+    battleMinutes: async () => {
+      const r = await readConfig();
+      return r.state === "ok" ? r.config.bridge.battleMinutes : null;
+    },
   };
 };
+
+let eventsNotReady = false;
+/** The bridge's activity, for the Frontier page: never waited for; before migration 0045, said once and dropped. */
+function recordEvent(e: FrontierEvent): void {
+  recordFrontierEvent(db, e).then(
+    () => (eventsNotReady = false),
+    (err) => {
+      if (err instanceof PeerNotReady) {
+        if (!eventsNotReady) console.warn("[peers] frontier activity not kept: migration 0045 hasn't run");
+        eventsNotReady = true;
+      } else console.warn(`[peers] frontier activity: ${err instanceof Error ? err.message : String(err)}`);
+    },
+  );
+}
 
 /** The handlers of /api/peer (src/app/api/peer). */
 export function peerRoutes(): PeerApi {
@@ -114,5 +140,37 @@ function heartbeatMs(): number | undefined {
 
 /** The frontier bridge's handlers (src/app/api/peer/frontier), for keys with the frontier scope. */
 export function frontierRoutes(): FrontierApi {
-  return frontierApi({ ...deps(), frontierLimiter: limiters().frontier, jobs: jobs(), heartbeatMs: heartbeatMs() });
+  return frontierApi({ ...deps(), frontierLimiter: limiters().frontier, jobs: jobs(), heartbeatMs: heartbeatMs(), record: recordEvent });
+}
+
+/**
+ * Who is on the Frontier page: an admin of this server (the shared login, or a user whose role is admin: Settings →
+ * Users, migration 0044; before it, every user), by the name its activity is recorded under. Anyone else, a member
+ * included, is refused: the page hands out keys to the workers and replaces the bridge's certificates.
+ */
+export async function frontierViewer(): Promise<{ admin: boolean; name: string } | null> {
+  await requireAdmin();
+  const me = await viewerOf((await cookies()).get(SESSION_COOKIE)?.value ?? null);
+  return me ? { admin: me.admin, name: me.name } : null;
+}
+
+async function frontierAdminName(): Promise<string> {
+  const me = await frontierViewer();
+  if (!me?.admin) throw new Error("Only an admin of this server uses the Frontier page.");
+  return me.name;
+}
+
+/** The Frontier page's reads and changes (src/app/frontier), each for an admin of the server only (frontierViewer). */
+export function frontierPage(): FrontierAdmin {
+  return frontierAdmin({
+    who: frontierAdminName,
+    dir: bridgeDir,
+    keys: {
+      state: () => frontierDbState(db),
+      list: () => listKeys(db),
+      create: (input) => createFrontierKey(db, input),
+      change: (id, c) => changeKey(db, id, c),
+      events: (limit) => recentFrontierEvents(db, limit),
+    },
+  });
 }

@@ -1,6 +1,7 @@
 // The database half of peers, on a throwaway Postgres: PEER_TEST_DATABASE_URL, migrated (all of drizzle/),
-// PEER_TEST_PRE_DATABASE_URL, migrated up to 0041 only (a build live before 0042), and PEER_TEST_PRE43_DATABASE_URL,
-// migrated up to 0042 (this build on a database before 0043). Skipped without them. Never point
+// PEER_TEST_PRE_DATABASE_URL, migrated up to 0041 only (a build live before 0042), PEER_TEST_PRE43_DATABASE_URL,
+// migrated up to 0042 (this build on a database before 0043), and PEER_TEST_PRE45_DATABASE_URL, migrated up to 0043
+// (before the Frontier page's grants and activity). Skipped without them. Never point
 // them at a database that matters: the tests delete what they find. Also the API (api.ts) and the delivery
 // (delivery.ts) on that database, with a stand-in for the chief's terminal.
 import assert from "node:assert/strict";
@@ -15,6 +16,8 @@ import { RateLimiter } from "../portal/core";
 import { peerApi } from "./api";
 import { newKey, PEER_LIMITS } from "./core";
 import { PeerDelivery } from "./delivery";
+import { FIRST_GRANT, parseGrant } from "./frontier-core";
+import { changeKey, createFrontierKey, EVENTS_KEPT, frontierDbState, recentFrontierEvents, recordFrontierEvent } from "./frontier-store";
 import {
   claimNudge,
   createKey,
@@ -41,6 +44,7 @@ import {
 const URL = process.env.PEER_TEST_DATABASE_URL;
 const PRE = process.env.PEER_TEST_PRE_DATABASE_URL;
 const PRE43 = process.env.PEER_TEST_PRE43_DATABASE_URL;
+const PRE45 = process.env.PEER_TEST_PRE45_DATABASE_URL;
 
 describe("peers' database", { skip: !URL && "no PEER_TEST_DATABASE_URL" }, () => {
   let pool: Pool;
@@ -335,6 +339,68 @@ describe("peers' database", { skip: !URL && "no PEER_TEST_DATABASE_URL" }, () =>
     assert.equal(await setAllowed(db, "ana", "10.1.0.0/24", true), null);
   });
 
+  it("the Frontier page's keys: made with the scope, a grant and addresses in one go; changed by id, live keys only", async () => {
+    await q("delete from frontier_events");
+    assert.deepEqual(await frontierDbState(db), { allowed: true, grants: true, events: true });
+    const { key, row } = await createFrontierKey(db, { name: "partner", note: " theirs ", expiresAt: null, allowedFrom: ["203.0.113.7", "198.51.100.0/24"], grant: FIRST_GRANT, by: "page:owner" });
+    assert.match(key, /^spk_/);
+    assert.deepEqual([row.scopes, row.allowedFrom, row.frontierGrant, row.note, row.createdBy], [["frontier"], ["203.0.113.7", "198.51.100.0/24"], FIRST_GRANT, "theirs", "page:owner"]);
+    const [stored] = await q<{ key_hash: string }>("select key_hash from peer_keys where id = $1", [row.id]);
+    assert.ok(!stored.key_hash.includes(key.slice(13)));
+    await assert.rejects(createFrontierKey(db, { name: "partner", note: null, expiresAt: null, allowedFrom: [], grant: FIRST_GRANT, by: "t" }), /has a live key already/);
+    await assert.rejects(createFrontierKey(db, { name: "Partner", note: null, expiresAt: null, allowedFrom: [], grant: FIRST_GRANT, by: "t" }), PeerError);
+    // a grant, read back through the key the API finds
+    const g = { workers: ["w1", "w2"], calls: "all" as const };
+    assert.deepEqual((await changeKey(db, row.id, { kind: "grant", grant: g }))?.frontierGrant, g);
+    assert.deepEqual(parseGrant((await keyByPublicId(db, row.publicId))?.frontierGrant), g);
+    assert.deepEqual((await changeKey(db, row.id, { kind: "allowed", list: [] }))?.allowedFrom, []);
+    assert.equal((await changeKey(db, row.id, { kind: "pause" }))?.paused, true);
+    assert.equal((await changeKey(db, row.id, { kind: "resume" }))?.paused, false);
+    // the scope taken off keeps the grant; given back, it's the same grant (not the first one)
+    assert.deepEqual((await changeKey(db, row.id, { kind: "scope", on: false }))?.scopes, []);
+    const back = await changeKey(db, row.id, { kind: "scope", on: true, grant: FIRST_GRANT });
+    assert.deepEqual([back?.scopes, back?.frontierGrant], [["frontier"], g]);
+    // a talk-only key given the scope from the page starts with the status only; the CLI's adds none (all, as before)
+    const talk = await createKey(db, { name: "talker" });
+    assert.deepEqual((await changeKey(db, talk.row.id, { kind: "scope", on: true, grant: FIRST_GRANT }))?.frontierGrant, FIRST_GRANT);
+    const cli = await createKey(db, { name: "cli-made" });
+    await setScope(db, "cli-made", "frontier", true);
+    assert.equal((await keyByPublicId(db, cli.row.publicId))?.frontierGrant, null);
+    assert.deepEqual(parseGrant(null), { workers: "all", calls: "all" });
+    // revoked: nothing changes it any more
+    assert.ok(await changeKey(db, row.id, { kind: "revoke" }));
+    assert.equal(await changeKey(db, row.id, { kind: "resume" }), null);
+    assert.equal(await changeKey(db, 999_999, { kind: "pause" }), null);
+  });
+
+  it("the bridge's activity: rows without bodies, the latest first, the oldest trimmed past 2,000, a key's name kept after it goes", async () => {
+    await q("delete from frontier_events");
+    const { row } = await createKey(db, { name: "ana" });
+    await recordFrontierEvent(db, { keyId: row.id, keyName: "ana", server: "w1", op: "open session", status: 201, code: null, ms: 40 });
+    await recordFrontierEvent(db, { keyId: row.id, keyName: "ana", server: "w2", op: "status", status: 502, code: "upstream_refused", ms: 3 });
+    const list = await recentFrontierEvents(db);
+    assert.deepEqual(
+      list.map((e) => [e.keyName, e.server, e.op, e.status, e.code, e.ms]),
+      [
+        ["ana", "w2", "status", 502, "upstream_refused", 3],
+        ["ana", "w1", "open session", 201, null, 40],
+      ],
+    );
+    assert.ok(list[0].at instanceof Date);
+    const cols = await q<{ column_name: string }>("select column_name from information_schema.columns where table_name = 'frontier_events' order by ordinal_position");
+    assert.deepEqual(cols.map((c) => c.column_name), ["id", "at", "key_id", "key_name", "server", "op", "status", "code", "ms"]);
+    await q("delete from peer_keys where id = $1", [row.id]);
+    assert.deepEqual((await recentFrontierEvents(db)).map((e) => [e.keyId, e.keyName]), [[null, "ana"], [null, "ana"]]);
+    // the trim: every 50th row deletes what is EVENTS_KEPT behind it
+    await q("select setval(pg_get_serial_sequence('frontier_events', 'id'), $1)", [EVENTS_KEPT + 98]);
+    await recordFrontierEvent(db, { keyId: null, keyName: null, server: null, op: "status", status: 500, code: null, ms: 1 });
+    assert.equal((await recentFrontierEvents(db)).length, 3);
+    await q("insert into frontier_events (id, op) values (50, 'old'), (99, 'old')");
+    await q("select setval(pg_get_serial_sequence('frontier_events', 'id'), $1)", [EVENTS_KEPT + 99]);
+    await recordFrontierEvent(db, { keyId: null, keyName: null, server: null, op: "status", status: 500, code: null, ms: 1 });
+    assert.deepEqual((await recentFrontierEvents(db, 1000)).filter((e) => e.op === "old").map((e) => e.id), []);
+  });
+
   it("stays out of every other table", async () => {
     const tables = await q<{ table_name: string }>("select table_name from information_schema.columns where column_name in ('key_hash', 'public_id') and table_schema = 'public'");
     assert.deepEqual([...new Set(tables.map((t) => t.table_name))], ["peer_keys"]);
@@ -397,5 +463,37 @@ describe("peers on a database before 0043", { skip: !PRE43 && "no PEER_TEST_PRE4
     const res = await api.about(new Request("http://localhost/api/peer", { headers: { "x-api-key": key, "x-real-ip": "198.51.100.1" } }));
     assert.equal(res.status, 200);
     assert.equal((await res.json()).allowedFrom, "any address");
+  });
+});
+
+describe("the Frontier page on a database before 0045", { skip: !PRE45 && "no PEER_TEST_PRE45_DATABASE_URL" }, () => {
+  let pool: Pool;
+  let db: Db;
+  before(async () => {
+    pool = new Pool({ connectionString: PRE45, max: 2 });
+    db = drizzle(pool, { schema });
+    await pool.query("delete from peer_messages; delete from peer_keys");
+  });
+  after(async () => {
+    await pool?.end();
+  });
+
+  it("keys as before (no grant: everything, as before); a grant, a new key or the activity say not ready, naming 0045", async () => {
+    assert.deepEqual(await frontierDbState(db), { allowed: true, grants: false, events: false });
+    const { row } = await createKey(db, { name: "ana" });
+    await setScope(db, "ana", "frontier", true);
+    const k = await keyByPublicId(db, row.publicId);
+    assert.equal(k?.frontierGrant, null);
+    assert.deepEqual(parseGrant(k?.frontierGrant), { workers: "all", calls: "all" });
+    assert.deepEqual((await listKeys(db)).map((x) => x.frontierGrant), [null]);
+    const n45 = (e: Error) => e instanceof PeerNotReady && /0045/.test(e.message);
+    await assert.rejects(createFrontierKey(db, { name: "bea", note: null, expiresAt: null, allowedFrom: [], grant: FIRST_GRANT, by: "t" }), n45);
+    await assert.rejects(changeKey(db, row.id, { kind: "grant", grant: FIRST_GRANT }), n45);
+    await assert.rejects(recordFrontierEvent(db, { keyId: row.id, keyName: "ana", server: "w1", op: "status", status: 502, code: null, ms: 1 }), n45);
+    await assert.rejects(recentFrontierEvents(db), n45);
+    // what needs no 0045 works
+    assert.equal((await changeKey(db, row.id, { kind: "pause" }))?.paused, true);
+    assert.deepEqual((await changeKey(db, row.id, { kind: "allowed", list: ["203.0.113.7"] }))?.allowedFrom, ["203.0.113.7"]);
+    assert.deepEqual((await changeKey(db, row.id, { kind: "scope", on: false }))?.scopes, []);
   });
 });

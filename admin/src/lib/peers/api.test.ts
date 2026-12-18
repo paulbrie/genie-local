@@ -14,7 +14,7 @@ function keyRow(id: number, name: string, over: Partial<PeerKey> = {}): { key: s
   const k = newKey();
   return {
     key: k.key,
-    row: { id, publicId: k.publicId, keyHash: k.hash, name, note: "the owner's own note", scopes: [], createdBy: "t", createdAt: new Date("2026-12-18T10:00:00Z"), expiresAt: null, revokedAt: null, lastUsedAt: null, paused: false, nudgedAt: null, nudgeError: null, allowedFrom: [], ...over },
+    row: { id, publicId: k.publicId, keyHash: k.hash, name, note: "the owner's own note", scopes: [], createdBy: "t", createdAt: new Date("2026-12-18T10:00:00Z"), expiresAt: null, revokedAt: null, lastUsedAt: null, paused: false, nudgedAt: null, nudgeError: null, allowedFrom: [], frontierGrant: null, ...over },
   };
 }
 

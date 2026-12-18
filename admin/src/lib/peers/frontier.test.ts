@@ -4,7 +4,7 @@
 // a path or a certificate detail in an answer. And a battle's three ways to wait (X-Bridge-Wait): plain as ever,
 // stream (heartbeat lines while the worker works, through Next's own piping and compression too, then the outcome;
 // the client leaving closes the call to the worker) and async (a job: running, done, another key's, expired, lost
-// after a restart, the cap).
+// after a restart, the cap; an Idempotency-Key finding the same job, a mismatch, and the key's list of its jobs).
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { promises as fs, readFileSync } from "node:fs";
@@ -24,6 +24,7 @@ import { aboutKey, newKey } from "./core";
 import { frontierApi } from "./frontier";
 import { doneText, frontierOp, jobOrigin, newJobId, parseInventory, upstreamFailure, waitModeOf } from "./frontier-core";
 import { FrontierJobs } from "./frontier-jobs";
+import type { FrontierEvent } from "./frontier-store";
 import type { PeerKey } from "./store";
 
 let dir: string;
@@ -122,15 +123,18 @@ after(async () => {
 
 // ─── a key store in memory, keys with and without the scope ────────────────
 
-function keyRow(id: number, name: string, scopes: string[]): { key: string; row: PeerKey } {
+function keyRow(id: number, name: string, scopes: string[], frontierGrant: unknown = null): { key: string; row: PeerKey } {
   const k = newKey();
-  return { key: k.key, row: { id, publicId: k.publicId, keyHash: k.hash, name, note: null, scopes, createdBy: null, createdAt: new Date(), expiresAt: null, revokedAt: null, lastUsedAt: null, paused: false, nudgedAt: null, nudgeError: null, allowedFrom: [] } };
+  return { key: k.key, row: { id, publicId: k.publicId, keyHash: k.hash, name, note: null, scopes, createdBy: null, createdAt: new Date(), expiresAt: null, revokedAt: null, lastUsedAt: null, paused: false, nudgedAt: null, nudgeError: null, allowedFrom: [], frontierGrant } };
 }
 const withScope = keyRow(1, "frontier-codex", ["frontier"]);
 const talkOnly = keyRow(2, "talker", []);
 const otherScoped = keyRow(3, "frontier-other", ["frontier"]);
+// (the Frontier page's grants: the status only on every worker; everything on t1 alone)
+const statusOnly = keyRow(4, "frontier-status", ["frontier"], { workers: "all", calls: "status" });
+const onlyT1 = keyRow(5, "frontier-t1", ["frontier"], { workers: ["t1"], calls: "all" });
 const store: PeerApiStore = {
-  keyByPublicId: async (p) => [withScope.row, talkOnly.row, otherScoped.row].find((k) => k.publicId === p) ?? null,
+  keyByPublicId: async (p) => [withScope.row, talkOnly.row, otherScoped.row, statusOnly.row, onlyT1.row].find((k) => k.publicId === p) ?? null,
   touchKey: async () => {},
   postPeerMessage: async () => {
     throw new Error("not here");
@@ -139,6 +143,7 @@ const store: PeerApiStore = {
 };
 
 let logs: string[] = [];
+let events: FrontierEvent[] = [];
 let bridgeDir = "";
 const SECRET = Buffer.alloc(32, 7);
 let jobs = new FrontierJobs({ secret: SECRET });
@@ -154,6 +159,7 @@ const api = () =>
     timeoutMs: (op) => (op.op === "battle" ? battleTimeout : 3000),
     heartbeatMs: 40,
     log: (l) => logs.push(l),
+    record: (e) => events.push(e),
   });
 let limiter = new RateLimiter();
 
@@ -176,6 +182,7 @@ beforeEach(() => {
   seen = [];
   abandoned = [];
   logs = [];
+  events = [];
   limiter = new RateLimiter();
   bridgeDir = dir;
   jobs = new FrontierJobs({ secret: SECRET });
@@ -192,12 +199,13 @@ describe("the frontier bridge: who may", () => {
     assert.equal(seen.length, 0);
   });
 
-  it("exactly four calls pass: anything else is 404, before any worker is asked", async () => {
+  it("exactly four calls pass (and GET on the battle path, the bridge's own list): anything else is 404, before any worker is asked", async () => {
     assert.ok(frontierOp("GET", "status") && frontierOp("POST", "session") && frontierOp("DELETE", "session") && frontierOp("POST", "battle"));
+    assert.equal(frontierOp("GET", "battle"), null);
+    assert.equal((await call("t1", "battle")).status, 200);
     for (const [m, op] of [
       ["POST", "status"],
       ["GET", "session"],
-      ["GET", "battle"],
       ["DELETE", "battle"],
       ["PUT", "session"],
       ["GET", "config"],
@@ -347,11 +355,26 @@ describe("the frontier bridge: rules", () => {
         ["t10", 8443],
       ],
     );
-    for (const bad of [null, [], { servers: {} , cert: "/a", key: "/b", ca: "/c" }, { servers: { t1: { host: "x", ip: "not-an-ip" } }, cert: "/a", key: "/b", ca: "/c" }, { servers: { t1: { host: "x", ip: "10.0.0.1" } }, cert: "a", key: "/b", ca: "/c" }, { servers: { "T 1": { host: "x", ip: "10.0.0.1" } }, cert: "/a", key: "/b", ca: "/c" }]) {
+    for (const bad of [
+      null,
+      [],
+      { servers: [], cert: "/a", key: "/b", ca: "/c" },
+      { servers: { t1: { host: "x", ip: "not an ip" } }, cert: "/a", key: "/b", ca: "/c" },
+      { servers: { t1: { host: "x", ip: "10.0.0.1" } }, cert: "a", key: "/b", ca: "/c" },
+      { servers: { t1: { host: "x", ip: "10.0.0.1" } }, key: "/b", ca: "/c" },
+      { servers: { "T 1": { host: "x", ip: "10.0.0.1" } }, cert: "/a", key: "/b", ca: "/c" },
+      { servers: { t1: { host: "x", ip: "10.0.0.1", enabled: "yes" } }, cert: "/a", key: "/b", ca: "/c" },
+      { servers: {}, cert: "/a", key: "/b", ca: "/c", bridge: { enabled: true, battleMinutes: 0 } },
+    ]) {
       const r = parseInventory(bad);
       assert.ok("error" in r, JSON.stringify(bad));
-      assert.ok(!/10\.0\.0\.1|not-an-ip/.test((r as { error: string }).error));
+      assert.ok(!/10\.0\.0\.1|not an ip/.test((r as { error: string }).error));
     }
+    // (an inventory made by hand before the Frontier page: every worker enabled, the bridge on, 65 minutes)
+    assert.ok(!("error" in ok) && ok.servers.every((s) => s.enabled && s.note === null) && ok.bridge.enabled && ok.bridge.battleMinutes === 65);
+    // (no worker yet is a pool of none, not an error)
+    const none = parseInventory({ servers: {}, cert: "/a", key: "/b", ca: "/c", bridge: { enabled: false, battleMinutes: 90 } });
+    assert.ok(!("error" in none) && none.servers.length === 0 && !none.bridge.enabled && none.bridge.battleMinutes === 90);
   });
 
   it("says what failed in its own words, never the error's", () => {
@@ -368,13 +391,13 @@ describe("the frontier bridge: rules", () => {
 // ─── A battle's three ways to wait ──────────────────────────────────────────
 
 const SESSION = "6f1c2d3e-0000-4000-8000-00000000abcd";
-const battle = (server: string, task: unknown, o: { wait?: string; key?: string; signal?: AbortSignal; seq?: number } = {}) =>
+const battle = (server: string, task: unknown, o: { wait?: string; key?: string; signal?: AbortSignal; seq?: number; idem?: string; body?: string } = {}) =>
   call(server, "battle", {
     method: "POST",
     key: o.key,
     signal: o.signal,
-    body: JSON.stringify({ seq: o.seq ?? 7, task }),
-    headers: { "x-frontier-session": SESSION, ...(o.wait ? { "x-bridge-wait": o.wait } : {}) },
+    body: o.body ?? JSON.stringify({ seq: o.seq ?? 7, task }),
+    headers: { "x-frontier-session": SESSION, ...(o.wait ? { "x-bridge-wait": o.wait } : {}), ...(o.idem !== undefined ? { "idempotency-key": o.idem } : {}) },
   });
 const poll = (id: string, server = "t1", key = withScope.key) => api().job(new Request(`${BASE}/${server}/v1/battle/${id}`, { headers: { "x-api-key": key } }), server, "battle", id);
 
@@ -657,6 +680,292 @@ describe("the frontier bridge: the wait modes' rules", () => {
     assert.ok(Object.keys(a.endpoints).includes("GET /admin/api/peer/frontier/<server>/v1/battle/<job>"));
     assert.ok(!("battleModes" in aboutKey({ name: "x", createdAt: new Date(), expiresAt: null, scopes: [] }, "/admin")));
     const pool = await (await api().pool(new Request(BASE, { headers: { "x-api-key": withScope.key } }))).json();
-    assert.deepEqual(Object.keys(pool.battleModes), ["header", "plain", "stream", "async", "limits", "workerSession"]);
+    assert.deepEqual(Object.keys(pool.battleModes), ["header", "plain", "stream", "async", "idempotencyKey", "jobs", "limits", "workerSession"]);
+    assert.ok(Object.keys(a.endpoints).includes("GET /admin/api/peer/frontier/<server>/v1/battle"));
+    assert.ok(a.battleModes?.idempotencyKey.includes("409 idempotency_mismatch") && a.battleModes.jobs.includes("restart"));
+  });
+});
+
+// ─── Async battles: an idempotency key, and the key's list of its jobs ───────
+
+describe("the frontier bridge: an async battle's idempotency key and the list of jobs", () => {
+  const list = (server = "t1", key = withScope.key) => call(server, "battle", { key });
+  const asked = () => seen.filter((s) => s.url === "/v1/battle").length;
+
+  it("the same key and body again: the same job, one call to the worker; running 202, ended 200, both 'repeated'", async () => {
+    battleTimeout = 5000;
+    const first = await battle("t1", { wait: 200 }, { wait: "async", seq: 51, idem: "run-51" });
+    assert.equal(first.status, 202);
+    const j = await first.json();
+    const again = await battle("t1", { wait: 200 }, { wait: "async", seq: 51, idem: "run-51" });
+    assert.equal(again.status, 202);
+    const r = await again.json();
+    assert.deepEqual([r.job, r.state, r.poll, r.repeated, r.since], [j.job, "running", j.poll, true, j.since]);
+    assert.equal(again.headers.get("location"), j.poll);
+    await until(async () => (await poll(j.job)).status === 200);
+    const ended = await battle("t1", { wait: 200 }, { wait: "async", seq: 51, idem: "run-51" });
+    assert.equal(ended.status, 200);
+    const e = await ended.json();
+    assert.deepEqual([e.job, e.state, e.repeated, typeof e.finishedAt], [j.job, "done", true, "string"]);
+    assert.ok(!("body" in e), "the outcome is the poll's");
+    assert.equal(asked(), 1, "the worker was asked once");
+    // without the key, or in plain and stream, it is another battle (the header ignored there)
+    assert.equal((await battle("t1", {}, { wait: "async", seq: 51 })).status, 202);
+    assert.equal((await battle("t1", {}, { wait: "plain", seq: 51, idem: "run-51" })).status, 200);
+    await lines(await battle("t1", {}, { wait: "stream", seq: 51, idem: "run-51" }));
+    await until(() => asked() === 4);
+  });
+
+  it("the same key with another body: 409 idempotency_mismatch, nothing asked; a bad key 400; another API key or worker: another job", async () => {
+    battleTimeout = 5000;
+    const j = await (await battle("t1", { wait: 100 }, { wait: "async", seq: 61, idem: "k:61" })).json();
+    // (another body, even only its spacing: compared byte for byte)
+    for (const body of [JSON.stringify({ seq: 62, task: { wait: 100 } }), JSON.stringify({ seq: 61, task: { wait: 100 } }, null, 1)]) {
+      const clash = await battle("t1", null, { wait: "async", idem: "k:61", body });
+      assert.equal(clash.status, 409);
+      const err = (await clash.json()).error;
+      assert.equal(err.code, "idempotency_mismatch");
+      assert.ok(err.message.includes(j.job));
+    }
+    for (const bad of ["", "a b", "x".repeat(129), "é"]) assert.equal((await battle("t1", {}, { wait: "async", idem: bad })).status, 400, JSON.stringify(bad));
+    const other = await (await battle("t1", { wait: 100 }, { wait: "async", seq: 61, idem: "k:61", key: otherScoped.key })).json();
+    assert.notEqual(other.job, j.job);
+    assert.equal(other.repeated, undefined);
+    const t1only = await (await battle("t1", { wait: 100 }, { wait: "async", seq: 61, idem: "k:61", key: onlyT1.key })).json();
+    assert.ok(![j.job, other.job].includes(t1only.job));
+    await sleep(250);
+    assert.equal(asked(), 3);
+    // another worker (keyed per worker): t3 is refused at TLS, but it is its own job all the same
+    const t3 = await battle("t3", {}, { wait: "async", seq: 61, idem: "k:61" });
+    assert.equal(t3.status, 202);
+    assert.notEqual((await t3.json()).job, j.job);
+  });
+
+  it("the list: the key's own jobs on that worker, newest first, with their state, key, read and poll address, never an outcome", async () => {
+    battleTimeout = 5000;
+    assert.deepEqual((await (await list()).json()).jobs, []);
+    const a = await (await battle("t1", { wait: 50 }, { wait: "async", seq: 71, idem: "first" })).json();
+    await sleep(5);
+    const b = await (await battle("t1", { wait: 3000 }, { wait: "async", seq: 72 })).json();
+    await battle("t1", { wait: 50 }, { wait: "async", seq: 73, key: otherScoped.key });
+    await battle("t1", { wait: 50 }, { wait: "async", seq: 74, key: onlyT1.key });
+    await until(() => jobs.list(1, "t1")[1]?.state === "done");
+    let res = await list();
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    const text = await clean(res);
+    assert.ok(!text.includes("win"), "no outcome");
+    let got = JSON.parse(text);
+    assert.equal(got.server, "t1");
+    assert.match(got.kept, /restart/);
+    assert.deepEqual(
+      got.jobs.map((x: Record<string, unknown>) => [x.job, x.state, x.idempotencyKey, x.read, x.poll]),
+      [
+        [b.job, "running", null, false, b.poll],
+        [a.job, "done", "first", false, a.poll],
+      ],
+    );
+    assert.equal(typeof got.jobs[0].elapsed, "number");
+    assert.equal(typeof got.jobs[1].finishedAt, "string");
+    assert.ok(!("finishedAt" in got.jobs[0]) && !("elapsed" in got.jobs[1]));
+    // read once, it says so; another key sees its own only
+    await poll(a.job);
+    got = await (await list()).json();
+    assert.equal(got.jobs[1].read, true);
+    const theirs = await (await list("t1", otherScoped.key)).json();
+    assert.equal(theirs.jobs.length, 1);
+    assert.ok(![a.job, b.job].includes(theirs.jobs[0].job));
+    // another worker's list is its own (empty here)
+    assert.deepEqual((await (await list("t3")).json()).jobs, []);
+    // a status-only key: 403; a worker outside the grant or unknown: 404; no scope 403, no key 401
+    res = await list("t1", statusOnly.key);
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).error.code, "not_granted");
+    assert.equal((await list("t3", onlyT1.key)).status, 404);
+    assert.equal((await list("t9")).status, 404);
+    assert.equal((await list("t1", talkOnly.key)).status, 403);
+    assert.equal((await list("t1", "")).status, 401);
+    assert.ok(seen.every((s) => s.url === "/v1/battle"), "a list asks no worker");
+  });
+
+  it("gone 30 minutes after it ended, and its key with it; a restart forgets them all; the list counts with the polls", async () => {
+    let now = 2_000_000_000;
+    jobs = new FrontierJobs({ secret: SECRET, now: () => now });
+    battleTimeout = 5000;
+    const j = await (await battle("t1", {}, { wait: "async", seq: 81, idem: "once" })).json();
+    await until(() => jobs.list(1, "t1")[0]?.state === "done");
+    now += 30 * 60_000 - 1;
+    assert.equal((await battle("t1", {}, { wait: "async", seq: 81, idem: "once" })).status, 200);
+    assert.equal((await (await list()).json()).jobs.length, 1);
+    now += 1;
+    assert.deepEqual((await (await list()).json()).jobs, []);
+    const again = await (await battle("t1", {}, { wait: "async", seq: 81, idem: "once" })).json();
+    assert.notEqual(again.job, j.job);
+    assert.equal(again.repeated, undefined);
+    // a restart: a new process, the same secret; nothing listed, the key forgotten, the old job "lost"
+    jobs = new FrontierJobs({ secret: SECRET });
+    assert.deepEqual((await (await list()).json()).jobs, []);
+    assert.equal((await (await poll(again.job)).json()).state, "lost");
+    // 600 polls a minute, the list among them
+    limiter = new RateLimiter();
+    for (let i = 0; i < 599; i++) await poll(again.job);
+    assert.equal((await list()).status, 200);
+    const over = await list();
+    assert.equal(over.status, 429);
+    assert.ok(Number(over.headers.get("retry-after")) >= 1);
+  });
+
+  it("an outcome dropped for room before its 30 minutes: the job and its key stay, listed and polled as expired", () => {
+    let now = 0;
+    // (an outcome here is 58 bytes: two read pass the 60 kept, so the older read goes)
+    const store = new FrontierJobs({ secret: SECRET, now: () => now, readKeptBytes: 60 });
+    const a = store.create(1, "t1", { key: "a", bodyHash: "h1" })!.id;
+    now++;
+    const b = store.create(1, "t1")!.id;
+    for (const id of [a, b]) store.finish(id, `{"state":"done","status":200,"body":"${"x".repeat(20)}"}`);
+    now++;
+    store.view(a, 1, "t1");
+    now++;
+    store.view(b, 1, "t1");
+    store.prune();
+    assert.equal(store.view(a, 1, "t1").kind, "expired");
+    assert.equal(store.view(b, 1, "t1").kind, "finished");
+    assert.equal(store.byIdempotencyKey(1, "t1", "a", "h1").kind, "same");
+    assert.equal(store.byIdempotencyKey(1, "t1", "a", "h2").kind, "mismatch");
+    assert.equal(store.byIdempotencyKey(2, "t1", "a", "h1").kind, "none");
+    assert.equal(store.byIdempotencyKey(1, "t2", "a", "h1").kind, "none");
+    assert.deepEqual(
+      store.list(1, "t1").map((j) => [j.id, j.state]),
+      [
+        [b, "done"],
+        [a, "expired"],
+      ],
+    );
+    now += 30 * 60_000;
+    store.prune();
+    assert.equal(store.size, 0);
+    assert.equal(store.byIdempotencyKey(1, "t1", "a", "h1").kind, "none");
+  });
+});
+
+// ─── The Frontier page's controls: what a key may use, workers switched off, the bridge switched off ─────────
+
+describe("the frontier bridge: grants, the pool and the switch", () => {
+  const pool = (key: string) => api().pool(new Request(BASE, { headers: { "x-api-key": key } }));
+  /** the same certificates, another inventory (the switch, a worker off) */
+  async function withInventory(extra: Record<string, unknown>, servers: Record<string, unknown>, fn: () => Promise<void>) {
+    const other = await fs.mkdtemp(path.join(os.tmpdir(), "frontier-inv-"));
+    await fs.writeFile(path.join(other, "inventory.json"), JSON.stringify({ ...JSON.parse(inventory(servers)), ...extra }));
+    bridgeDir = other;
+    try {
+      await fn();
+    } finally {
+      bridgeDir = dir;
+      await fs.rm(other, { recursive: true, force: true });
+    }
+  }
+
+  it("a key granted the status only: status and the pool, but 403 not_granted on sessions and battles (every way to wait), before any worker is asked", async () => {
+    assert.equal((await call("t1", "status", { key: statusOnly.key })).status, 200);
+    seen = [];
+    for (const [method, op, wait] of [
+      ["POST", "session", ""],
+      ["DELETE", "session", ""],
+      ["POST", "battle", ""],
+      ["POST", "battle", "stream"],
+      ["POST", "battle", "async"],
+    ]) {
+      const res = await call("t1", op, { method, key: statusOnly.key, body: method === "POST" ? '{"seq":1}' : undefined, headers: { "x-frontier-session": SESSION, ...(wait ? { "x-bridge-wait": wait } : {}) } });
+      assert.equal(res.status, 403, `${method} ${op} ${wait}`);
+      assert.equal(JSON.parse(await clean(res)).error.code, "not_granted");
+    }
+    assert.equal(seen.length, 0);
+    const p = await pool(statusOnly.key);
+    assert.equal(p.status, 200);
+    const body = JSON.parse(await clean(p));
+    assert.deepEqual(body.servers.map((s: { name: string }) => s.name), ["t1", "t2", "t3"]);
+    assert.ok(!("battleModes" in body), "no wait modes for a key that can't battle");
+    // GET /api/peer says so, and lists no session or battle endpoint
+    const about = aboutKey(statusOnly.row, "/admin");
+    assert.deepEqual(about.frontierGrant, { workers: "every worker of the pool", calls: "status only" });
+    assert.ok(!("battleModes" in about) && !Object.keys(about.endpoints).some((e) => /session|battle/.test(e)));
+  });
+
+  it("a key granted some workers: any other is a 404 the same as one that doesn't exist (its name never confirmed), on every call, the pool and a job's GET", async () => {
+    const unknown = await call("t9", "status", { key: onlyT1.key });
+    const notGranted = await call("t2", "status", { key: onlyT1.key });
+    assert.equal(notGranted.status, 404);
+    assert.deepEqual(
+      (await notGranted.json()).error,
+      { code: "not_found", message: 'No frontier server "t2": GET /api/peer/frontier lists them.' },
+    );
+    assert.equal(unknown.status, 404);
+    for (const [method, op] of [["POST", "session"], ["DELETE", "session"], ["POST", "battle"]]) {
+      assert.equal((await call("t3", op, { method, key: onlyT1.key, body: method === "POST" ? '{"seq":1}' : undefined })).status, 404, `${method} ${op}`);
+    }
+    assert.equal(seen.length, 0);
+    assert.equal((await call("t1", "status", { key: onlyT1.key })).status, 200);
+    const p = JSON.parse(await clean(await pool(onlyT1.key)));
+    assert.deepEqual(p.servers.map((s: { name: string }) => s.name), ["t1"]);
+    // a job under a worker not granted: 404, whatever the id
+    const job = newJobId(SECRET, Buffer.alloc(8), onlyT1.row.id, "t2");
+    assert.equal((await poll(job, "t2", onlyT1.key)).status, 404);
+  });
+
+  it("a key given the scope before grants existed (none stored) keeps everything: every worker, every call", async () => {
+    assert.equal((await call("t1", "session", { method: "POST", body: '{"mode":"x"}' })).status, 201);
+    assert.equal((await call("t1", "battle", { method: "POST", body: '{"seq":3}', headers: { "x-frontier-session": SESSION } })).status, 200);
+  });
+
+  it("a worker switched off on the page doesn't exist for any key: 404, not in the pool", async () => {
+    await withInventory({}, { t1: { host: "t1.frontier.internal", ip: "127.0.0.1", port, enabled: false }, t2: { host: "t2.frontier.internal", ip: "127.0.0.1", port: closedPort } }, async () => {
+      const res = await call("t1", "status");
+      assert.equal(res.status, 404);
+      assert.equal(seen.length, 0);
+      assert.deepEqual(JSON.parse(await clean(await pool(withScope.key))).servers.map((s: { name: string }) => s.name), ["t2"]);
+    });
+  });
+
+  it("the bridge switched off: every call, the pool and a job's GET answer 503 not_configured, the same as a server never set up", async () => {
+    const unconfigured = async () => {
+      bridgeDir = path.join(dir, "nowhere");
+      const r = await call("t1", "status");
+      bridgeDir = dir;
+      return r;
+    };
+    const never = await unconfigured();
+    await withInventory({ bridge: { enabled: false, battleMinutes: 65 } }, { t1: { host: "t1.frontier.internal", ip: "127.0.0.1", port } }, async () => {
+      const res = await call("t1", "status");
+      assert.equal(res.status, 503);
+      assert.deepEqual(await res.json(), await never.json());
+      assert.equal((await call("t1", "battle", { method: "POST", body: '{"seq":1}', headers: { "x-bridge-wait": "async" } })).status, 503);
+      assert.equal((await pool(withScope.key)).status, 503);
+      assert.equal((await poll(newJobId(SECRET, Buffer.alloc(8), withScope.row.id, "t1"))).status, 503);
+      assert.equal(seen.length, 0);
+    });
+    // on again: as before
+    await withInventory({ bridge: { enabled: true, battleMinutes: 65 } }, { t1: { host: "t1.frontier.internal", ip: "127.0.0.1", port } }, async () => {
+      assert.equal((await call("t1", "status")).status, 200);
+    });
+  });
+
+  it("the activity: a row per session made or ended and per failure, never a status that went well or a body", async () => {
+    assert.equal((await call("t1", "status")).status, 200);
+    assert.equal(events.length, 0);
+    assert.equal((await call("t1", "session", { method: "POST", body: '{"version":"secret-body-text"}' })).status, 201);
+    assert.equal((await call("t1", "session", { method: "DELETE", headers: { "x-frontier-session": SESSION } })).status, 204);
+    assert.equal((await call("t2", "status")).status, 502);
+    assert.equal((await call("t1", "battle", { method: "POST", body: '{"seq":1,"task":{"then":"409"}}', headers: { "x-bridge-wait": "stream" } })).status, 200);
+    await until(() => events.length === 4);
+    assert.deepEqual(
+      events.map((e) => [e.keyName, e.server, e.op, e.status, e.code]),
+      [
+        ["frontier-codex", "t1", "open session", 201, null],
+        ["frontier-codex", "t1", "end session", 204, null],
+        ["frontier-codex", "t2", "status", 502, "upstream_refused"],
+        ["frontier-codex", "t1", "battle (stream)", 409, null],
+      ],
+    );
+    assert.ok(!JSON.stringify(events).includes("secret-body-text") && !JSON.stringify(events).includes(SESSION));
   });
 });

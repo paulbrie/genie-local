@@ -9,7 +9,7 @@ import { BlockList, isIP } from "node:net";
 import { mailSafe } from "../mail-requests/digest-core";
 import { cleanText } from "../mail-requests/core";
 import { SECRET_PATTERNS } from "../repo-file-guard";
-import { BATTLE_TIMEOUT_MS, battleModes, FRONTIER_LIMITS, FRONTIER_WAIT } from "./frontier-core";
+import { BATTLE_TIMEOUT_MS, battleModes, FRONTIER_LIMITS, FRONTIER_WAIT, grantWords, parseGrant } from "./frontier-core";
 
 // ─── Limits ─────────────────────────────────────────────────────────────────
 
@@ -246,15 +246,18 @@ export const NEVER_TOLD = [
 
 /**
  * GET /api/peer's answer for a key. `seenFrom`: the address this request came from as the admin sees it
- * (`clientAddressOf`), what its allowed addresses are checked against.
+ * (`clientAddressOf`), what its allowed addresses are checked against. `battleMinutes`: the limit the Frontier page set.
  */
 export function aboutKey(
-  k: { name: string; createdAt: Date; expiresAt: Date | null; scopes: readonly string[]; allowedFrom?: readonly string[] },
+  k: { name: string; createdAt: Date; expiresAt: Date | null; scopes: readonly string[]; allowedFrom?: readonly string[]; frontierGrant?: unknown },
   basePath: string,
   seenFrom: string | null = null,
+  battleMinutes: number = BATTLE_TIMEOUT_MS / 60_000,
 ) {
   const at = `${basePath.replace(/\/$/, "")}/api/peer`;
   const frontier = k.scopes.includes("frontier");
+  const grant = parseGrant(k.frontierGrant);
+  const statusOnly = grant.calls === "status";
   return {
     peer: { name: k.name, createdAt: k.createdAt.toISOString(), expiresAt: k.expiresAt?.toISOString() ?? null, scopes: ["talk", ...k.scopes.filter(isPeerScope)] },
     allowedFrom: k.allowedFrom?.length ? [...k.allowedFrom] : "any address",
@@ -262,9 +265,11 @@ export function aboutKey(
     scope: SCOPE_STATEMENT,
     ...(frontier
       ? {
-          frontier:
-            "This key also holds the frontier scope: four calls on the frontier workers, passed as you send them (the JSON body and X-Frontier-Session; nothing else) and answered with the worker's own status and JSON. A worker has one session at a time, held by this server's certificate, so every key with this scope shares it: a 409 means one is open. A battle may take a long time: battleModes says how to wait for it.",
-          battleModes: battleModes(at),
+          frontier: statusOnly
+            ? "This key also holds the frontier scope, for the workers' status only: GET …/frontier lists the workers it may use, GET …/frontier/<server>/v1/status reads one. Sessions and battles are for keys granted them by the server's owner (403 here)."
+            : "This key also holds the frontier scope: four calls on the frontier workers, passed as you send them (the JSON body and X-Frontier-Session; nothing else) and answered with the worker's own status and JSON. A worker has one session at a time, held by this server's certificate, so every key with this scope shares it: a 409 means one is open. A battle may take a long time: battleModes says how to wait for it.",
+          frontierGrant: grantWords(grant),
+          ...(statusOnly ? {} : { battleModes: battleModes(at, battleMinutes) }),
         }
       : {}),
     mayAsk: MAY_ASK,
@@ -285,27 +290,32 @@ export function aboutKey(
             frontierPoolPerMinute: FRONTIER_LIMITS.poolPerMinute,
             frontierSessionsPerMinute: FRONTIER_LIMITS.sessionsPerMinute,
             frontierRequestBytes: FRONTIER_LIMITS.requestBytes,
-            frontierBattles: "no limit of ours: each worker takes 8 at once",
-            frontierBattleMinutes: BATTLE_TIMEOUT_MS / 60_000,
+            frontierBattles: "no limit of ours: each worker takes as many at once as its status's capacity says",
+            frontierBattleMinutes: battleMinutes,
             frontierAsyncJobs: FRONTIER_WAIT.jobsPerKey,
             frontierJobPollsPerMinute: FRONTIER_WAIT.pollsPerMinute,
           }
         : {}),
     },
     errors:
-      '{"error": {"code": "…", "message": "…"}}: 400 bad request, 401 no valid key, 403 not allowed (address_not_allowed: this key is limited to other addresses), 413 too large, 429 too many (see Retry-After), 404 anything else.',
+      '{"error": {"code": "…", "message": "…"}}: 400 bad request, 401 no valid key, 403 not allowed (address_not_allowed: this key is limited to other addresses; not_granted: a call outside what the owner granted this key), 413 too large, 429 too many (see Retry-After), 404 anything else (a worker outside the grant too), 503 not_configured (the frontier bridge is off or not set up here).',
     endpoints: {
       [`GET ${at}`]: "this: who the key is, what it may do, the limits",
       [`POST ${at}/messages`]: '{"body": "…", "idempotencyKey": "…" (optional)} → 201 {"message"}: a message to the Chief of Staff (the same idempotencyKey again returns the first, 200)',
       [`GET ${at}/messages?after=<id>`]: `your thread, both sides, oldest first, ${PEER_LIMITS.threadPage} at most a call (without after: the latest ${PEER_LIMITS.threadPage})`,
       ...(frontier
         ? {
-            [`GET ${at}/frontier`]: "the frontier workers by name, each with its status (or why it couldn't be read)",
+            [`GET ${at}/frontier`]: "the frontier workers this key may use, by name, each with its status (or why it couldn't be read)",
             [`GET ${at}/frontier/<server>/v1/status`]: "a worker's status",
-            [`POST ${at}/frontier/<server>/v1/session`]: "{version, count, mode, base, settings} → 201 with the session's id: one session per worker, ended after 10 idle minutes",
-            [`POST ${at}/frontier/<server>/v1/battle`]: "{seq, task}, with X-Frontier-Session: <id>; may take long: X-Bridge-Wait: plain | stream | async (battleModes)",
-            [`GET ${at}/frontier/<server>/v1/battle/<job>`]: "an async battle of this key's: 202 running, then 200 with its outcome (battleModes.async)",
-            [`DELETE ${at}/frontier/<server>/v1/session`]: "with X-Frontier-Session: <id>: ends it",
+            ...(statusOnly
+              ? {}
+              : {
+                  [`POST ${at}/frontier/<server>/v1/session`]: "{version, count, mode, base, settings} → 201 with the session's id: one session per worker, ended after 10 idle minutes",
+                  [`POST ${at}/frontier/<server>/v1/battle`]: "{seq, task}, with X-Frontier-Session: <id>; may take long: X-Bridge-Wait: plain | stream | async (battleModes)",
+                  [`GET ${at}/frontier/<server>/v1/battle/<job>`]: "an async battle of this key's: 202 running, then 200 with its outcome (battleModes.async)",
+                  [`GET ${at}/frontier/<server>/v1/battle`]: "this key's async battles on that worker, their states and poll addresses, never an outcome (battleModes.jobs); an async POST may carry an Idempotency-Key (battleModes.idempotencyKey)",
+                  [`DELETE ${at}/frontier/<server>/v1/session`]: "with X-Frontier-Session: <id>: ends it",
+                }),
           }
         : {}),
     },

@@ -41,6 +41,8 @@ export type PeerApiDeps = {
   basePath: string;
   /** a message was posted: tell the chief soon (the sweeper, where it runs) */
   posted?: () => void;
+  /** a battle's limit as the Frontier page set it, for GET /api/peer (null: not set up) */
+  battleMinutes?: () => Promise<number | null>;
   now?: () => Date;
   log?: (line: string) => void;
 };
@@ -141,7 +143,10 @@ export function peerApi(d: PeerApiDeps) {
       guarded(d, async () => {
         const a = await authenticate(req, d);
         if (a instanceof NextResponse) return a;
-        return readLimited(d, a.key) ?? answer(200, aboutKey(a.key, d.basePath, a.ip === "unknown" ? null : a.ip));
+        const limited = readLimited(d, a.key);
+        if (limited) return limited;
+        const minutes = a.key.scopes.includes("frontier") && d.battleMinutes ? await d.battleMinutes().catch(() => null) : null;
+        return answer(200, aboutKey(a.key, d.basePath, a.ip === "unknown" ? null : a.ip, minutes ?? undefined));
       }),
 
     /** GET /api/peer/messages?after=<id>: the key's own thread, both sides. */

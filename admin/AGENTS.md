@@ -890,7 +890,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `MAIL_TEST_ACT_DATABASE_URL` (and `MAIL_TEST_PRE41_DATABASE_URL`, migrated to 0040), each its own throwaway
   database (the files run at once).
 
-## Peers: outside agents with an API key (step 1: talk only; the frontier bridge; allowed addresses)
+## Peers: outside agents with an API key (step 1: talk only; the frontier bridge and its page; allowed addresses)
 
 - An agent elsewhere holding a key talks with the Chief of Staff (`chiefOf`, above) over `…/admin/api/peer`
   (`src/lib/peers`: `core.ts` pure, `store.ts` SQL with the db handed in, `api.ts` the handlers, `delivery.ts` the
@@ -949,22 +949,32 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   0042 selects names them, so it runs on as it was; this code reads them with SQL only, `PeerNotReady` without them.
 - **The frontier bridge** (`frontier.ts`, rules in `frontier-core.ts`), for a key with the `frontier` scope (else 403):
   exactly `GET …/frontier/<server>/v1/status`, `POST …/v1/session`, `DELETE …/v1/session`, `POST …/v1/battle` on the
-  frontier workers (t1…t8, TLS 1.3 with a mandatory client certificate on :8443), and `GET …/api/peer/frontier`, every
-  worker by name with its status or why not (in parallel, 5 s each). The inventory and the bridge's own certificate are
-  read at each request from `FRONTIER_BRIDGE_DIR`, else `~/.config/frontier-bridge` (a 0700 folder outside the repo:
-  `inventory.json` = `{servers: {t1: {host, ip, port}…}, cert, key, ca, version}`); missing or of another shape, 503
-  `not_configured`. A keep-alive `https.Agent` made from cert/key/ca (kept while the files don't change), connecting to
-  the ip with the TLS name `host` (SNI and the identity check against `ca`). In: the JSON body as sent (1 MiB, checked
+  simulation workers of the server's pool (whatever the owner added on the Frontier page, below: none on a new server;
+  TLS 1.3 with a mandatory client certificate), `GET …/v1/battle` (the bridge's own: the key's async battles there,
+  below), and `GET …/api/peer/frontier`, every worker the key may use by name with its status or why not (in parallel,
+  5 s each). The inventory and the bridge's own certificate are read at each request from `FRONTIER_BRIDGE_DIR`, else
+  `~/.config/frontier-bridge` (a 0700 folder outside the repo: `inventory.json` = `{servers: {<name>: {host, ip, port,
+  note?, enabled?}…}, cert, key, ca, version, bridge?: {enabled, battleMinutes}}`); missing, of another shape, or the
+  bridge switched off, 503 `not_configured` (a hand-made file without `bridge` reads as on, every worker enabled, as
+  before the page). A keep-alive `https.Agent` made from cert/key/ca (kept while the files don't change), connecting to
+  the ip with the TLS name `host` (SNI only for a name; the identity check against `ca`). In: the JSON body as sent (1 MiB, checked
   to be JSON, never rewritten) and `X-Frontier-Session` alone; out: the worker's status and body, streamed, with only
-  its content type (and our `no-store`). Timeouts: status 10 s, session 30 s, battle 65 min (the owner: a battle can
-  take an hour; `maxDuration` 3960 on the route, read by platforms only: server.mjs sets no limit on an answer, so the
-  proxies in front decide, nginx's `proxy_read_timeout` 300 s and the platform's edge, whose limit isn't known).
-  Limits per key a minute: 120 statuses, 30 pools, 60 sessions made or ended; battles none of ours (each worker takes 8).
+  its content type (and our `no-store`). Timeouts: status 10 s, session 30 s, a battle the page's limit, 65 min unless
+  set (1 to 240; the owner: a battle can take an hour; `maxDuration` 3960 on the route, read by platforms only:
+  server.mjs sets no limit on an answer, so the proxies in front decide, nginx's `proxy_read_timeout` 300 s and the
+  platform's edge, whose limit isn't known). Limits per key a minute: 120 statuses, 30 pools, 60 sessions made or
+  ended; battles none of ours (a worker takes as many as its status's capacity says).
+  **Grants** (`peer_keys.frontier_grant`, migration 0045, jsonb not declared in schema.ts, read through `to_jsonb`):
+  `{workers: "all" | [names], calls: "status" | "all"}`. A worker outside the grant, or switched off on the page, is to
+  that key one that doesn't exist (404, and not in its pool); a session or a battle on a status-only grant is 403
+  `not_granted`. None (null: a key given the scope before 0045, or by the CLI's `key scope … add frontier`) is
+  everything, as before; the page's first grant is status only on every worker.
   Every worker's session is bound to the bridge's one certificate, so keys with the scope share it (a 409). Answers
   never hold an address, a host name, a path or a certificate detail: failures are our words (`upstreamFailure`), the
   pool's statuses masked of the inventory's values (`scrubInventory`); a call's body is the worker's own, untouched. A
   log line per session made or ended and per failure (`[peers] frontier key= server= op= status= ms=`), never per
-  battle, never a body; the key file's content only goes to TLS.
+  battle, never a body, and the same as a row of the page's Activity (`frontier_events`, 0045: key, worker, what,
+  status, code, ms; the last 2,000 kept; the key's row set null when it goes); the key file's content only goes to TLS.
 - **Waiting for a battle** (`X-Bridge-Wait` on `POST …/v1/battle`, `waitModeOf`; another word 400, ignored on other
   calls). A worker answers a battle with one JSON object at its end and nothing before. `plain` (or none): as above,
   unchanged; any proxy cuts it past its idle limit (nginx answers 504 at 300 s and the bridge's call is closed).
@@ -989,16 +999,66 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   connection closed with the process, and its id reads `{"state":"lost"}` to its key; kept 30 minutes after it ended,
   then `{"state":"expired"}`. At most 64 jobs per key not collected (running, or finished and never read: 429
   `too_many_jobs` before the worker is asked); outcomes already read stay for a repeat GET, the oldest dropped past
-  64 MiB in all. Not known (the worker's author was asked): whether a battle under way keeps its session from the
+  64 MiB in all (the job itself stays known, "expired", until its 30 minutes). **An idempotency key** on an async POST
+  (`Idempotency-Key`, the messages' rule: 1 to 128 of letters, digits, `. _ : -`; another shape 400): the same one from
+  the same peer key on the same worker, while its job is known, answers that job and never calls the worker again (202
+  `{…, repeated: true}` while it runs, 200 `{job, state: done|failed|expired, since, finishedAt, poll, repeated}` once
+  ended; the outcome is the poll's); with another body (a SHA-256 of the bytes, so even other spacing) 409
+  `idempotency_mismatch` naming the job; per worker, so on another it's another battle. Looked up and made in one tick
+  (`byIdempotencyKey` then `create`, nothing awaited between), so two at once make one job. Plain and stream ignore the
+  header (a repeat of those is another battle; `battleModes` says so). **The key's list**: `GET …/v1/battle` (GET on the
+  battle path, no new path shape; the worker's own four calls stay the only ones passed): its own jobs on that worker,
+  newest first, `{job, state: running|done|failed|expired, since, elapsed | finishedAt, idempotencyKey, read, poll}`,
+  never an outcome, never another key's; 403 `not_granted` on a status-only grant, 404 for a worker it may not use;
+  counted with the polls (600 a minute). Both are memory: after a restart nothing is listed and every idempotency key
+  is forgotten (a repeat then starts a battle; the old job reads "lost"). Not known (the worker's author was asked): whether a battle under way keeps its session from the
   10-minute idle expiry; `battleModes` (in GET /api/peer and the pool) says so. Tried on 2026-12-18 with a throwaway
   admin behind a throwaway nginx cutting at 5 s, heartbeats at 2 s, a 20 s stand-in battle: plain 504 at 5.0 s (the
   worker's call closed), stream and async whole at 20 s; a job across a restart read "lost".
+- **The Frontier page** (`/frontier`, "Frontier" in the sidebar; `src/app/frontier` with its server actions,
+  `components/frontier/` with its look in `frontier.css`'s `fr-` classes, the work in `src/lib/peers/frontier-admin.ts`,
+  certificates in `frontier-certs.ts`, the database in `frontier-store.ts`). For the server's admins only: every read
+  and action asks `frontierViewer` (index.ts: the shared login, or a user whose role is admin, 0044), and a member gets a
+  sentence and nothing else; the server actions check it again. Nothing on it is pool-specific: a new server's page is
+  empty ("Add a worker…", "Certificates…") and its bridge off. Five tabs:
+  · **Workers**: the pool (add, edit, enable or disable, remove; a name `[a-z0-9-]`, fixed once made; the private
+    address and port, the name on its certificate if not the address, a note), each checked live (`GET /v1/status`
+    with the bridge's certificate, 5 s, on opening and by "Check all"; the failure in words: refused, timed out, its
+    certificate not the workers' CA's or of another name, it refused ours). "Set up a worker's server": the openssl
+    request to run there, its CSR pasted and signed here by the workers' CA (`signWorkerRequest`: the worker's name and
+    address as SANs, server auth only, 825 days), the chain and the coordinator CA to download, the worker's env
+    (FRONTIER_HOST/PORT/CERT/KEY/CLIENT_CA) and its firewall (only this server's address). Installing the worker is
+    documented there, not done.
+  · **Certificates**: the workers' CA, the coordinator CA and the bridge's client certificate, as their state only
+    (subject, issuer, SHA-256, valid until, a key present or not, signed by whom; under 30 days flagged). Generate
+    (what's missing, or new, saying what it means for the workers: openssl with fixed arguments, CAs 5 years, the
+    client 825 days, signed by the coordinator CA), Download (certificates only), Replace by paste or upload
+    (`checkReplacement`: PEM, not expired, the key matches, a CA is a CA, the client is signed by the coordinator CA;
+    the error never quotes what was pasted). Every write is atomic (temp file, fsync, rename, 0600) and the old file
+    is kept as `<name>.bak-YYYYMMDD-HHMMSS`. **No private key ever goes to the browser**: none is in any answer, page or
+    download (tested); a key pasted in is written and not echoed.
+  · **Access**: keys with the frontier scope (state, workers, calls, addresses, last used, expiry, note): New key
+    (shown once, a curl to start with), Edit access (all workers or some, status only or everything, allowed
+    addresses with "Add my address"), pause, resume, take the scope away, revoke; a talk-only key may be given the
+    scope (status only first). "Your address now, as this server sees it" (`clientAddressOf`).
+  · **Bridge**: the switch (off: every call 503 as on a server not set up; keys, grants and pool kept), a battle's
+    limit (1 to 240 minutes, 65 by default), and how an agent connects: this server's real base address and every call
+    with `<key>`, `<worker>`, `<session>` in their place, the three ways to wait, the idempotency key and the list.
+  · **Activity**: the last 200 rows of `frontier_events`, by key and worker; never a body.
+  **Storage**: the pool, the switch and the limit are in `inventory.json` beside the certificates, written atomically
+  by the page: the bridge already reads that file at each request, it works with no migration and across a rollback,
+  and a server's whole Frontier setup is one folder. Grants and activity are about keys, so they are in the database
+  (migration 0045, additive: `peer_keys.frontier_grant`, `frontier_events`; neither declared in schema.ts). Before
+  0045 the page says the grants and activity aren't ready and keys work as before (everything). The CLI is unchanged.
 - Tests: `core.test.ts`, `api.test.ts` (a store in memory), `frontier.test.ts` (stand-in workers with mutual TLS on
   throwaway certificates, openssl; the wait modes with a 40 ms heartbeat, one through Next's own `pipeToNodeResponse`
-  and compression middleware), `proxy-rules.test.ts`; `store.test.ts` needs `PEER_TEST_DATABASE_URL` (migrated),
-  `PEER_TEST_PRE_DATABASE_URL` (migrated to 0041) and `PEER_TEST_PRE43_DATABASE_URL` (migrated to 0042). Not built
-  yet: a Settings page, grants beyond `frontier`, long-poll, a loop guard beyond the line's 2 minutes, notifications,
-  an MCP tool.
+  and compression middleware; grants, the switch, workers off; the idempotency key and the list),
+  `frontier-admin.test.ts` (the page's work on a temp folder and stand-in workers: validation, a hand-made inventory
+  read unchanged and never overwritten when unreadable, generate, sign, replace, CSR refusals, every method refused to
+  a non-admin, no private key in any answer or log line), `proxy-rules.test.ts`; `store.test.ts` needs
+  `PEER_TEST_DATABASE_URL` (migrated), `PEER_TEST_PRE_DATABASE_URL` (migrated to 0041), `PEER_TEST_PRE43_DATABASE_URL`
+  (migrated to 0042) and `PEER_TEST_PRE45_DATABASE_URL` (migrated to 0043). Not built yet: grants beyond `frontier`,
+  long-poll, a loop guard beyond the line's 2 minutes, notifications, an MCP tool, installing a worker from the page.
 
 ## Chief of Staff page (`/chief`; step 1: decisions only)
 
