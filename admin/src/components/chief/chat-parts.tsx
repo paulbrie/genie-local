@@ -310,22 +310,20 @@ type ListProps = {
   /** a key of the stream: a new one scrolls to its end */
   stream: string;
   label: string;
-  /** changes when the page moves the pane among its columns (the layout): its scroll is put back (scroll-keep.ts) */
-  moved?: unknown;
 };
 
 /**
  * A stream of messages, oldest first, an "Earlier messages" button while there are more. Kept at its end while the
  * end is in sight (or after one's own message); left where it is while reading further up, and where it was when its
- * pane changes width or is moved to another column (useScrollKeeper, when it is the pane's scrolling part).
+ * pane changes width (useScrollKeeper, when it is the pane's scrolling part).
  */
-export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenThread, onSplit, empty, stream, label, moved }: ListProps) {
+export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenThread, onSplit, empty, stream, label }: ListProps) {
   const endRef = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const shownStream = useRef<string | null>(null);
   const lastId = useRef<number | null>(null);
   const [older, setOlder] = useState(false);
-  const keep = useScrollKeeper(":scope > *", moved);
+  const keep = useScrollKeeper(":scope > *");
 
   useEffect(() => {
     const el = endRef.current;

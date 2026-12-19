@@ -16,7 +16,7 @@ import { AUTO_CLOSE_MS, CHAT_LIMITS, elapsed, railGroup, railLabel, threadMatche
 import { isYesNo, optionsOf, YES_VERB } from "@/lib/chief/core";
 import { plainLine } from "@/lib/chief/light-text";
 import { compactAge, liveOn, starredWords, type StarredProject } from "@/lib/chief/tickets-core";
-import { columnsOf, SIDE_MAIN, sideColumn, type ChiefLayout } from "@/lib/chief/layout-core";
+import { columnsOf, SIDE_MAIN } from "@/lib/chief/layout-core";
 import { foldTimeline, linesInTimeline, TIMELINE_SHOWN, type TimelineItem } from "@/lib/chief/timeline-core";
 import { confirmDialog, promptDialog } from "@/lib/ask";
 import { formatDateTime } from "@/lib/format";
@@ -55,8 +55,6 @@ export type ChatViewProps = {
   onProject: (slug: string | null) => void;
   /** a note in the open thread's header (voice-follow.tsx: "Shown by Claude · voice"), or nothing */
   headNote?: ReactNode;
-  /** where the thread open goes on a wide screen (layout-core.ts): at the right, or in the middle beside the rail */
-  layout: ChiefLayout;
 };
 
 // ─── A stream with its earlier pages ────────────────────────────────────────
@@ -104,22 +102,19 @@ function useSeen(threadId: number | null, lastId: number | null, shown: boolean)
 const widthOf = (g: HTMLElement, sel: string) => (g.querySelector(sel) as HTMLElement | null)?.getBoundingClientRect().width ?? 0;
 
 /**
- * The side column's width now: the thread's at the right, or the main chat's when the thread is in the middle (the
- * grid's `data-layout`, read when asked, so a handle made before a switch measures the layout of now); 0 when the
- * main chat and a thread aren't both shown (below xl a thread takes the main chat's place).
+ * The side column's width now: the main chat's, beside the thread; 0 when the main chat and a thread aren't both
+ * shown (below xl a thread takes the main chat's place).
  */
 function sideWidth(g: HTMLElement): number {
   const main = widthOf(g, ".chf-main");
-  const thread = widthOf(g, ".chf-thread");
-  if (!main || !thread) return 0;
-  return g.dataset.layout === "thread-middle" ? main : thread;
+  return main && widthOf(g, ".chf-thread") ? main : 0;
 }
 
 /**
- * The rail, the thread beside the main chat and the main chat beside a thread in the middle, resizable on a desktop
- * (pane-resize.tsx), remembered per person. The middle column, whichever it is, keeps MAIN_MIN.
+ * The rail and the main chat beside a thread (the side column), resizable on a desktop (pane-resize.tsx), remembered
+ * per person. The middle column, the thread, keeps MAIN_MIN.
  */
-function paneSpecs(who: string): { rail: PaneSpec; thread: PaneSpec; side: PaneSpec } {
+function paneSpecs(who: string): { rail: PaneSpec; side: PaneSpec } {
   return {
     rail: {
       cssVar: "--chf-rail-w",
@@ -129,14 +124,6 @@ function paneSpecs(who: string): { rail: PaneSpec; thread: PaneSpec; side: PaneS
       max: (g) => Math.min(520, g.getBoundingClientRect().width - MAIN_MIN - sideWidth(g)),
       edge: "right",
       label: "Resize the threads' list",
-    },
-    thread: {
-      cssVar: "--chf-thread-w",
-      storageKey: `admin.chief.thread.${who}`,
-      min: 360,
-      max: (g) => Math.min(960, g.getBoundingClientRect().width - widthOf(g, ".chf-rail") - MAIN_MIN),
-      edge: "left",
-      label: "Resize the thread",
     },
     side: {
       cssVar: "--chf-side-w",
@@ -153,11 +140,10 @@ function paneSpecs(who: string): { rail: PaneSpec; thread: PaneSpec; side: PaneS
  * The Chief of Staff page's chat: the thread rail (search, New thread, the main chat, the threads grouped Needs you /
  * Working / Done with a dot for what changed since this person looked), the main chat (paged, pointer cards into
  * threads, "Needs you" pinned above the box), and the thread open (where it stands, its decisions, staff, outcomes,
- * its own messages and box). Three panes from 1280 px: rail, main chat, thread; or, "Thread in the middle", rail,
- * thread, main chat (layout-core.ts); two below (the thread in the main chat's place), one on a phone (its Chat and
- * Threads tabs). The panes are in the page in the order they're seen, so Tab and a screen reader follow the eye: the
- * switch moves one pane (React moves its element, nothing is made again) and each pane keeps its scroll
- * (scroll-keep.ts); opening or closing a thread only adds or takes away its pane, so the main chat is never moved.
+ * its own messages and box). Three panes from 1280 px: rail, thread, main chat (layout-core.ts); two below (the thread
+ * in the main chat's place), one on a phone (its Chat and Threads tabs). The panes are in the page in the order
+ * they're seen, so Tab and a screen reader follow the eye; each pane keeps its scroll (scroll-keep.ts); opening or
+ * closing a thread only adds or takes away its pane, so the main chat is never remade.
  * Anyone signed in writes; only admins answer decisions and close threads (the routes check it too). A message is
  * kept; the chief is told by a fixed line in its terminal, never the words.
  */
@@ -192,9 +178,8 @@ export function ChatView(p: ChatViewProps) {
     [reload, onThread],
   );
 
-  // The panes in the order they're seen (keyed: a switch of layout moves one rather than making it again; a thread
-  // opened is put in its place, so the main chat never moves for it). The side column has the handle on its left edge.
-  const side = sideColumn(p.layout, !!threadId);
+  // The panes in the order they're seen (keyed: a thread opened is put in its place, so the main chat is never made
+  // again for it). With a thread open the main chat is the side column, its handle on its left edge.
   const panes = {
     rail: <Rail key="rail" {...p} handle={!p.mobile && <PaneHandle spec={specs.rail} controls="chf-rail" />} />,
     main: (
@@ -204,7 +189,7 @@ export function ChatView(p: ChatViewProps) {
         onOpenThread={openThread}
         onSplit={split}
         shown={!p.mobile || pane === "main"}
-        handle={!p.mobile && side === "main" ? <PaneHandle spec={specs.side} controls="chf-main" /> : null}
+        handle={!p.mobile && threadId ? <PaneHandle spec={specs.side} controls="chf-main" /> : null}
       />
     ),
     thread: threadId ? (
@@ -214,14 +199,13 @@ export function ChatView(p: ChatViewProps) {
         detail={thread}
         onOpenThread={openThread}
         shown={!!thread}
-        handle={!p.mobile && side === "thread" && <PaneHandle key={`t${threadId}`} spec={specs.thread} controls="chf-thread" />}
       />
     ) : null,
   };
 
   return (
-    <div className="chf-chat" data-pane-grid="" data-thread={threadId ? "" : undefined} data-pane={pane} data-layout={p.layout}>
-      {columnsOf(p.layout, !!threadId).map((c) => panes[c])}
+    <div className="chf-chat" data-pane-grid="" data-thread={threadId ? "" : undefined} data-pane={pane}>
+      {columnsOf(!!threadId).map((c) => panes[c])}
     </div>
   );
 }
@@ -490,7 +474,6 @@ function MainChat(p: ChatViewProps & { onOpenThread: (id: number) => void; onSpl
         chiefProblem={p.problem}
         onOpenThread={p.onOpenThread}
         onSplit={p.onSplit}
-        moved={p.layout}
         empty={
           <div className="chf-empty">
             <Wisp size={44} title="" />
@@ -577,12 +560,12 @@ function NeedsYou({ waiting, admin, reload, onFullCard, onAll, onOpenThread }: {
 
 const WORKER_TONE: Record<WorkerState, string> = { running: "work", waiting: "idle", finished: "done", failed: "need" };
 
-function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThread: (id: number) => void; shown: boolean; handle?: ReactNode }) {
+function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThread: (id: number) => void; shown: boolean }) {
   const { detail: t, threadId } = p;
   const s = useStream(`t${threadId}`, String(threadId), t?.messages ?? [], t?.hasMore ?? false);
   useSeen(threadId, s.messages.at(-1)?.id ?? null, p.shown && !!t);
   // (its scrolling part: what it says first, then its messages)
-  const keep = useScrollKeeper(":scope > :not(.chf-thread-facts, .chf-stream), .chf-thread-facts > *, .chf-stream > *", p.layout);
+  const keep = useScrollKeeper(":scope > :not(.chf-thread-facts, .chf-stream), .chf-thread-facts > *, .chf-stream > *");
 
   if (!t) {
     return (
@@ -622,7 +605,6 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
 
   return (
     <section className="chf-thread" id="chf-thread" aria-label={`Thread T-${t.id}`}>
-      {p.handle}
       <header className="chf-thread-head">
         <Button size="sm" variant="ghost" className="chf-thread-back" onClick={() => p.onThread(null)}>
           <ArrowLeft /> Main chat

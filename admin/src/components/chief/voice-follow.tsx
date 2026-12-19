@@ -56,7 +56,7 @@ const readFollow = () => {
 export type VoiceFollow = {
   /** the note for the open thread's header (null: none now) */
   headNote: ReactNode;
-  /** the chip, or the main chat's note, floating over the top of the chat (null: none) */
+  /** the chip, or the main chat's note, in a row of its own under the page header (null: none) */
   layer: ReactNode;
   /** "Follow Claude's voice", for the chat bar: only on the connector's owner's page */
   toggle: ReactNode;

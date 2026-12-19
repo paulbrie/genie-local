@@ -1,15 +1,13 @@
 "use client";
 
 // A scrolling pane of the Chief of Staff page keeps its place when its size changes (a thread opened beside it, a
-// column dragged, the window resized, a pane shown again) and when the page moves it among the columns (the layout
-// switch puts the panes in another order in the page; an element moved there comes back scrolled to its top): at its
-// end it stays at its end (a chat's newest message stays in sight); else the first piece in sight stays where it was.
-// The place is noted at each scroll, and put back when the pane's box changes size (a ResizeObserver, before the paint)
-// and after a move (`moved` changes: a layout effect, after the page's DOM changed and before the paint). A scroll the
+// column dragged, the window resized, a pane shown again): at its end it stays at its end (a chat's newest message
+// stays in sight); else the first piece in sight stays where it was. The place is noted at each scroll, and put back
+// when the pane's box changes size (a ResizeObserver, before the paint). A scroll the
 // browser makes itself when the box changes size (its own scroll anchoring, or the end clamped, in a layout something
 // forced before the observer runs) isn't noted: the place from before the change is the one put back.
 
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useRef } from "react";
 
 type Place = { end: boolean; anchor: Element | null; offset: number; top: number; w: number; h: number };
 
@@ -18,9 +16,9 @@ const END_SLACK = 8;
 
 /**
  * A callback ref for the scrolling element. `items`: a selector for the pieces held on to (messages, sections), searched
- * within it in the page's order. `moved`: a value that changes when the page moves the pane (the layout).
+ * within it in the page's order.
  */
-export function useScrollKeeper(items: string, moved: unknown) {
+export function useScrollKeeper(items: string) {
   const el = useRef<HTMLElement | null>(null);
   const place = useRef<Place | null>(null);
 
@@ -82,16 +80,6 @@ export function useScrollKeeper(items: string, moved: unknown) {
     },
     [note, scrolled, restore],
   );
-
-  // after the page moved the pane (its box may well be the same size, so the observer can't be relied on for it)
-  const first = useRef(true);
-  useLayoutEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    restore();
-  }, [moved, restore]);
 
   return ref;
 }

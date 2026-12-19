@@ -251,17 +251,17 @@
   @apply -ml-1 flex items-center gap-1 rounded px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:text-muted-foreground;
 }
 
-/* ─── The chat: rail | main chat | thread ──────────────────────────────── */
+/* ─── The chat: rail | thread | main chat ──────────────────────────────── */
 
 /* one pane on a phone (data-pane), the rail and the main chat from lg, a thread in the main chat's place below xl and
-   beside it from xl. The rail's and the thread's widths are variables a drag on their edge sets (pane-resize.tsx):
-   unset, the defaults */
+   beside the rail from xl, the main chat then the side column. The rail's and the main chat's widths are variables a
+   drag on their edge sets (pane-resize.tsx): unset, the defaults */
 .chf-chat {
   @apply flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[var(--chf-rail-w,264px)_minmax(0,1fr)];
 }
 
 .chf-chat[data-thread] {
-  @apply xl:grid-cols-[var(--chf-rail-w,264px)_minmax(0,1fr)_var(--chf-thread-w,minmax(400px,1.15fr))];
+  @apply xl:grid-cols-[var(--chf-rail-w,264px)_minmax(360px,1fr)_var(--chf-side-w,minmax(320px,400px))];
 }
 
 .chf-rail,
@@ -285,75 +285,43 @@
 }
 
 .chf-chat[data-thread] .chf-main {
-  @apply lg:hidden xl:flex;
+  @apply lg:hidden xl:flex xl:border-l;
 }
 
 .chf-thread {
-  @apply relative lg:flex xl:border-l;
+  @apply relative lg:flex;
 }
 
 /*
- * "Thread in the middle" (layout-core.ts; the header's Columns switch): from xl, with a thread open, the rail, the
- * thread (the flexible width, never under 360 px: the main chat gives way first, 400 to 320 px, and the handles'
- * bounds keep it) and the main chat as the side column (--chf-side-w, its handle on its left edge; 320 to 960 px, 400
- * until dragged). The panes are in that order in the page. No thread open: the rail and the main chat, as in the
- * other layout; below xl both are the same.
+ * From xl, with a thread open: the rail, the thread (the flexible width, never under 360 px: the main chat gives way
+ * first, 400 to 320 px, and the handles' bounds keep it) and the main chat as the side column (--chf-side-w, its
+ * handle on its left edge; 320 to 960 px, 400 until dragged). The panes are in that order in the page. No thread open:
+ * the rail and the main chat; below xl a thread takes the main chat's place.
  */
-.chf-chat[data-thread][data-layout="thread-middle"] {
-  @apply xl:grid-cols-[var(--chf-rail-w,264px)_minmax(360px,1fr)_var(--chf-side-w,minmax(320px,400px))];
-}
-
-.chf-chat[data-thread][data-layout="thread-middle"] .chf-main {
-  @apply xl:border-l;
-}
-
-.chf-chat[data-thread][data-layout="thread-middle"] .chf-thread {
-  @apply xl:border-l-0;
-}
-
 /*
- * There, the rail's row of what the middle shows (the thread open, or the main chat) runs into that column: the rail's
- * edge is a line drawn over its rows (its ::after, not its border), which that row covers, in the middle column's
- * ground, with a bar in the ink at its start. Nothing stands between the row and the column it opened.
+ * The rail's row of what the middle shows (the thread open, or the main chat) runs into that column: the rail's edge
+ * is a line drawn over its rows (its ::after, not its border), which that row covers, in the middle column's ground,
+ * with a bar in the ink at its start. Nothing stands between the row and the column it opened.
  */
-.chf-chat[data-layout="thread-middle"] .chf-rail {
+.chf-chat .chf-rail {
   @apply xl:border-r-0 xl:after:pointer-events-none xl:after:absolute xl:after:inset-y-0 xl:after:right-0 xl:after:w-px xl:after:bg-border xl:after:content-[''];
 }
 
 /* (a scrollbar that takes room, a mouse's, would stand between the row and the column: there it is at the rail's left) */
-.chf-chat[data-layout="thread-middle"] .chf-rail-scroll {
+.chf-chat .chf-rail-scroll {
   @apply xl:[direction:rtl];
 }
 
-.chf-chat[data-layout="thread-middle"] .chf-rail-scroll > * {
+.chf-chat .chf-rail-scroll > * {
   @apply xl:[direction:ltr];
 }
 
-.chf-chat[data-layout="thread-middle"] .chf-rail-item[data-current] {
+.chf-chat .chf-rail-item[data-current] {
   @apply xl:relative xl:z-1 xl:bg-background xl:shadow-[inset_2px_0_0_var(--color-primary)];
 }
 
-.chf-chat[data-layout="thread-middle"] .chf-rail-item[data-current]:focus-visible {
+.chf-chat .chf-rail-item[data-current]:focus-visible {
   @apply xl:shadow-[inset_2px_0_0_var(--color-primary),inset_0_0_0_2px_var(--color-ring)];
-}
-
-/* the header's Columns switch (layout-switch.tsx): two small toggle buttons, from xl only, where there are three */
-.chf-layout {
-  @apply hidden items-center gap-0.5 rounded-md border bg-muted/40 p-0.5 xl:inline-flex;
-}
-
-.chf-layout-btn {
-  @apply inline-flex size-6 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm;
-}
-
-.chf-layout-glyph {
-  @apply size-4;
-}
-
-@media (forced-colors: active) {
-  .chf-layout-btn[aria-pressed="true"] {
-    outline: 1px solid Highlight;
-  }
 }
 
 /* a pane's edge that resizes it: a thin line on hover and focus, an 8 px band to grab, desktops only (the side
