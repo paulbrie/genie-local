@@ -49,9 +49,16 @@ export const BAD_BEARER_LIMIT: [number, number] = [MCP_LIMITS.badBearer, MCP_LIM
 export const TOKEN_LIMIT: [number, number] = [MCP_LIMITS.tokenCallsPerMinute, 60_000];
 export const AUTHORIZE_LIMIT: [number, number] = [MCP_LIMITS.authorizePerMinute, 60_000];
 
-/** The one scope a token carries; `offline_access` is only asked of the authorization server (refresh tokens). */
+/**
+ * The scopes a token carries: `factory` (read: step 1's tools, every token has it) and `factory:write` (step 2: post
+ * messages and open tasks as the owner, never answer a decision). A connection approved before step 2 has `factory`
+ * only and its refresh keeps it so: its write tools say to reconnect. `offline_access` is only asked of the
+ * authorization server (refresh tokens).
+ */
 export const SCOPE = "factory";
-export const AS_SCOPES = [SCOPE, "offline_access"] as const;
+export const WRITE_SCOPE = "factory:write";
+export const RESOURCE_SCOPES = [SCOPE, WRITE_SCOPE] as const;
+export const AS_SCOPES = [SCOPE, WRITE_SCOPE, "offline_access"] as const;
 
 // ─── Switches ───────────────────────────────────────────────────────────────
 
@@ -173,7 +180,7 @@ export function resourceMetadata(u: McpUrls) {
   return {
     resource: u.resource,
     authorization_servers: [u.issuer],
-    scopes_supported: [SCOPE],
+    scopes_supported: [...RESOURCE_SCOPES],
     bearer_methods_supported: ["header"],
     resource_name: "Spiridush factory",
   };
@@ -208,7 +215,7 @@ export function authServerMetadata(u: McpUrls, oidc = false) {
  * only when a token was presented (none: no error code, as RFC 6750 §3.1 says).
  */
 export function challenge(resourceMetadataUrl: string, presented: boolean): string {
-  const parts = [`resource_metadata="${resourceMetadataUrl}"`, `scope="${SCOPE}"`];
+  const parts = [`resource_metadata="${resourceMetadataUrl}"`, `scope="${RESOURCE_SCOPES.join(" ")}"`];
   if (presented) parts.push('error="invalid_token"', 'error_description="The access token is invalid or expired"');
   return `Bearer ${parts.join(", ")}`;
 }
@@ -336,12 +343,20 @@ const once = (p: URLSearchParams, k: string): string | null | "dup" => {
   return all.length > 1 ? "dup" : (all[0] ?? null);
 };
 
-/** The scopes asked (space-separated): none is `factory`; anything but `factory` and `offline_access` is refused. */
+/**
+ * The scopes asked (space-separated), as granted: `factory` always; `factory:write` when asked, or when no resource
+ * scope is named at all (what the 401's challenge and the resource's metadata offer: a client asking nothing gets what
+ * the consent page names); `offline_access` when asked. Anything else is refused.
+ */
 export function scopesOf(raw: string | null): string[] | null {
   const asked = (raw ?? "").split(" ").filter(Boolean);
   if (asked.some((s) => !(AS_SCOPES as readonly string[]).includes(s))) return null;
-  return [SCOPE, ...(asked.includes("offline_access") ? ["offline_access"] : [])];
+  const write = asked.includes(WRITE_SCOPE) || !asked.some((s) => (RESOURCE_SCOPES as readonly string[]).includes(s));
+  return [SCOPE, ...(write ? [WRITE_SCOPE] : []), ...(asked.includes("offline_access") ? ["offline_access"] : [])];
 }
+
+/** Whether a token's scope (as stored, space-separated) lets the write tools act. */
+export const canWrite = (scope: string | readonly string[]) => (typeof scope === "string" ? scope.split(" ") : scope).includes(WRITE_SCOPE);
 
 /** GET /authorize's parameters checked against the client (null: no such client) and this server's resource. */
 export function checkAuthorize(p: URLSearchParams, client: ClientRow | null, ourResource: string, loopbackOk: boolean): AuthorizeCheck {

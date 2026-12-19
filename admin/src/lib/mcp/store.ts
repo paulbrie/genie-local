@@ -13,10 +13,10 @@ import { CLIENT_ID_RE, MCP_LIMITS, newClientId, type ClientRow, type TokenKind, 
 
 export type Db = NodePgDatabase<typeof schema>;
 
-/** Migration 0050 hasn't run: the connector's tables aren't there. */
+/** Migration 0050 hasn't run: the connector's tables aren't there (or 0052, for the thread tools' writes). */
 export class McpNotReady extends Error {
-  constructor() {
-    super("The Claude connector isn't ready on this server: its database change (migration 0050) hasn't run yet.");
+  constructor(migration = "0050") {
+    super(`The Claude connector isn't ready on this server: its database change (migration ${migration}) hasn't run yet.`);
   }
 }
 
@@ -331,20 +331,20 @@ export async function touchToken(db: Db, id: number): Promise<void> {
 }
 
 /** A connection as `mcp tokens` lists it: a family, never a token. */
-export type Connection = { family: string; userEmail: string; clientId: string; createdAt: Date; lastUsedAt: Date | null; refreshExpiresAt: Date | null; live: boolean; revokedWhy: string | null };
+export type Connection = { family: string; userEmail: string; clientId: string; createdAt: Date; lastUsedAt: Date | null; refreshExpiresAt: Date | null; live: boolean; revokedWhy: string | null; scope: string };
 
 export async function listConnections(db: Db, opts: { all?: boolean } = {}): Promise<Connection[]> {
   return ready(async () => {
-    const list = await rows<{ family: string; user_email: string; client_id: string; created_at: Date; last_used_at: Date | null; refresh_expires_at: Date | null; live: boolean; revoked_why: string | null }>(
+    const list = await rows<{ family: string; user_email: string; client_id: string; created_at: Date; last_used_at: Date | null; refresh_expires_at: Date | null; live: boolean; revoked_why: string | null; scope: string }>(
       db,
-      sql`select family, min(user_email) as user_email, min(client_id) as client_id, min(created_at) as created_at, max(last_used_at) as last_used_at,
+      sql`select family, min(user_email) as user_email, min(client_id) as client_id, min(created_at) as created_at, max(last_used_at) as last_used_at, min(scope) as scope,
             max(expires_at) filter (where kind = 'refresh' and used_at is null and revoked_at is null) as refresh_expires_at,
             bool_or(revoked_at is null and expires_at > now() and (kind = 'access' or used_at is null)) as live,
             max(revoked_why) as revoked_why
           from mcp_tokens group by family order by min(created_at) desc limit 100`,
     );
     return list
-      .map((r) => ({ family: r.family, userEmail: r.user_email, clientId: r.client_id, createdAt: date(r.created_at)!, lastUsedAt: date(r.last_used_at), refreshExpiresAt: date(r.refresh_expires_at), live: r.live === true, revokedWhy: r.revoked_why }))
+      .map((r) => ({ family: r.family, userEmail: r.user_email, clientId: r.client_id, createdAt: date(r.created_at)!, lastUsedAt: date(r.last_used_at), refreshExpiresAt: date(r.refresh_expires_at), live: r.live === true, revokedWhy: r.revoked_why, scope: r.scope ?? "" }))
       .filter((c) => opts.all || c.live);
   });
 }
@@ -384,6 +384,74 @@ export async function listAudit(db: Db, limit = 50): Promise<AuditEntry[]> {
 /** The projects not archived, by name. */
 export async function listProjects(db: Db): Promise<{ slug: string; name: string | null }[]> {
   return rows<{ slug: string; name: string | null }>(db, sql`select slug, name from projects where not archived order by lower(coalesce(nullif(name, ''), slug))`);
+}
+
+// ─── Step 2: the threads (migration 0052) ───────────────────────────────────
+
+/**
+ * Whether migration 0052 ran: chief_messages.via and mcp_tasks are there. The thread tools' writes need it (before it
+ * they say not ready); their reads don't (`via` is read through to_jsonb, null before it).
+ */
+export async function connectorReady(db: Db): Promise<boolean> {
+  const [r] = await rows<{ ok: boolean }>(
+    db,
+    sql`select to_regclass('mcp_tasks') is not null
+          and exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'chief_messages' and column_name = 'via') as ok`,
+  );
+  return r?.ok === true;
+}
+
+/** The owner's latest message and the chief's latest text message in one stream (thread, or null: the main chat). */
+export async function lastWords(db: Db, threadId: number | null, subject: string): Promise<{ ownerLast: { id: number; at: Date } | null; chiefLast: { id: number; body: string } | null }> {
+  const where = threadId === null ? sql`m.thread_id is null` : sql`m.thread_id = ${threadId}`;
+  const [o] = await rows<{ id: number; created_at: Date }>(db, sql`select m.id, m.created_at from chief_messages m where ${where} and m.author = 'user' and m.by_subject = ${subject} order by m.id desc limit 1`);
+  const [c] = await rows<{ id: number; body: string }>(db, sql`select m.id, m.body from chief_messages m where ${where} and m.author = 'chief' and m.kind = 'text' order by m.id desc limit 1`);
+  return { ownerLast: o ? { id: o.id, at: date(o.created_at)! } : null, chiefLast: c ? { id: c.id, body: c.body } : null };
+}
+
+/** The same for many threads at once (get_factory_status, list_recent_tasks). */
+export async function lastWordsOf(db: Db, threadIds: readonly number[], subject: string): Promise<Map<number, { ownerLast: { id: number; at: Date } | null; chiefLast: { id: number; body: string } | null }>> {
+  const out = new Map<number, { ownerLast: { id: number; at: Date } | null; chiefLast: { id: number; body: string } | null }>();
+  if (!threadIds.length) return out;
+  const list = await rows<{ id: number; owner_id: number | null; owner_at: Date | null; chief_id: number | null; chief_body: string | null }>(
+    db,
+    sql`select t.id, o.id as owner_id, o.created_at as owner_at, c.id as chief_id, c.body as chief_body
+        from chief_threads t
+        left join lateral (select m.id, m.created_at from chief_messages m where m.thread_id = t.id and m.author = 'user' and m.by_subject = ${subject} order by m.id desc limit 1) o on true
+        left join lateral (select m.id, m.body from chief_messages m where m.thread_id = t.id and m.author = 'chief' and m.kind = 'text' order by m.id desc limit 1) c on true
+        where t.id in (${sql.join(
+          threadIds.map((n) => sql`${n}`),
+          sql`, `,
+        )})`,
+  );
+  for (const r of list)
+    out.set(r.id, { ownerLast: r.owner_id !== null ? { id: r.owner_id, at: date(r.owner_at)! } : null, chiefLast: r.chief_id !== null ? { id: r.chief_id, body: r.chief_body ?? "" } : null });
+  return out;
+}
+
+/** A thread's decisions waiting for an answer (open, not put off), by number, with their titles. */
+export async function waitingDecisions(db: Db, threadId: number): Promise<{ number: number; title: string }[]> {
+  return (
+    await rows<{ id: number; title: string }>(
+      db,
+      sql`select d.id, d.title from chief_decisions d where d.thread_id = ${threadId} and d.state = 'open' and (d.snoozed_until is null or d.snoozed_until <= now()) order by d.id`,
+    )
+  ).map((r) => ({ number: r.id, title: r.title }));
+}
+
+/** A task opened through the connector: its thread (in openThread's transaction). */
+export async function recordTask(db: Db, t: { threadId: number; project: string; tokenId: number; family: string }): Promise<void> {
+  await ready(() => db.execute(sql`insert into mcp_tasks (thread_id, project, token_id, family) values (${t.threadId}, ${t.project}, ${t.tokenId}, ${t.family}) on conflict (thread_id) do nothing`));
+}
+
+/** The threads opened through the connector, newest first (none before migration 0052). */
+export async function connectorTaskIds(db: Db, limit = 20): Promise<number[]> {
+  try {
+    return (await rows<{ thread_id: number }>(db, sql`select thread_id from mcp_tasks order by created_at desc, thread_id desc limit ${Math.max(1, Math.min(200, limit))}`)).map((r) => r.thread_id);
+  } catch (e) {
+    if (pgCode(e) === "42P01") return [];
+    throw e;
+  }
 }
 
 /** Tickets in progress in the projects not archived. */

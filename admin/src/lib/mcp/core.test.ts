@@ -8,6 +8,7 @@ import {
   auditArgs,
   authServerMetadata,
   bearerOf,
+  canWrite,
   challenge,
   checkAuthorize,
   CLAUDE_CALLBACK,
@@ -148,10 +149,18 @@ describe("the authorization request", () => {
     assert.equal(sameResource("http://box.example.com/admin/api/mcp", URLS.resource), false);
   });
 
-  it("scopes: none is factory; offline_access added when asked; anything else refused", () => {
-    assert.deepEqual(scopesOf(null), ["factory"]);
-    assert.deepEqual(scopesOf("offline_access"), ["factory", "offline_access"]);
+  it("scopes: factory always; factory:write when asked or when no resource scope is named; offline_access when asked; anything else refused", () => {
+    assert.deepEqual(scopesOf(null), ["factory", "factory:write"]);
+    assert.deepEqual(scopesOf("offline_access"), ["factory", "factory:write", "offline_access"]);
+    assert.deepEqual(scopesOf("factory factory:write offline_access"), ["factory", "factory:write", "offline_access"]);
+    assert.deepEqual(scopesOf("factory:write"), ["factory", "factory:write"]);
+    // (asked for reading only, as step 1's clients did: reading only)
+    assert.deepEqual(scopesOf("factory offline_access"), ["factory", "offline_access"]);
     assert.equal(scopesOf("factory admin"), null);
+    assert.equal(scopesOf("factory:admin"), null);
+    assert.equal(canWrite("factory factory:write"), true);
+    assert.equal(canWrite("factory"), false);
+    assert.equal(canWrite(["factory", "offline_access"]), false);
   });
 });
 
@@ -224,9 +233,9 @@ describe("tokens and identifiers", () => {
 
 describe("the 401's challenge", () => {
   it("the resource metadata's address and the scope; invalid_token only when a token was sent", () => {
-    assert.equal(challenge(URLS.resourceMetadata, false), 'Bearer resource_metadata="https://box.example.com/admin/api/mcp/resource-metadata", scope="factory"');
+    assert.equal(challenge(URLS.resourceMetadata, false), 'Bearer resource_metadata="https://box.example.com/admin/api/mcp/resource-metadata", scope="factory factory:write"');
     const h = challenge(URLS.resourceMetadata, true);
-    assert.match(h, /^Bearer resource_metadata="https:\/\/box\.example\.com\/admin\/api\/mcp\/resource-metadata", scope="factory", error="invalid_token", error_description="[^"]+"$/);
+    assert.match(h, /^Bearer resource_metadata="https:\/\/box\.example\.com\/admin\/api\/mcp\/resource-metadata", scope="factory factory:write", error="invalid_token", error_description="[^"]+"$/);
   });
 });
 
@@ -278,8 +287,8 @@ describe("addresses and switches", () => {
 });
 
 describe("the metadata documents", () => {
-  it("the resource's: our resource, one authorization server, factory (never offline_access)", () => {
-    assert.deepEqual(resourceMetadata(URLS), { resource: URLS.resource, authorization_servers: [URLS.issuer], scopes_supported: ["factory"], bearer_methods_supported: ["header"], resource_name: "Spiridush factory" });
+  it("the resource's: our resource, one authorization server, factory and factory:write (never offline_access)", () => {
+    assert.deepEqual(resourceMetadata(URLS), { resource: URLS.resource, authorization_servers: [URLS.issuer], scopes_supported: ["factory", "factory:write"], bearer_methods_supported: ["header"], resource_name: "Spiridush factory" });
   });
 
   it("the authorization server's: S256, iss, a public client, no registration endpoint; the OIDC form adds its three fields", () => {
@@ -288,7 +297,7 @@ describe("the metadata documents", () => {
     assert.deepEqual(m.code_challenge_methods_supported, ["S256"]);
     assert.equal(m.authorization_response_iss_parameter_supported, true);
     assert.deepEqual(m.token_endpoint_auth_methods_supported, ["none"]);
-    assert.deepEqual(m.scopes_supported, ["factory", "offline_access"]);
+    assert.deepEqual(m.scopes_supported, ["factory", "factory:write", "offline_access"]);
     assert.ok(!("registration_endpoint" in m) && !("client_id_metadata_document_supported" in m) && !("jwks_uri" in m));
     const o = authServerMetadata(URLS, true) as Record<string, unknown>;
     assert.equal(o.jwks_uri, URLS.jwks);

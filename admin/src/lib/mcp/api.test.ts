@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { CHAT_LIMITS, threadView, type MessageVia } from "../chief/chat-core";
+import { ChatError, type ChatMessage, type ThreadFacts, type Writer } from "../chief/chat-store";
 import { RateLimiter } from "../portal/core";
 import { mcpApi, type McpApiStore, type McpEnv } from "./api";
 import { CLAUDE_CALLBACK, newClientId, s256, sha256Hex, type ConsentViewer, type TokenRow } from "./core";
-import type { FactoryFacts } from "./spoken-core";
+import type { ChiefState, FactoryFacts } from "./spoken-core";
 import type { AuditRow, AuthRequest, McpClient } from "./store";
+import { awaitingOwner, shortTitle } from "./threads-core";
+import type { ConnectorChat } from "./threads";
+import { voiceTaskLine, type VoiceTask } from "./tools-core";
 
 // The connector's handlers on a store in memory and the real SDK: OAuth from /authorize to the token endpoint, the
-// owner rule, rotation and reuse, the bearer check, the address allow-list, limits, and the tools in both eras.
+// owner rule, rotation and reuse, the bearer check, the address allow-list, limits, and the tools in both eras; step
+// 2's thread tools on a chat in memory shaped as chat-store.ts (the page's own path).
 
 const ORIGIN = "https://box.example.com";
 const RESOURCE = `${ORIGIN}/admin/api/mcp`;
@@ -100,24 +106,189 @@ class Memory implements McpApiStore {
 
 const FACTS: FactoryFacts = { chief: "running", threadsWorking: 2, threadsNeedYou: 1, decisionsWaiting: 1, staffActive: 3, ticketsInProgress: 4 };
 
-function setup(over: { env?: McpEnv; viewer?: ConsentViewer | null; failProjects?: boolean } = {}) {
+const PROJECTS = [
+  { slug: "portal", name: "Portail" },
+  { slug: "armata", name: "Armata" },
+];
+
+/** The Chief of Staff's chat in memory, as chat-store.ts keeps it (a message per row, a thread with its facts). */
+class ChatMemory implements ConnectorChat {
+  isReady = true;
+  chiefState: ChiefState = "running";
+  users = new Map<string, { id: number; name: string; enabled: boolean; role: "admin" | "member" }>([[OWNER, { id: 3, name: "Paul", enabled: true, role: "admin" }]]);
+  threads = new Map<number, ThreadFacts>();
+  messages: (ChatMessage & { clientKey: string | null })[] = [];
+  decisions = new Map<number, { number: number; title: string }[]>();
+  files = new Map<number, { label: string; kind: string }[]>();
+  tasks: { threadId: number; project: string; tokenId: number; family: string; at: Date }[] = [];
+  projectList = [...PROJECTS, { slug: "armata-clone", name: "Armata clone" }];
+  kicks = 0;
+  private nextMessage = 100;
+  private nextThread = 6;
+  constructor(private readonly clock: () => number) {}
+
+  addThread(t: Partial<ThreadFacts> = {}): ThreadFacts {
+    const at = new Date(this.clock());
+    const id = t.id ?? this.nextThread++;
+    const f: ThreadFacts = {
+      id,
+      title: "Passerelle vocale",
+      project: "portal",
+      ticket: null,
+      summary: "Le build est vert ; la page attend.",
+      summaryAt: at,
+      state: "working",
+      stateAt: at,
+      origin: "chief",
+      fromMessageId: null,
+      createdBySubject: null,
+      createdByName: null,
+      createdAt: at,
+      changedAt: at,
+      closedAt: null,
+      closedHow: null,
+      closedByName: null,
+      openDecisions: 0,
+      waitingDecisions: 0,
+      answeredDecisions: 0,
+      liveWorkers: 0,
+      runningWorkers: 0,
+      startedLive: null,
+      unanswered: 0,
+      messages: 0,
+      lastOutcomeAt: null,
+      lastOutcome: null,
+      lastActivityAt: null,
+      lastChangeAt: at,
+      ...t,
+    };
+    this.threads.set(id, f);
+    return f;
+  }
+  say(threadId: number | null, author: "chief" | "user" | "system", body: string, by: Partial<ChatMessage & { clientKey: string | null }> = {}): ChatMessage {
+    const m = {
+      id: this.nextMessage++,
+      threadId,
+      author,
+      kind: author === "system" ? ("event" as const) : ("text" as const),
+      body,
+      bySubject: null,
+      byUserId: null,
+      byName: null,
+      byAdmin: null,
+      refThreadId: null,
+      refMessageId: null,
+      toldAt: null,
+      readAt: null,
+      answeredAt: null,
+      answeredBy: null,
+      createdAt: new Date(this.clock()),
+      via: null,
+      clientKey: null,
+      ...by,
+    };
+    this.messages.push(m);
+    return m;
+  }
+  async ready() {
+    return this.isReady;
+  }
+  async user(email: string) {
+    return this.users.get(email) ?? null;
+  }
+  async thread(id: number) {
+    const t = this.threads.get(id);
+    return t ? { ...t } : null;
+  }
+  async stream(threadId: number | null, limit: number) {
+    const all = this.messages.filter((m) => m.threadId === threadId);
+    return { messages: all.slice(-limit), hasMore: all.length > limit };
+  }
+  async attachments(ids: number[]) {
+    return new Map(ids.filter((id) => this.files.has(id)).map((id) => [id, this.files.get(id)!] as const));
+  }
+  async waitingDecisions(threadId: number) {
+    return this.decisions.get(threadId) ?? [];
+  }
+  async lastWords(threadId: number | null, subject: string) {
+    const s = this.messages.filter((m) => m.threadId === threadId);
+    const o = s.filter((m) => m.author === "user" && m.bySubject === subject).at(-1);
+    const c = s.filter((m) => m.author === "chief" && m.kind === "text").at(-1);
+    return { ownerLast: o ? { id: o.id, at: o.createdAt } : null, chiefLast: c ? { id: c.id, body: c.body } : null };
+  }
+  async sentRecently(subject: string) {
+    return this.messages.filter((m) => m.author === "user" && m.bySubject === subject && m.createdAt.getTime() > this.clock() - CHAT_LIMITS.windowMs).length;
+  }
+  async byClientKeys(subject: string, keys: string[]) {
+    return this.messages.find((m) => m.bySubject === subject && m.clientKey !== null && keys.includes(m.clientKey)) ?? null;
+  }
+  async post(input: { threadId: number | null; body: string; clientKey: string | null; via: MessageVia }, w: Writer) {
+    if (input.threadId !== null && !this.threads.has(input.threadId)) throw new ChatError(`There's no thread T-${input.threadId}.`, 404);
+    const first = input.clientKey ? this.messages.find((m) => m.bySubject === w.subject && m.clientKey === input.clientKey) : undefined;
+    if (first) return { message: first, repeated: true, reopened: false };
+    const message = this.say(input.threadId, "user", input.body, { bySubject: w.subject, byUserId: w.userId, byName: w.name, byAdmin: w.admin, via: input.via, clientKey: input.clientKey });
+    const t = input.threadId === null ? undefined : this.threads.get(input.threadId);
+    const reopened = !!t?.closedAt;
+    if (t) Object.assign(t, { closedAt: null, closedHow: null, closedByName: null, lastChangeAt: message.createdAt });
+    return { message, repeated: false, reopened };
+  }
+  async openTask(input: { title: string; project: string; body: string; clientKey: string | null; via: MessageVia; tokenId: number; family: string }, w: Writer) {
+    const first = input.clientKey ? this.messages.find((m) => m.bySubject === w.subject && m.clientKey === input.clientKey) : undefined;
+    if (first) return { thread: (await this.thread(first.threadId!))!, repeated: true };
+    const t = this.addThread({ title: input.title, project: input.project, origin: "user", createdBySubject: w.subject, createdByName: w.name, summary: null });
+    this.say(t.id, "user", input.body, { bySubject: w.subject, byUserId: w.userId, byName: w.name, byAdmin: w.admin, via: input.via, clientKey: input.clientKey });
+    this.tasks.unshift({ threadId: t.id, project: input.project, tokenId: input.tokenId, family: input.family, at: new Date(this.clock()) });
+    return { thread: t, repeated: false };
+  }
+  async projects() {
+    return this.projectList;
+  }
+  async chief() {
+    return this.chiefState;
+  }
+  posted() {
+    this.kicks++;
+  }
+  /** what get_factory_status and list_recent_tasks read, as index.ts computes it */
+  async awaiting(f: ThreadFacts, owner: string) {
+    const w = await this.lastWords(f.id, `user:${owner}`);
+    return awaitingOwner({ closed: !!f.closedAt, waitingDecisions: f.waitingDecisions, state: f.state, stateAt: f.stateAt, ...w });
+  }
+}
+
+function setup(over: { env?: McpEnv; viewer?: ConsentViewer | null; failProjects?: boolean; noChat?: boolean } = {}) {
   const store = new Memory();
   const client = store.addClient();
   const logs: string[] = [];
   let viewer: ConsentViewer | null = over.viewer === undefined ? { subject: `user:${OWNER}`, admin: true } : over.viewer;
+  const chat = new ChatMemory(() => store.now);
   const api = mcpApi({
     store,
     reads: {
       projects: async () => {
         if (over.failProjects) throw new Error("db down");
-        return [
-          { slug: "portal", name: "Portail" },
-          { slug: "armata", name: "Armata" },
-        ];
+        return PROJECTS;
       },
-      factory: async () => FACTS,
-      voiceTasks: async () => [],
+      factory: async (owner) => {
+        if (!owner || !chat.threads.size) return FACTS;
+        const open = [...chat.threads.values()].filter((t) => !t.closedAt);
+        const threads = await Promise.all(
+          open.map(async (t) => ({ id: `T-${t.id}`, shortTitle: shortTitle(t.title), state: threadView(t) as "working" | "needs_you" | "done", project: t.project, awaitingOwner: await chat.awaiting(t, owner) })),
+        );
+        return { ...FACTS, threads: threads.sort((a, b) => Number(b.awaitingOwner) - Number(a.awaitingOwner)) };
+      },
+      voiceTasks: async (waitingOnly, owner) => {
+        const list: VoiceTask[] = [];
+        for (const k of chat.tasks) {
+          const f = chat.threads.get(k.threadId)!;
+          const awaiting = owner ? await chat.awaiting(f, owner) : false;
+          const state = threadView(f);
+          list.push({ ref: `T-${f.id}`, project: f.project, state, spoken: voiceTaskLine({ ref: `T-${f.id}`, title: f.title, state, awaitingOwner: awaiting }), title: f.title, shortTitle: shortTitle(f.title), awaitingOwner: awaiting, createdAt: k.at.toISOString() });
+        }
+        return (waitingOnly ? list.filter((t) => t.awaitingOwner) : list).slice(0, 5);
+      },
     },
+    ...(over.noChat ? {} : { chat }),
     limiters: { calls: new RateLimiter(), badBearer: new RateLimiter(), token: new RateLimiter(), authorize: new RateLimiter() },
     basePath: "/admin",
     env: over.env ?? { MCP_ON_DEV: "1", MCP_PUBLIC_ORIGIN: ORIGIN },
@@ -125,7 +296,7 @@ function setup(over: { env?: McpEnv; viewer?: ConsentViewer | null; failProjects
     now: () => new Date(store.now),
     log: (l) => logs.push(l),
   });
-  return { api, store, client, logs, setViewer: (v: ConsentViewer | null) => (viewer = v) };
+  return { api, store, client, logs, chat, setViewer: (v: ConsentViewer | null) => (viewer = v) };
 }
 
 type Setup = ReturnType<typeof setup>;
@@ -165,8 +336,8 @@ async function consent(s: Setup, id: string, decision = "approve") {
 }
 
 /** Approve and come back with the code. */
-async function getCode(s: Setup) {
-  const id = await startAuthorize(s);
+async function getCode(s: Setup, scope?: string) {
+  const id = await startAuthorize(s, scope ? { scope } : {});
   const res = await consent(s, id);
   assert.equal(res.status, 303);
   const back = new URL(res.headers.get("location")!);
@@ -183,8 +354,9 @@ async function exchange(s: Setup, code: string, over: Record<string, string> = {
   return s.api.token(tokenRequest({ grant_type: "authorization_code", code, redirect_uri: CLAUDE_CALLBACK, client_id: s.client.clientId, code_verifier: VERIFIER, resource: RESOURCE, ...over }));
 }
 
-async function connect(s: Setup) {
-  const res = await exchange(s, await getCode(s));
+/** Connected as step 1's clients asked (reading only), or with the scope given. */
+async function connect(s: Setup, scope?: string) {
+  const res = await exchange(s, await getCode(s, scope));
   assert.equal(res.status, 200, await res.clone().text());
   return (await res.json()) as { access_token: string; refresh_token: string; expires_in: number; token_type: string; scope: string };
 }
@@ -205,8 +377,20 @@ function mcpCall(token: string | null, body: unknown, headers: Record<string, st
   );
 }
 
-const modernCall = (token: string, name: string, args: Record<string, unknown> = {}) =>
-  mcpCall(token, { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name, arguments: args, _meta: META } }, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name });
+const modernCall = (token: string, name: string, args: Record<string, unknown> = {}, id: number | string = 7) =>
+  mcpCall(token, { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args, _meta: META } }, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name });
+
+/** A tool's answer: its structured content and whether it's an error. */
+async function tool(s: Setup, token: string, name: string, args: Record<string, unknown> = {}, id: number | string = 7) {
+  const res = await s.api.mcp(modernCall(token, name, args, id));
+  assert.equal(res.status, 200, await res.clone().text());
+  const body = await res.json();
+  assert.ok(body.result, JSON.stringify(body));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the details' shapes are the tools' own, checked field by field below
+  return { out: body.result.structuredContent as { spoken: string; details?: Record<string, any>; needs_input?: { question: string; choices: string[] } }, isError: body.result.isError === true };
+}
+
+const WRITE = "factory factory:write offline_access";
 
 describe("metadata", () => {
   it("the resource's and the authorization server's, at the public address under /admin", async () => {
@@ -448,7 +632,7 @@ describe("the MCP endpoint", () => {
     const s = setup();
     const res = await s.api.mcp(mcpCall(null, { jsonrpc: "2.0", id: 1, method: "tools/list" }));
     assert.equal(res.status, 401);
-    assert.equal(res.headers.get("www-authenticate"), `Bearer resource_metadata="${RESOURCE}/resource-metadata", scope="factory"`);
+    assert.equal(res.headers.get("www-authenticate"), `Bearer resource_metadata="${RESOURCE}/resource-metadata", scope="factory factory:write"`);
   });
 
   it("a bad, expired, revoked token, or one of another resource: 401 invalid_token", async () => {
@@ -497,7 +681,7 @@ describe("the MCP endpoint", () => {
     assert.equal((await s.api.mcp(mcpCall("mcp_at_aaaaaaaaaaaa_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", {}))).status, 429);
   });
 
-  it("the 2026-07-28 revision: the three tools listed, read-only, with their output schemas", async () => {
+  it("the 2026-07-28 revision: the six tools listed, the reads read-only, with their output schemas", async () => {
     const s = setup();
     const t = await connect(s);
     const res = await s.api.mcp(mcpCall(t.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: META } }, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" }));
@@ -506,9 +690,10 @@ describe("the MCP endpoint", () => {
     assert.equal(res.headers.get("cache-control"), "no-store");
     const body = await res.json();
     const tools = body.result.tools as { name: string; annotations: Record<string, boolean>; outputSchema: { properties: Record<string, unknown> }; inputSchema: unknown }[];
-    assert.deepEqual(tools.map((x) => x.name).sort(), ["get_factory_status", "list_projects", "list_recent_tasks"]);
+    assert.deepEqual(tools.map((x) => x.name).sort(), ["create_task", "get_factory_status", "list_projects", "list_recent_tasks", "read_thread", "reply_thread"]);
     for (const x of tools) {
-      assert.equal(x.annotations.readOnlyHint, true);
+      assert.equal(x.annotations.readOnlyHint, !["reply_thread", "create_task"].includes(x.name), x.name);
+      assert.equal(x.annotations.destructiveHint, false);
       assert.equal(x.annotations.openWorldHint, false);
       assert.ok(x.outputSchema.properties.spoken);
       assert.equal((x.inputSchema as { additionalProperties?: boolean }).additionalProperties, false);
@@ -633,6 +818,297 @@ describe("the MCP endpoint", () => {
     await s.api.mcp(modernCall(t.access_token, "list_recent_tasks", { waiting_only: false }));
     assert.ok(!JSON.stringify(s.store.audits).includes(t.access_token));
     assert.ok(!s.logs.join("\n").includes(t.access_token) && !s.logs.join("\n").includes(t.refresh_token));
+  });
+});
+
+describe("step 2: the threads", () => {
+  /** A thread where the chief asked the owner something, as in the owner's test case. */
+  function waitingThread(s: Setup) {
+    const t = s.chat.addThread({ title: "Passerelle vocale : brancher le connecteur sur la production", state: "needs_you" });
+    s.chat.say(t.id, "system", "Paul opened this thread.");
+    s.chat.say(t.id, "user", "Branche la passerelle vocale, s'il te plaît.", { bySubject: `user:${OWNER}`, byUserId: 3, byName: "Paul", byAdmin: true });
+    s.chat.say(t.id, "user", "Je peux tester demain.", { bySubject: "user:ioana@example.com", byUserId: 4, byName: "Ioana", byAdmin: false });
+    const q = s.chat.say(t.id, "chief", "Le build est vert. Je **déploie** la version 2 ce soir, d'accord ?");
+    s.chat.files.set(q.id, [{ label: "capture.png", kind: "image" }]);
+    s.store.now += 5 * 60_000;
+    return t;
+  }
+
+  it("get_factory_status, additive: each open thread's id, short title, state, project and awaitingOwner; spoken names those waiting", async () => {
+    const s = setup();
+    const t = await connect(s);
+    const before = (await tool(s, t.access_token, "get_factory_status")).out;
+    const th = waitingThread(s);
+    s.chat.addThread({ title: "Export CSV des factures", state: "working" });
+    const { out } = await tool(s, t.access_token, "get_factory_status");
+    for (const k of ["chief", "threads", "decisionsWaiting", "ticketsInProgress", "staffActive", "link"]) assert.deepEqual(out.details![k], before.details![k], k);
+    assert.deepEqual(out.details!.openThreads[0], { id: `T-${th.id}`, shortTitle: "Passerelle vocale : brancher le…", state: "needs_you", project: "portal", awaitingOwner: true });
+    assert.equal(out.details!.openThreads[1].awaitingOwner, false);
+    assert.match(out.spoken, new RegExp(`Le fil T-${th.id}, Passerelle vocale : brancher, attend ta réponse\\.$`));
+  });
+
+  it("read_thread: the chief's question, who wrote what (a member marked), attachments by label and kind, decisions by number and title only", async () => {
+    const s = setup();
+    const t = await connect(s);
+    const th = waitingThread(s);
+    s.chat.decisions.set(th.id, [{ number: 41, title: "Deploy the gateway to production tonight" }]);
+    for (const arg of [`T-${th.id}`, String(th.id), `t${th.id}`, th.id]) {
+      const { out, isError } = await tool(s, t.access_token, "read_thread", { thread: arg });
+      assert.equal(isError, false);
+      assert.equal(out.details!.thread, `T-${th.id}`);
+    }
+    const { out } = await tool(s, t.access_token, "read_thread", { thread: `T-${th.id}`, limit: 10 });
+    const d = out.details!;
+    assert.equal(d.awaitingOwner, true);
+    assert.equal(d.title, "Passerelle vocale : brancher le connecteur sur la production");
+    assert.deepEqual(d.project, { slug: "portal", name: "Portail" });
+    assert.equal(d.state, "needs_you");
+    assert.equal(d.whereItStands, "Le build est vert ; la page attend.");
+    assert.deepEqual(d.decisionsWaiting, [{ id: "D-41", title: "Deploy the gateway to production tonight" }]);
+    assert.deepEqual(
+      d.messages.map((m: Record<string, unknown>) => [m.from, m.name, m.member, m.text]),
+      [
+        ["owner", "Paul", false, "Branche la passerelle vocale, s'il te plaît."],
+        ["person", "Ioana", true, "Je peux tester demain."],
+        ["chief", "Chief of Staff", false, "Le build est vert. Je déploie la version 2 ce soir, d'accord ?"],
+      ],
+      "the page's own lines left out, bold as its words",
+    );
+    assert.deepEqual(d.messages[2].attachments, [{ label: "capture.png", kind: "image" }]);
+    assert.ok(!JSON.stringify(out).includes("/api/chief/attachments"), "no attachment's address");
+    assert.match(out.spoken, new RegExp(`^Le fil T-${th.id}, Passerelle vocale : brancher, attend ta décision D-41, à prendre sur la page Chief of Staff\\. Le chef d'équipe a écrit il y a 5 minutes, en 2 phrases ; la première : Le build est vert…$`));
+    const main = await tool(s, t.access_token, "read_thread", { thread: "main" });
+    assert.equal(main.out.details!.thread, "main");
+    assert.equal(main.out.spoken, "Le chat principal n'a pas encore de message.");
+    const none = await tool(s, t.access_token, "read_thread", { thread: "T-999" });
+    assert.equal(none.isError, true);
+    assert.equal(none.out.spoken, "Je ne trouve pas le fil T-999.");
+    const bad = await tool(s, t.access_token, "read_thread", { thread: "le gros truc" });
+    assert.equal(bad.isError, true);
+    assert.match(bad.out.spoken, /dis par exemple T-12/);
+    // reading needs only the read scope, and works before migration 0052
+    s.chat.isReady = false;
+    assert.equal((await tool(s, t.access_token, "read_thread", { thread: th.id })).isError, false);
+    assert.deepEqual(
+      s.store.audits.filter((a) => a.tool === "read_thread").map((a) => a.outcome),
+      ["ok", "ok", "ok", "ok", "ok", "ok", "not_found", "refused", "ok"],
+    );
+  });
+
+  it("reply_thread: kept as the owner's page message (name, user id, subject, admin), marked via the connector; the chief kicked; awaitingOwner then false", async () => {
+    const s = setup();
+    const t = await connect(s, WRITE);
+    const th = waitingThread(s);
+    const text = "Oui, vas-y, déploie ce soir après les tests, et préviens Ioana quand c'est en ligne. Merci !";
+    const { out, isError } = await tool(s, t.access_token, "reply_thread", { thread: `T-${th.id}`, text }, "rpc-1");
+    assert.equal(isError, false);
+    const m = s.chat.messages.at(-1)!;
+    assert.deepEqual([m.threadId, m.author, m.body, m.bySubject, m.byUserId, m.byName, m.byAdmin, m.via], [th.id, "user", text, `user:${OWNER}`, 3, "Paul", true, "claude_connector"]);
+    assert.match(m.clientKey!, /^mcp-[0-9a-f]{32}-[0-9a-z]+$/);
+    assert.equal(s.chat.kicks, 1);
+    assert.equal(out.spoken, `C'est posté dans le fil T-${th.id}, en commençant par : Oui, vas-y, déploie ce soir après les tests, et préviens Ioana quand… Le chef d'équipe va le lire.`);
+    assert.ok(!out.spoken.includes("ligne"), "never more than the first 12 words");
+    assert.equal(out.details!.via, "claude_connector");
+    assert.equal(out.details!.message, `M-${m.id}`);
+    const after = await tool(s, t.access_token, "read_thread", { thread: th.id });
+    assert.equal(after.out.details!.awaitingOwner, false);
+    assert.equal(after.out.details!.messages.at(-1).via, "claude_connector");
+    assert.match(after.out.spoken, /a reçu ta réponse\. Tu as écrit à l'instant, en 2 phrases/);
+    // the audit: the thread, a hash and a length, never the words
+    const a = s.store.audits.find((x) => x.tool === "reply_thread")!;
+    assert.equal(a.outcome, "ok");
+    assert.deepEqual(JSON.parse(a.arguments!), { thread: `T-${th.id}`, text: { sha256: sha256Hex(text), length: text.length } });
+    assert.equal(a.spoken, `C'est posté dans le fil T-${th.id}. Le chef d'équipe va le lire.`);
+    assert.ok(!JSON.stringify(s.store.audits).includes("déploie ce soir"), "nor in read_thread's: who spoke last, not what");
+    assert.match(s.store.audits.at(-1)!.spoken!, /Tu as écrit en dernier, à l'instant\.$/);
+  });
+
+  it("a call made again (the same JSON-RPC id, family, thread and words) is the first message; another id is a new one", async () => {
+    const s = setup();
+    const t = await connect(s, WRITE);
+    const th = waitingThread(s);
+    const first = await tool(s, t.access_token, "reply_thread", { thread: th.id, text: "Oui." }, 11);
+    s.store.now += 9 * 60_000;
+    const again = await tool(s, t.access_token, "reply_thread", { thread: th.id, text: "Oui." }, 11);
+    assert.equal(again.out.details!.repeated, true);
+    assert.equal(again.out.details!.message, first.out.details!.message);
+    assert.equal(s.chat.messages.filter((m) => m.via).length, 1);
+    assert.equal(s.chat.kicks, 1, "told once");
+    await tool(s, t.access_token, "reply_thread", { thread: th.id, text: "Oui." }, 12);
+    await tool(s, t.access_token, "reply_thread", { thread: th.id, text: "Non." }, 11);
+    assert.equal(s.chat.messages.filter((m) => m.via).length, 3);
+  });
+
+  it("the page's limits: 30 messages in 10 minutes, 4,000 characters, not empty; nothing posted past them", async () => {
+    const s = setup();
+    const t = await connect(s, WRITE);
+    const th = waitingThread(s);
+    const long = await tool(s, t.access_token, "reply_thread", { thread: th.id, text: "a".repeat(CHAT_LIMITS.body + 1) });
+    assert.deepEqual([long.isError, long.out.spoken], [true, "Ce message dépasse 4 000 caractères : je n'ai rien posté. Raccourcis-le."]);
+    assert.equal((await tool(s, t.access_token, "reply_thread", { thread: th.id, text: "  \n " })).out.spoken, "Le message est vide : je n'ai rien posté.");
+    // (the thread's own message of 5 minutes ago counts: 28 more, then the 30th)
+    for (let i = 0; i < CHAT_LIMITS.perWindow - 2; i++) s.chat.say(null, "user", `m${i}`, { bySubject: `user:${OWNER}`, byName: "Paul", byAdmin: true });
+    const n = s.chat.messages.length;
+    assert.equal((await tool(s, t.access_token, "reply_thread", { thread: th.id, text: "La trentième." }, 1)).isError, false);
+    const over = await tool(s, t.access_token, "reply_thread", { thread: th.id, text: "La trente et unième." }, 2);
+    assert.equal(over.isError, true);
+    assert.match(over.out.spoken, /^Trente messages en dix minutes/);
+    assert.equal(s.chat.messages.length, n + 1);
+    assert.deepEqual(
+      s.store.audits.filter((a) => a.tool === "reply_thread").map((a) => a.outcome),
+      ["refused", "refused", "ok", "limited"],
+    );
+  });
+
+  it("the owner checked now: no longer an admin of Settings → Users, or disabled, nothing is posted (no member path)", async () => {
+    const s = setup();
+    const t = await connect(s, WRITE);
+    const th = waitingThread(s);
+    const n = s.chat.messages.length;
+    for (const u of [
+      { id: 3, name: "Paul", enabled: true, role: "member" as const },
+      { id: 3, name: "Paul", enabled: false, role: "admin" as const },
+    ]) {
+      s.chat.users.set(OWNER, u);
+      const r = await tool(s, t.access_token, "reply_thread", { thread: th.id, text: "Oui." });
+      assert.deepEqual([r.isError, r.out.spoken], [true, "Ton compte n'est plus administrateur de ce serveur : je n'ai rien posté."]);
+      const c = await tool(s, t.access_token, "create_task", { project: "portal", description: "Ajoute un export CSV des factures." });
+      assert.equal(c.isError, true);
+    }
+    s.chat.users.delete(OWNER);
+    assert.equal((await tool(s, t.access_token, "reply_thread", { thread: th.id, text: "Oui." })).isError, true);
+    assert.equal(s.chat.messages.length, n);
+    assert.equal(s.chat.kicks, 0);
+  });
+
+  it("a closed thread is opened again by the reply, as on the page; an unknown thread is said so", async () => {
+    const s = setup();
+    const t = await connect(s, WRITE);
+    const th = s.chat.addThread({ closedAt: new Date(s.store.now), closedHow: "auto", state: "done" });
+    const { out } = await tool(s, t.access_token, "reply_thread", { thread: `T-${th.id}`, text: "Rouvre-le : le bouton ne marche plus." });
+    assert.equal(out.details!.reopened, true);
+    assert.equal(s.chat.threads.get(th.id)!.closedAt, null);
+    assert.match(out.spoken, /Le fil était fermé : il est rouvert, et le chef d'équipe va le lire\.$/);
+    const gone = await tool(s, t.access_token, "reply_thread", { thread: "T-404", text: "Oui." });
+    assert.deepEqual([gone.isError, gone.out.spoken], [true, "Je ne trouve pas le fil T-404."]);
+    const main = await tool(s, t.access_token, "reply_thread", { thread: "main", text: "Bonjour." });
+    assert.equal(main.out.details!.thread, "main");
+    assert.equal(s.chat.messages.at(-1)!.threadId, null);
+  });
+
+  it("before migration 0052 the writes say not ready and post nothing; step 1's tools work as before", async () => {
+    const s = setup();
+    const t = await connect(s, WRITE);
+    const th = waitingThread(s);
+    s.chat.isReady = false;
+    const n = s.chat.messages.length;
+    for (const [name, args] of [
+      ["reply_thread", { thread: th.id, text: "Oui." }],
+      ["create_task", { project: "portal", description: "Ajoute un export CSV." }],
+    ] as const) {
+      const r = await tool(s, t.access_token, name, args);
+      assert.deepEqual([r.isError, r.out.spoken], [true, "Le connecteur n'est pas encore prêt sur ce serveur : sa base de données doit d'abord être mise à jour."]);
+    }
+    assert.equal(s.chat.messages.length, n);
+    assert.equal((await tool(s, t.access_token, "list_projects")).isError, false);
+    assert.equal((await tool(s, t.access_token, "get_factory_status")).isError, false);
+    assert.deepEqual(
+      s.store.audits.map((a) => a.outcome),
+      ["not_ready", "not_ready", "ok", "ok"],
+    );
+    // an admin without the chat wired at all: the same
+    const bare = setup({ noChat: true });
+    const bt = await connect(bare, WRITE);
+    assert.equal((await tool(bare, bt.access_token, "read_thread", { thread: 1 })).out.spoken, "Le connecteur n'est pas encore prêt sur ce serveur : sa base de données doit d'abord être mise à jour.");
+  });
+
+  it("a connection made for reading only (step 1's) can't write: reconnect, it says", async () => {
+    const s = setup();
+    const t = await connect(s);
+    assert.equal(t.scope, "factory offline_access");
+    const th = waitingThread(s);
+    for (const [name, args] of [
+      ["reply_thread", { thread: th.id, text: "Oui." }],
+      ["create_task", { project: "portal", description: "Ajoute un export CSV." }],
+    ] as const) {
+      const r = await tool(s, t.access_token, name, args);
+      assert.equal(r.isError, true);
+      assert.match(r.out.spoken, /reconnecte le connecteur dans Claude/);
+    }
+    assert.equal((await tool(s, t.access_token, "read_thread", { thread: th.id })).isError, false);
+    // and a refresh keeps what the connection was given
+    const r = await refresh(s, t.refresh_token);
+    assert.equal(((await r.json()) as { scope: string }).scope, "factory offline_access");
+    // a new connection asks for what the server names (or nothing): it may write
+    const w = await connect(s, WRITE);
+    assert.equal(w.scope, "factory factory:write offline_access");
+  });
+
+  it("create_task: a thread with the chief for one project, the description the owner's first message; again, the same thread", async () => {
+    const s = setup();
+    const t = await connect(s, WRITE);
+    const description = "Ajoute un bouton d'export CSV sur la page des factures. Préviens Ioana quand c'est en ligne.";
+    const { out, isError } = await tool(s, t.access_token, "create_task", { project: "portail", description }, 21);
+    assert.equal(isError, false);
+    const th = [...s.chat.threads.values()].at(-1)!;
+    assert.deepEqual([th.title, th.project, th.origin, th.createdBySubject], ["Ajoute un bouton d'export CSV sur la page des factures", "portal", "user", `user:${OWNER}`]);
+    const m = s.chat.messages.at(-1)!;
+    assert.deepEqual([m.threadId, m.body, m.byAdmin, m.via], [th.id, description, true, "claude_connector"]);
+    assert.deepEqual(s.chat.tasks.map((x) => [x.threadId, x.project, x.tokenId]), [[th.id, "portal", s.store.tokens.at(-2)!.id]]);
+    assert.equal(s.chat.kicks, 1);
+    assert.equal(out.spoken, `C'est noté : j'ai ouvert le fil T-${th.id} pour Portail. Le chef d'équipe le prendra en charge.`);
+    assert.match(out.details!.note, /starts nothing by itself/);
+    const again = await tool(s, t.access_token, "create_task", { project: "portail", description }, 21);
+    assert.equal(again.out.details!.thread, `T-${th.id}`);
+    assert.equal(again.out.details!.repeated, true);
+    assert.equal(s.chat.threads.size, 1);
+    const titled = await tool(s, t.access_token, "create_task", { project: "Armata clone", description: "Corrige le menu.", title: "Menu cassé sur mobile" }, 22);
+    assert.equal(s.chat.threads.get(Number(titled.out.details!.thread.slice(2)))!.title, "Menu cassé sur mobile");
+    const a = s.store.audits.find((x) => x.tool === "create_task")!;
+    assert.deepEqual(JSON.parse(a.arguments!), { project: "portail", description: { sha256: sha256Hex(description), length: description.length } });
+  });
+
+  it("create_task: a project several match or none: nothing opened, the candidates said", async () => {
+    const s = setup();
+    const t = await connect(s, WRITE);
+    const many = await tool(s, t.access_token, "create_task", { project: "arm", description: "Ajoute un export CSV." });
+    assert.equal(many.isError, true);
+    assert.equal(many.out.spoken, "Je n'ai rien ouvert : 2 projets correspondent, Armata et Armata clone. Lequel veux-tu ?");
+    assert.deepEqual(many.out.needs_input, { question: "Pour quel projet ?", choices: ["Armata", "Armata clone"] });
+    assert.deepEqual(many.out.details!.candidates, [
+      { slug: "armata", name: "Armata" },
+      { slug: "armata-clone", name: "Armata clone" },
+    ]);
+    const none = await tool(s, t.access_token, "create_task", { project: "mecharena", description: "Ajoute un export CSV." });
+    assert.match(none.out.spoken, /^Je n'ai rien ouvert : je ne trouve pas ce projet\. Il y a 3 projets/);
+    assert.equal(none.out.details!.candidates.length, 3);
+    assert.equal(s.chat.threads.size, 0);
+    assert.equal(s.chat.kicks, 0);
+    assert.deepEqual(
+      s.store.audits.map((a) => a.outcome),
+      ["needs_input", "needs_input"],
+    );
+  });
+
+  it("list_recent_tasks: the threads opened through the connector, newest first, with their state", async () => {
+    const s = setup();
+    const t = await connect(s, WRITE);
+    await tool(s, t.access_token, "create_task", { project: "portal", description: "Ajoute un export CSV des factures." }, 31);
+    s.store.now += 60_000;
+    await tool(s, t.access_token, "create_task", { project: "armata", description: "Corrige le menu sur mobile." }, 32);
+    const [a, b] = [...s.chat.threads.values()];
+    s.chat.say(a.id, "chief", "Tu veux le CSV avec ou sans les avoirs ?");
+    const all = await tool(s, t.access_token, "list_recent_tasks", { waiting_only: false });
+    assert.deepEqual(
+      all.out.details!.tasks.map((x: VoiceTask) => [x.ref, x.project, x.state, x.awaitingOwner]),
+      [
+        [`T-${b.id}`, "armata", "working", false],
+        [`T-${a.id}`, "portal", "working", true],
+      ],
+    );
+    assert.equal(all.out.spoken, `2 tâches récentes lancées à la voix ; la dernière, T-${b.id}, Corrige le menu sur mobile, est en cours.`);
+    const waiting = await tool(s, t.access_token, "list_recent_tasks", { waiting_only: true });
+    assert.equal(waiting.out.spoken, `La tâche T-${a.id}, Ajoute un export CSV des factures, attend ta réponse.`);
   });
 });
 

@@ -365,6 +365,13 @@
       "when": 1797740000000,
       "tag": "0051_armata_bridge",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797750000000,
+      "tag": "0052_mcp_threads",
+      "breakpoints": true
     }
   ]
 }

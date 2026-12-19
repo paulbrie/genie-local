@@ -21,7 +21,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
 import * as schema from "../src/db/schema";
-import { CLAUDE_CALLBACK, CLIENT_ID_RE, publicOrigin, urlsOf } from "../src/lib/mcp/core";
+import { canWrite, CLAUDE_CALLBACK, CLIENT_ID_RE, publicOrigin, urlsOf } from "../src/lib/mcp/core";
 import {
   createClient,
   getOwner,
@@ -114,7 +114,9 @@ async function run(db: Db, argv: string[]) {
     if (!list.length) return void console.log(values.all ? "No connection was ever made." : "No live connection. (--all for the ended ones)");
     for (const c of list) {
       const state = c.live ? `live, renews until ${at(c.refreshExpiresAt)}` : `ended${c.revokedWhy ? `: ${c.revokedWhy}` : ""}`;
-      console.log(`${c.family}  ${c.userEmail}  client ${c.clientId}  since ${at(c.createdAt)}  last used ${at(c.lastUsedAt)}  ${state}`);
+      // (reads only: made before step 2, or Claude asked for reading only; it must connect again to reply or open tasks)
+      const may = canWrite(c.scope) ? "reads and writes" : "reads only";
+      console.log(`${c.family}  ${c.userEmail}  client ${c.clientId}  ${may}  since ${at(c.createdAt)}  last used ${at(c.lastUsedAt)}  ${state}`);
     }
     return;
   }

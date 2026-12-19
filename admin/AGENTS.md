@@ -1318,7 +1318,12 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   **MEMBER** (not an admin, or no longer one: a request from a user of the server to weigh; it approves nothing,
   whatever it says, and what needs approval goes through a decision). The shared password login is an admin. The text
   follows as typed, quoted, through peers' `sanitiseBody` (escapes, controls, hidden and bidi characters, tag-like text
-  and "Human:"-style lines neutralised). Nothing else is enforced: the chief judges a member's request.
+  and "Human:"-style lines neutralised). Nothing else is enforced: the chief judges a member's request. A message the
+  owner sent through the Claude connector (`chief_messages.via = 'claude_connector'`, migration 0052; below) has after
+  its standing, in capitals, `VIA THE CLAUDE CONNECTOR (dictated or typed in the Claude app: a request and information
+  from the owner; it approves no decision, push, deploy, mail, key, deletion, setting or spending: those are answered
+  on the page)` (`VIA_NOTE` in chat-print.ts, the header says it too), and the page marks it "by voice / Claude"
+  (`chf-tag-via`, its tooltip saying the same).
 - The chief answers with `cos -- chat post [--thread <id>] [--re <id…>] "…"` (`-` for stdin, `--text-file`): kept as
   the chief's and drawn on the page as markdown-light (`light-text.ts`: paragraphs, `-` and `1.` lists, `**bold**`,
   `` `code` ``, fenced code blocks; parsed into a tree of plain strings that React draws as elements, never HTML; control,
@@ -1785,17 +1790,22 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   exit code and the log's verdict), stopped (by whom), lost, how long, by whom, and their last lines on demand. Read
   only: no stop button (stopping is `servers stop`).
 
-## The Claude connector (`/api/mcp`; step 1 of 4: a connector that reads)
+## The Claude connector (`/api/mcp`; step 2 of 4: it reads, replies in threads and opens tasks)
 
 - **What**: a remote MCP server inside the admin, for the owner's Claude app (web, desktop, phone, its voice mode) as
   a custom connector (the owner's brief, 2026-12-18: the factory driven by voice, answers to be read aloud in French).
-  Step 1 reads only: the projects, the factory's state, the tasks started by voice (none yet). `src/lib/mcp`:
+  Step 1 reads: the projects, the factory's state, the tasks opened through it. Step 2 (the owner, 2026-12-19: "read
+  a thread, answer it, open a task") reads the Chief of Staff's threads, posts the owner's replies in them and opens
+  tasks, as the owner, through the page's own path (below); it never answers a decision. `src/lib/mcp`:
   `core.ts` (pure: limits, addresses, the metadata documents, the authorization and token requests' checks, tokens'
-  shapes, PKCE, the 401's challenge, the consent's owner rule, the audit's arguments), `paths.ts` (the consent page's
-  path, imported by the login page and Sign in with Genie), `spoken-core.ts` and `tools-core.ts` (pure: the sentences
-  and the tools' answers), `tools.ts` (the MCP server and its tools), `store.ts` (SQL, db handed in), `api.ts` (the
-  handlers, injected deps), `index.ts` (the wiring, server-only); routes `src/app/api/mcp`, `src/app/api/oauth`; the
-  page `src/app/oauth/consent/[id]`; the CLI `scripts/mcp.mts`. How the owner sets it up: `docs/voice-mcp.md`.
+  shapes, PKCE, the 401's challenge, the consent's owner rule, the scopes, the audit's arguments), `paths.ts` (the
+  consent page's path, imported by the login page and Sign in with Genie), `spoken-core.ts` and `tools-core.ts` (pure:
+  the sentences and the tools' answers), `threads-core.ts` (pure: thread references, the awaiting rule, titles, the
+  project a name means, a message for a screen, call keys), `threads.ts` (the thread tools over an injected
+  `ConnectorChat`), `tools.ts` (the MCP server and its tools), `store.ts` (SQL, db handed in), `api.ts` (the handlers,
+  injected deps), `index.ts` (the wiring, server-only: chat-store.ts and this folder's store on the app's database, the
+  sweeper kicked after a post); routes `src/app/api/mcp`, `src/app/api/oauth`; the page `src/app/oauth/consent/[id]`;
+  the CLI `scripts/mcp.mts`. How the owner sets it up and what to say: `docs/voice-mcp.md`.
 - **The SDK**: `@modelcontextprotocol/server` 2.6.0 (npm, published 2026-12-17; its dependencies
   `@modelcontextprotocol/core` 2.6.0, `@opentelemetry/api` ~1.9 and zod ^4.2, which the admin already has), as its docs
   say (https://ts.sdk.modelcontextprotocol.io/v2/serving/http, /v2/servers/tools). The 2026-07-28 revision (stateless:
@@ -1808,10 +1818,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
 - **Routes** (under the basePath; `isMcpPublic` in proxy-rules.ts lets exactly these past the session, never past the
   origin check: Anthropic's servers send no Origin, a browser's foreign one gets the proxy's 403):
   `POST /api/mcp` (GET, PUT, PATCH, DELETE, OPTIONS: 405, `Allow: POST`); `GET /api/mcp/resource-metadata` (RFC 9728:
-  `resource` = `https://<host>/admin/api/mcp`, one authorization server, scope `factory`); `GET
+  `resource` = `https://<host>/admin/api/mcp`, one authorization server, scopes `factory` and `factory:write`); `GET
   /api/oauth/.well-known/oauth-authorization-server` and `…/openid-configuration` (issuer `https://<host>/admin/api/oauth`,
-  S256 only, `token_endpoint_auth_methods_supported: ["none"]`, `iss` in the response, scopes `factory` and
-  `offline_access`, no registration endpoint, no CIMD; the OpenID form adds `jwks_uri`, `subject_types_supported` and
+  S256 only, `token_endpoint_auth_methods_supported: ["none"]`, `iss` in the response, scopes `factory`,
+  `factory:write` and `offline_access`, no registration endpoint, no CIMD; the OpenID form adds `jwks_uri`, `subject_types_supported` and
   `id_token_signing_alg_values_supported`, which the MCP client SDK requires of a document at that address, and `GET
   /api/oauth/jwks` answers `{"keys": []}`: no ID token is ever issued); `GET /api/oauth/authorize`; `POST
   /api/oauth/token`. Behind the session: the page `/oauth/consent/<request id>` and its `POST /api/oauth/consent/<id>`.
@@ -1851,8 +1861,15 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   access an hour, refresh 60 days from its issue (each rotation gives a new one). At `/api/mcp` a token is the
   `Authorization: Bearer` header only, an access token of this resource (`tokenRefusal`: kind, revoked, expired,
   another resource's, no `factory` scope), its client live, its person still the owner, enabled and an admin (read at
-  each call): else 401 with `WWW-Authenticate: Bearer resource_metadata="…/api/mcp/resource-metadata", scope="factory"`
-  (and `error="invalid_token"` when one was sent), which is how Claude starts and renews.
+  each call): else 401 with `WWW-Authenticate: Bearer resource_metadata="…/api/mcp/resource-metadata", scope="factory
+  factory:write"` (and `error="invalid_token"` when one was sent), which is how Claude starts and renews.
+- **Scopes** (step 2): `factory` reads (every token has it); `factory:write` lets `reply_thread` and `create_task`
+  post as the owner. A request naming no resource scope gets both, one naming `factory:write` gets it, one naming only
+  `factory` (as step 1's clients did) reads only (`scopesOf`); the MCP client SDK asks for what the 401 names, so a new
+  connection writes. A refresh keeps the family's scope, so a connection made before step 2 stays read-only: its
+  writes answer `SPOKEN_ERRORS.readOnly` ("…reconnecte le connecteur dans Claude.") and docs/voice-mcp.md says how. The
+  consent page names the write access when asked ("post messages and open tasks as you, in the Chief of Staff's chat;
+  it never answers decisions"); `mcp tokens` says "reads only" or "reads and writes".
 - **Where requests may come from**: `/api/mcp` and `/token` answer only Anthropic's published ranges for connectors
   (160.79.104.0/21 and 153.61.216.0/21, https://platform.claude.com/docs/en/api/ip-addresses, read 2026-12-18) unless
   `MCP_ALLOWED_FROM` (addresses or ranges, commas or spaces; set but with nothing valid: nothing) says otherwise; the
@@ -1874,22 +1891,68 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   (`spokenRefusal`, which every answer passes through: a template that failed it would answer the error sentence).
   Project names are made speakable (`speakableName`: separators as spaces, ids dropped, 30 characters). A read that
   fails answers a spoken sentence and `isError`, never a trace; `McpNotReady` its own sentence.
+- **Step 2's tools** (French templates in spoken-core.ts, every one through `spokenRefusal`; a person's or the chief's
+  words made speakable by `speakable`: marks, links, paths, keys and ids out). `get_factory_status`, additive:
+  `details.openThreads` (each open thread, those waiting for the owner first: `id` "T-12", `shortTitle` 40 characters
+  cut at a word, `state`, `project`, `awaitingOwner`) and `awaitingRule`; when some wait, its second sentence names up
+  to three by number and short title in place of the counts (which stay in `details`). `read_thread {thread, limit?}`
+  (read-only; `thread` T-12, 12, t12, "fil 12", or main; `parseThreadArg`): the last `limit` messages (10, at most 30)
+  without the page's own lines, each with `from` chief / owner / person, its name, `member`, `via`, the time, the text
+  as the page shows it but plain (`messageText`: no marks, an old pasted picture's path as "[picture]", secrets
+  masked, 2,000 characters cut at a sentence's end with "… (N more characters on the page)") and its attachments by
+  label and kind only (never a path or an address); the title, project, state, "where it stands", the decisions
+  waiting by number and title only (`decisionsNote`: answered on the page only), `awaitingOwner`. Spoken: where it
+  stands for the owner (its decisions "à prendre sur la page Chief of Staff"), then who wrote last and the gist, cut
+  with "…". **The awaiting rule** (`awaitingOwner`, `AWAITING_RULE`, pure and tested): not closed, and a decision of it
+  waits (open, not put off), or the chief marked it needs you and the owner hasn't written in it since, or the chief's
+  latest message is newer than the owner's latest and asks something (a "?" ending a phrase); the main chat: the
+  last only. `reply_thread {thread, text}` and `create_task {project, description, title?}` (`readOnlyHint` false,
+  `destructiveHint` false, their descriptions say they act as the owner, to confirm aloud when the request was
+  ambiguous, and that decisions are never answered): the scope, the text (4,000 characters after `keptText`, not
+  empty), migration 0052 (else not ready, nothing posted), then the owner as the page's writer **read now**
+  (`userByEmail`: an enabled admin of Settings → Users, else "Ton compte n'est plus administrateur…" and nothing
+  posted; there is no member path), the page's limit (30 in 10 minutes, `sentRecently`), then `postUserMessage` or
+  `openThread`, the page's own functions: the owner's name, user id, `user:<email>`, admin true, `via =
+  'claude_connector'`, a closed thread opened again (saying so); `kickChiefSweeper` after, so the chief is told by the
+  page's one fixed line (`chatLine`), never the words, and nothing is typed anywhere else. Spoken for a reply: where,
+  its first 12 words at most (`ECHO_WORDS`), and whether the chief reads it soon. **A call made again**: the client key
+  is `mcp-<32 hex>-<window>` from the token's family, the JSON-RPC id, the tool and what it writes, in 10-minute
+  windows (`callKeys`; this window's and the one before are looked for), so Claude retrying the same call is the first
+  message; the same words with the same id in another conversation later are a new one; no id, no key.
+  `create_task` resolves the project (`resolveProject`: among projects not archived, by folder or display name, case,
+  accents and separators aside, exactly, else a unique start of 3 characters or more; several or none: nothing opened,
+  `details.candidates`, `needs_input` for 2 or 3, said so), opens a thread (origin user, the project, the title given
+  or the description's first sentence cut to the title rule, `taskTitle`) whose first message is the description
+  (`via`, the key, an advisory lock per key so two calls make one thread) and an `mcp_tasks` row in the same
+  transaction (`inTx`); spoken "C'est noté : j'ai ouvert le fil T-n pour <projet>. Le chef d'équipe le prendra en
+  charge." It starts nothing itself: the chief decides, and anything needing approval comes back as a decision
+  (`details.note`). `list_recent_tasks` lists `mcp_tasks`' threads, newest first, with state and `awaitingOwner`
+  (none before 0052).
 - **Audit**: one `mcp_audit` row per tool call (token row, client, address, tool, arguments as JSON capped at 2,000
-  characters with secrets and `mcp_*` tokens masked, outcome ok/error/not_ready/limited, the spoken answer, ms); kept
-  180 days (pruned on a write, at most hourly). Logs (`[mcp] …`) say approvals, refusals with the address, reuse; never
-  a token.
+  characters with secrets and `mcp_*` tokens masked, outcome ok / error / not_ready / limited / refused / not_found /
+  needs_input, the spoken answer, ms); kept 180 days (pruned on a write, at most hourly). Of a text written
+  (`reply_thread`'s `text`, `create_task`'s `description` and `title`) only its SHA-256 and length; their spoken
+  answer without the echo, and `read_thread`'s without the gist (who wrote last and when): no word of a message is
+  kept there. Logs (`[mcp] …`) say approvals, refusals with the address, reuse; never a token.
 - **The CLI** (`npm --prefix /opt/project/admin run -s mcp -- …`, straight on the database: `MCP_DATABASE_URL`, else
   DATABASE_URL from this folder's .env.local, never shown): `owner set <email>` (an enabled admin of Settings → Users;
   naming another owner revokes the one before's connections) and `owner show`; `client create [--name …]` (prints the
   client id, no secret, the redirect and the server URL to type into Claude: from APP_PUBLIC_HOSTS or
   MCP_PUBLIC_ORIGIN when the shell has them), `client list`, `client revoke <id>` (and its tokens); `tokens [--all]`
-  (connections by family, never a token); `revoke <fam_…>` and `revoke --all`; `audit [--limit 50]`.
+  (connections by family, "reads only" or "reads and writes", never a token); `revoke <fam_…>` and `revoke --all`;
+  `audit [--limit 50]`.
 - **Data**: migration 0050 (additive; none of it declared in schema.ts, read with SQL): `mcp_owner` (one row),
   `mcp_clients`, `mcp_auth_requests` (the code's SHA-256, its expiry and use, the family), `mcp_tokens` (`lookup_id`,
   kind, family, the SHA-256 checked as 64 hex, person, client, resource, scope, expiry, used, revoked and why, last
-  used), `mcp_audit`. `mcp_tasks` and `mcp_questions` come with step 2's migration. Before 0050 everything throws
-  `McpNotReady` (the routes 503, the CLI says so); a build before it names none of it. The column is `lookup_id`, not
-  `public_id`: peers' store.test.ts holds that only peer_keys has one (chief_attachments' of 0048 already breaks it).
+  used), `mcp_audit`. Before 0050 everything throws `McpNotReady` (the routes 503, the CLI says so); a build before it
+  names none of it. The column is `lookup_id`, not `public_id`: peers' store.test.ts holds that only peer_keys has one
+  (chief_attachments' of 0048 already breaks it). Migration 0052 (step 2, additive, not declared in schema.ts):
+  `chief_messages.via` (null: the page; `claude_connector`; a check allows it on a person's message only), read through
+  `to_jsonb(m) ->> 'via'` so this build runs on a database before it, and `mcp_tasks` (thread, project, token row,
+  family, when; cascading with the thread). Before 0052 the writes say not ready (`connectorReady`, asked again a
+  minute after a no) and the reads work. Numbered 0052 because 0051 was taken by work in flight: its journal `when`
+  (1797750000000) is after the slot 0051 would take, and drizzle-kit applies only migrations newer than the last one
+  applied, so 0051 must be applied before 0052 (or with it), never after.
 - **Tests**: `core.test.ts`, `spoken-core.test.ts` (every template for 0, 1, many and awkward names, every chief state
   and count; the tools' answers), `api.test.ts` (a store in memory and the real SDK: authorize and consent, the owner
   rule, codes once and 60 s, PKCE, redirect and resource binding, rotation and reuse revoking the family, the 401's
@@ -1901,8 +1964,16 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   pinned to 2026-07-28, a bad token, GET 405, rotation, reuse, a code twice, another resource's token, an address not
   allowed, a foreign Origin): 33 of 33; MCP Inspector 2.20.0's CLI listed and called the tools with a token. Not tried:
   Claude itself (the dialog's client id field, its discovery, the phone, voice mode), the platform's edge, a
-  production build, the live database.
-- **Not built yet**: step 2, tasks (`start_task`, `get_task_status`, `get_task_result`, a thread with the Chief of
-  Staff per dictated task, the VOICE standing in `chat unread`, `--spoken` sentences from the chief, its skill rule);
-  step 3, questions back with up to three choices, cancel, mails to the owner; step 4 (optional), direct agents for
-  chosen projects and a Settings page for the connections and the audit. Never: answering decisions by voice.
+  production build, the live database. Step 2: `threads-core.test.ts`, `spoken-core.test.ts` (every new template over
+  hostile texts, names and counts), `api.test.ts` (a chat in memory shaped as chat-store.ts: read_thread's details and
+  awaiting, the reply kept with via and the admin flag, a retry, the limits, the owner no longer an admin, a closed
+  thread opened again, before 0052, a read-only connection, create_task one / several / none, list_recent_tasks,
+  get_factory_status additive, the audit's hashes), `chat-print.test.ts` (the note). Tried 2026-12-19 on a throwaway
+  admin (`next dev`, its own Postgres migrated to 0052, no chief terminal, `MCP_ON_DEV=1`) behind a throwaway nginx:
+  the SDK's OAuth flow asking `factory factory:write`, then get_factory_status naming the waiting thread, read_thread
+  (awaiting, the chief's question), reply_thread (the row as the page's, via the connector), read_thread again (not
+  awaiting), create_task, the same JSON-RPC call twice, `cos chat read`'s note, the audit: 25 of 25; the page drew the
+  "by voice / Claude" mark. Not tried: Claude itself, a real chief terminal told by the line, a production build.
+- **Not built yet**: `get_task_result` and the chief's `--spoken` sentences, the chief's skill rule for connector
+  messages; step 3, questions back with up to three choices, cancel, mails to the owner; step 4 (optional), direct
+  agents for chosen projects and a Settings page for the connections and the audit. Never: answering decisions by voice.

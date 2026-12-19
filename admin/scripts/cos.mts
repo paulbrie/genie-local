@@ -472,6 +472,7 @@ const printed = (m: ReadMessage, files: PrintedMessage["attachments"] = []): Pri
   standing: m.standing,
   standingNote: m.standingNote,
   createdAt: m.createdAt,
+  via: m.via ?? null,
   ref: m.ref,
   refThreadId: m.refThreadId,
   attachments: files,

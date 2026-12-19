@@ -7,7 +7,7 @@ import { sql, type SQL } from "drizzle-orm";
 
 import type { StoredFile } from "./attach-disk";
 import { claimUploads, insertChiefAttachments } from "./attach-store";
-import { autoCloseDue, CHAT_LIMITS, EVENT_LINE, keptText, liveWorker, standingOf, type ChatPending, type CloseFacts, type MessageAuthor, type MessageKind, type Standing, type ThreadOrigin, type ThreadState, type WorkerState } from "./chat-core";
+import { autoCloseDue, CHAT_LIMITS, EVENT_LINE, keptText, liveWorker, standingOf, viaOf, type ChatPending, type CloseFacts, type MessageAuthor, type MessageKind, type MessageVia, type Standing, type ThreadOrigin, type ThreadState, type WorkerState } from "./chat-core";
 import { ChiefNotReady, type Db, type Who } from "./store";
 
 /** Migration 0047 hasn't run: the chat's tables aren't there. A ChiefNotReady, so step 1's catches hold. */
@@ -76,6 +76,8 @@ export type ChatMessage = {
   answeredAt: Date | null;
   answeredBy: number | null;
   createdAt: Date;
+  /** where a person's message came from: null (the page) or the Claude connector (migration 0052; null before it) */
+  via?: MessageVia | null;
 };
 
 type MessageRow = {
@@ -95,10 +97,12 @@ type MessageRow = {
   answered_at: Date | null;
   answered_by: number | null;
   created_at: Date;
+  via?: string | null;
 };
 
+// (`via` is migration 0052's: read through to_jsonb, null on a database before it)
 const M_COLUMNS = sql.raw(
-  "m.id, m.thread_id, m.author, m.kind, m.body, m.by_subject, m.by_user_id, m.by_name, m.by_admin, m.ref_thread_id, m.ref_message_id, m.told_at, m.read_at, m.answered_at, m.answered_by, m.created_at",
+  "m.id, m.thread_id, m.author, m.kind, m.body, m.by_subject, m.by_user_id, m.by_name, m.by_admin, m.ref_thread_id, m.ref_message_id, m.told_at, m.read_at, m.answered_at, m.answered_by, m.created_at, to_jsonb(m) ->> 'via' as via",
 );
 
 const messageOf = (r: MessageRow): ChatMessage => ({
@@ -118,6 +122,7 @@ const messageOf = (r: MessageRow): ChatMessage => ({
   answeredAt: date(r.answered_at),
   answeredBy: r.answered_by,
   createdAt: date(r.created_at)!,
+  via: viaOf(r.via),
 });
 
 /** Who writes on the page: a session's subject, user id and name (step 1's Who), and whether an admin now. */
@@ -158,21 +163,23 @@ export async function sentRecently(db: Db, subject: string, windowMs: number = C
 /**
  * A person's message, in the main chat (threadId null) or a thread. The same client key again is the first message
  * (a retried POST); a closed thread opens again. The text is checked by the caller (chat-core's limits). Its
- * attachments are their own uploads, ready (attach-store.ts claimUploads): one that isn't and nothing is kept.
+ * attachments are their own uploads, ready (attach-store.ts claimUploads): one that isn't and nothing is kept. `via`
+ * (the Claude connector's) is written only when given: a database before migration 0052 then says not ready.
  */
 export async function postUserMessage(
   db: Db,
-  input: { threadId: number | null; body: string; clientKey?: string | null; attachments?: readonly string[] },
+  input: { threadId: number | null; body: string; clientKey?: string | null; attachments?: readonly string[]; via?: MessageVia | null },
   w: Writer,
 ): Promise<{ message: ChatMessage; repeated: boolean; reopened: boolean }> {
   return ready(() =>
     tx(db, async (t) => {
       if (input.threadId !== null && !(await threadExists(t, input.threadId))) throw new ChatError(`There's no thread T-${input.threadId}.`, 404);
       const key = input.clientKey ?? null;
+      const via = input.via ?? null;
       const [r] = await rows<MessageRow>(
         t,
-        sql`insert into chief_messages as m (thread_id, author, kind, body, by_subject, by_user_id, by_name, by_admin, client_key)
-            values (${input.threadId}, 'user', 'text', ${keptText(input.body)}, ${w.subject}, ${w.userId}, ${w.name}, ${w.admin}, ${key})
+        sql`insert into chief_messages as m (thread_id, author, kind, body, by_subject, by_user_id, by_name, by_admin, client_key${via ? sql`, via` : sql``})
+            values (${input.threadId}, 'user', 'text', ${keptText(input.body)}, ${w.subject}, ${w.userId}, ${w.name}, ${w.admin}, ${key}${via ? sql`, ${via}` : sql``})
             on conflict (by_subject, client_key) where client_key is not null do nothing
             returning ${M_COLUMNS}`,
       );
@@ -232,6 +239,21 @@ export async function listStream(db: Db, threadId: number | null, opts: { before
       sql`select ${M_COLUMNS} from chief_messages m where ${inStream(threadId)} ${opts.before ? sql`and m.id < ${opts.before}` : sql``} order by m.id desc limit ${limit + 1}`,
     );
     return { messages: list.slice(0, limit).reverse().map(messageOf), hasMore: list.length > limit };
+  });
+}
+
+/** This person's message kept under one of these client keys (a retried call), or null. */
+export async function messageByClientKeys(db: Db, subject: string, keys: readonly string[]): Promise<ChatMessage | null> {
+  return ready(async () => {
+    if (!keys.length) return null;
+    const [r] = await rows<MessageRow>(
+      db,
+      sql`select ${M_COLUMNS} from chief_messages m where m.by_subject = ${subject} and m.client_key in (${sql.join(
+        keys.map((k) => sql`${k}`),
+        sql`, `,
+      )}) order by m.id limit 1`,
+    );
+    return r ? messageOf(r) : null;
   });
 }
 
@@ -570,6 +592,15 @@ export type OpenThreadInput = {
   note?: string | null;
   /** the person, for a thread opened on the page; none for the chief's */
   by?: Writer | null;
+  /**
+   * The first message's client key: a call made again with it is the thread opened the first time (`repeated`), never
+   * a second one (an advisory lock on the key, so two at once wait for each other).
+   */
+  firstClientKey?: string | null;
+  /** where the first message came from (the Claude connector's; migration 0052) */
+  firstVia?: MessageVia | null;
+  /** more to write in the same transaction once the thread is there (the connector's mcp_tasks row) */
+  inTx?: (t: Db, threadId: number) => Promise<void>;
 };
 
 /**
@@ -577,9 +608,19 @@ export type OpenThreadInput = {
  * answers that message. A person's from a main-chat message (split) starts with a `split` message naming it, which
  * the chief is told of; a person's New thread starts with their first message.
  */
-export async function openThread(db: Db, input: OpenThreadInput): Promise<{ thread: ThreadFacts; messages: ChatMessage[] }> {
+export async function openThread(db: Db, input: OpenThreadInput): Promise<{ thread: ThreadFacts; messages: ChatMessage[]; repeated: boolean }> {
   return ready(async () => {
+    let repeated = false;
     const id = await tx(db, async (t) => {
+      const key = input.firstBody && input.by ? (input.firstClientKey ?? null) : null;
+      if (key && input.by) {
+        await t.execute(sql`select pg_advisory_xact_lock(hashtext(${`chief-thread:${input.by.subject}:${key}`}))`);
+        const [first] = await rows<{ thread_id: number | null }>(t, sql`select thread_id from chief_messages where by_subject = ${input.by.subject} and client_key = ${key}`);
+        if (first?.thread_id) {
+          repeated = true;
+          return first.thread_id;
+        }
+      }
       let from: MessageRow | undefined;
       if (input.fromMessageId) {
         [from] = await rows<MessageRow>(t, sql`select ${M_COLUMNS} from chief_messages m where m.id = ${input.fromMessageId}`);
@@ -609,14 +650,17 @@ export async function openThread(db: Db, input: OpenThreadInput): Promise<{ thre
         );
       }
       if (input.firstBody && by) {
+        const via = input.firstVia ?? null;
         await t.execute(
-          sql`insert into chief_messages (thread_id, author, kind, body, by_subject, by_user_id, by_name, by_admin) values (${tid}, 'user', 'text', ${keptText(input.firstBody)}, ${by.subject}, ${by.userId}, ${by.name}, ${by.admin})`,
+          sql`insert into chief_messages (thread_id, author, kind, body, by_subject, by_user_id, by_name, by_admin, client_key${via ? sql`, via` : sql``})
+              values (${tid}, 'user', 'text', ${keptText(input.firstBody)}, ${by.subject}, ${by.userId}, ${by.name}, ${by.admin}, ${key}${via ? sql`, ${via}` : sql``})`,
         );
       }
       if (by) await t.execute(sql`insert into chief_thread_seen (subject, thread_id, seen_at) values (${by.subject}, ${tid}, now()) on conflict (subject, thread_id) do update set seen_at = now()`);
+      if (input.inTx) await input.inTx(t, tid);
       return tid;
     });
-    return { thread: (await getThread(db, id))!, messages: (await listStream(db, id)).messages };
+    return { thread: (await getThread(db, id))!, messages: (await listStream(db, id)).messages, repeated };
   });
 }
 

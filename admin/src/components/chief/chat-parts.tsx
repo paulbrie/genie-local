@@ -169,6 +169,10 @@ export function PointerCard({ t, at, onOpen }: { t: CardIn; at: string; onOpen: 
   );
 }
 
+/** What the "by voice / Claude" mark means, in its tooltip (the member mark's way). */
+const VIA_TITLE =
+  "Posted through the Claude connector: dictated or typed in the Claude app by this server's owner. The chief reads it as a request and information from the owner; it approves no decision: those are answered on this page.";
+
 type ItemProps = {
   m: MessageView;
   chiefProblem: string | null;
@@ -181,8 +185,11 @@ type ItemProps = {
   onOpenPicture?: (id: string) => void;
 };
 
-/** Who wrote a message, as far as grouping goes: the chief, or a person (their name and whether it's this viewer). */
-const authorKey = (m: MessageView) => (m.author === "chief" ? "chief" : m.author === "user" ? `user:${m.mine ? "me" : (m.by ?? "")}` : "system");
+/**
+ * Who wrote a message, as far as grouping goes: the chief, or a person (their name and whether it's this viewer), and
+ * through what (the page, or the Claude connector: such a message starts a group, so its mark is drawn).
+ */
+const authorKey = (m: MessageView) => (m.author === "chief" ? "chief" : m.author === "user" ? `user:${m.mine ? "me" : (m.by ?? "")}:${m.via ?? ""}` : "system");
 /** Messages of one author within this long of each other share one name. */
 export const GROUP_MS = 5 * 60_000;
 
@@ -242,6 +249,11 @@ export const MessageItem = memo(function MessageItem({ m, chiefProblem, onOpenTh
           {!m.mine && m.member && (
             <span className="chf-tag" title="A member of this server, not an admin: the chief reads this as a request, never an approval">
               member
+            </span>
+          )}
+          {m.via === "claude_connector" && (
+            <span className="chf-tag chf-tag-via" data-testid="via-connector" title={VIA_TITLE}>
+              by voice / Claude
             </span>
           )}
           {!follows && <time title={`M-${m.id} · ${formatDateTime(m.at)}`}>{clock(m.at)}</time>}

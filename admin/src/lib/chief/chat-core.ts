@@ -201,6 +201,15 @@ export type MessageAuthor = (typeof MESSAGE_AUTHORS)[number];
 export const MESSAGE_KINDS = ["text", "pointer", "split", "event"] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 
+/**
+ * Where a person's message came from: the page (null), or the Claude connector (`claude_connector`: dictated or typed
+ * in the Claude app, posted as its owner; migration 0052's `chief_messages.via`). The page marks it; `chat read` says
+ * it after the standing (chat-print.ts VIA_NOTE).
+ */
+export const MESSAGE_VIAS = ["claude_connector"] as const;
+export type MessageVia = (typeof MESSAGE_VIAS)[number];
+export const viaOf = (v: unknown): MessageVia | null => ((MESSAGE_VIAS as readonly unknown[]).includes(v) ? (v as MessageVia) : null);
+
 /** Where a person's message is: kept, the chief told (the line typed), read by it (the CLI printed it), answered. */
 export type MessageDelivery = "sent" | "told" | "read" | "answered";
 

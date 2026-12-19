@@ -565,6 +565,11 @@
   @apply rounded border px-1 text-[10px] leading-4 font-medium tracking-wide uppercase;
 }
 
+/* a message posted through the Claude connector (dictated or typed in the Claude app) */
+.chf-tag-via {
+  @apply border-indigo-300 text-indigo-700 dark:border-indigo-400/50 dark:text-indigo-300;
+}
+
 .chf-msg-body {
   @apply min-w-0 text-sm leading-relaxed break-words;
 }

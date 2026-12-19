@@ -17,6 +17,7 @@ import {
   AUTHORIZE_LIMIT,
   BAD_BEARER_LIMIT,
   bearerOf,
+  canWrite,
   CALL_LIMIT,
   challenge,
   checkAuthorize,
@@ -42,7 +43,6 @@ import {
   resourceMetadata,
   sameHash,
   sameResource,
-  SCOPE,
   sha256Hex,
   TOKEN_LIMIT,
   tokenRefusal,
@@ -54,7 +54,7 @@ import {
   type TokenRow,
 } from "./core";
 import { McpNotReady, type AuditRow, type AuthRequest, type IssueInput, type McpClient, type NewRequest } from "./store";
-import { buildServer, type Caller, type ToolReads } from "./tools";
+import { buildServer, type Caller, type ConnectorChat, type ToolReads } from "./tools";
 
 /** What the handlers need of the database (store.ts, bound to a db). */
 export type McpApiStore = {
@@ -85,6 +85,8 @@ export type McpEnv = {
 export type McpApiDeps = {
   store: McpApiStore;
   reads: ToolReads;
+  /** the Chief of Staff's threads, read and written as the owner (step 2's tools); absent: those tools say not ready */
+  chat?: ConnectorChat;
   /** in memory, per process (the portal's RateLimiter), one per window */
   limiters: { calls: RateLimiter; badBearer: RateLimiter; token: RateLimiter; authorize: RateLimiter };
   /** the admin's basePath (/admin, /admin-dev) */
@@ -128,7 +130,7 @@ const oauthFail = (f: OAuthFailure) => json(f.status, oauthError(f.error, f.desc
 
 /** The consent page's state (src/app/oauth/consent/[id]). */
 export type ConsentView =
-  | { state: "ask"; id: string; clientName: string; redirectHost: string; owner: string; expiresAt: string; refresh: boolean; action: string }
+  | { state: "ask"; id: string; clientName: string; redirectHost: string; owner: string; expiresAt: string; refresh: boolean; write: boolean; action: string }
   | { state: "refused"; words: string }
   | { state: "gone"; words: string };
 
@@ -172,7 +174,7 @@ export function mcpApi(d: McpApiDeps) {
   // (`initialize` first) is served below, per request too.
   let modern: McpHttpHandler | null = null;
   const reads = d.reads;
-  const toolDeps = (chiefPage: string | null) => ({ reads, audit: (row: AuditRow) => d.store.audit(row), chiefPage, log, logger: sdkLogger, now: () => now().getTime() });
+  const toolDeps = (chiefPage: string | null) => ({ reads, chat: d.chat, audit: (row: AuditRow) => d.store.audit(row), chiefPage, log, logger: sdkLogger, now: () => now().getTime() });
   const modernHandler = () =>
     (modern ??= createMcpHandler(
       (ctx) => {
@@ -268,6 +270,7 @@ export function mcpApi(d: McpApiDeps) {
         owner: owner!,
         expiresAt: r.expiresAt.toISOString(),
         refresh: r.scope.split(" ").includes("offline_access"),
+        write: canWrite(r.scope),
         action: `${d.basePath}/api/oauth/consent/${id}`,
       };
     },
@@ -449,9 +452,12 @@ export function mcpApi(d: McpApiDeps) {
         }
         await d.store.touch(row.id).catch(() => {});
 
-        const caller: Caller = { tokenId: row.id, clientId: row.clientId, email: row.userEmail, address: seen };
+        // (the JSON-RPC id and the token's family make a write tool's call key: Claude retrying a call posts once)
+        const rpcId = typeof (body as { id?: unknown }).id === "string" || typeof (body as { id?: unknown }).id === "number" ? String((body as { id: string | number }).id).slice(0, 100) : null;
+        const scopes = row.scope.split(" ").filter(Boolean);
+        const caller: Caller = { tokenId: row.id, clientId: row.clientId, email: row.userEmail, address: seen, family: row.family, scopes, rpcId };
         const chiefPage = `${u.origin}${d.basePath}/chief`;
-        const authInfo: AuthInfo = { token: `mcp_at_${row.publicId}`, clientId: row.clientId, scopes: [SCOPE], expiresAt: Math.floor(row.expiresAt.getTime() / 1000), resource: new URL(u.resource), extra: { caller, chiefPage } };
+        const authInfo: AuthInfo = { token: `mcp_at_${row.publicId}`, clientId: row.clientId, scopes: scopes.filter((x) => x !== "offline_access"), expiresAt: Math.floor(row.expiresAt.getTime() / 1000), resource: new URL(u.resource), extra: { caller, chiefPage } };
         const res = (await isLegacyRequest(req, body)) ? await legacy(req, body, authInfo, caller, chiefPage) : await modernHandler().fetch(req, { authInfo, parsedBody: body });
         const headers = new Headers(res.headers);
         headers.set("cache-control", "no-store");

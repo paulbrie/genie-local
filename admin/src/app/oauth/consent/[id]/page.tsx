@@ -26,8 +26,16 @@ export default async function ConsentPage({ params }: { params: Promise<{ id: st
               back to <strong className="font-mono">{view.redirectHost}</strong>.
             </p>
             <div className="space-y-1 text-sm text-muted-foreground">
-              <p>It will be able to read the projects&apos; names, the factory&apos;s state (the Chief of Staff, its threads, the decisions waiting, the tickets in progress, the staff at work) and the tasks started by voice.</p>
-              <p>It runs nothing and changes nothing on this server. It stays connected an hour at a time, renewed while it is used (60 days at most without use); end it with <span className="font-mono">npm run mcp -- revoke</span>.</p>
+              <p>It will be able to read the projects&apos; names, the factory&apos;s state (the Chief of Staff, its threads, the decisions waiting, the tickets in progress, the staff at work), the threads&apos; messages and the tasks started by voice.</p>
+              {view.write ? (
+                <p className="font-medium text-foreground" data-testid="consent-write">
+                  It will also post messages and open tasks as you, in the Chief of Staff&apos;s chat; it never answers decisions (those stay on the Chief of
+                  Staff page).
+                </p>
+              ) : (
+                <p data-testid="consent-read-only">It only reads: Claude asked for no more, so it won&apos;t post messages or open tasks.</p>
+              )}
+              <p>It runs nothing else on this server. It stays connected an hour at a time, renewed while it is used (60 days at most without use); end it with <span className="font-mono">npm run mcp -- revoke</span>.</p>
             </div>
             <form method="post" action={view.action} className="flex gap-2 pt-2">
               <button

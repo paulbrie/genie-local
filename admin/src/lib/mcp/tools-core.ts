@@ -1,14 +1,32 @@
 // The Claude connector's tools, their answers (tools-core.test.ts): each returns `{spoken, details?, needs_input?}`, the
 // same object as structured content and as a JSON text block (MCP's tools page: a tool returning structured content
 // SHOULD also return it serialised). `spoken` comes from spoken-core's templates and passes `spokenRefusal`; `details`
-// are fixed fields for a screen. Pure. Step 1: three read-only tools. See AGENTS.md "The Claude connector".
+// are fixed fields for a screen. Pure. Step 1: three read-only tools; step 2: read_thread, reply_thread and create_task
+// (threads.ts does their reading and writing). See AGENTS.md "The Claude connector".
 
-import { factorySpoken, projectsSpoken, recentTasksSpoken, speakableName, SPOKEN_ERRORS, spokenRefusal, type FactoryFacts } from "./spoken-core";
+import {
+  factorySpoken,
+  projectChoiceSpoken,
+  projectsSpoken,
+  recentTasksSpoken,
+  replySpoken,
+  speakableName,
+  SPOKEN_ERRORS,
+  spokenRefusal,
+  taskLine,
+  taskSpoken,
+  tasksSpoken,
+  threadSpoken,
+  type ChiefState,
+  type FactoryFacts,
+  type ThreadSpokenFacts,
+} from "./spoken-core";
+import { AWAITING_RULE, type TaskState } from "./threads-core";
 
 export type NeedsInput = { question: string; choices: string[] };
 export type ToolOutput = { spoken: string; details?: Record<string, unknown>; needs_input?: NeedsInput };
 
-export type ToolName = "list_projects" | "get_factory_status" | "list_recent_tasks";
+export type ToolName = "list_projects" | "get_factory_status" | "list_recent_tasks" | "read_thread" | "reply_thread" | "create_task";
 
 /** What each tool says of itself in tools/list. Read-only, closed world: Claude may allow them once and for all. */
 export const TOOL_META: Record<ToolName, { title: string; description: string }> = {
@@ -20,12 +38,27 @@ export const TOOL_META: Record<ToolName, { title: string; description: string }>
   get_factory_status: {
     title: "État de l'usine",
     description:
-      "The software factory's state now: whether its Chief of Staff (the agent that runs the work) is running, its open threads and those waiting for the owner, decisions waiting, tickets in progress, staff at work. Returns `spoken` (French, to read aloud as it is) and `details`.",
+      "The software factory's state now: whether its Chief of Staff (the agent that runs the work) is running, its open threads and those waiting for the owner, decisions waiting, tickets in progress, staff at work. `details.openThreads` lists each open thread with its id (T-12), a short title, its state, its project and `awaitingOwner`, those waiting for the owner first: use these ids with read_thread and reply_thread. Returns `spoken` (French, to read aloud as it is) and `details`.",
   },
   list_recent_tasks: {
     title: "Tâches récentes",
     description:
-      "The last 5 tasks started by voice through this connector, or (waiting_only) those waiting for the owner's answer. Returns `spoken` (French, to read aloud as it is) and `details`.",
+      "The last 5 tasks opened through this connector (create_task), newest first, each a thread with the Chief of Staff with its state, or (waiting_only) those waiting for the owner's answer. Returns `spoken` (French, to read aloud as it is) and `details`.",
+  },
+  read_thread: {
+    title: "Lire un fil",
+    description:
+      "Read a thread with the factory's Chief of Staff, or the main chat: its latest messages (10 by default, `limit` up to 30) with who wrote each (the chief, the owner, or another person, members marked), what the thread is, where it stands, the decisions waiting in it (number and title only) and `awaitingOwner`, whether it waits for the owner's answer (the rule is in `details.awaitingRule`). Use it when the owner asks what a thread says or whether something waits for them; get_factory_status gives the threads' ids. `thread`: T-12, 12, t12, or main. Decisions can't be answered through this connector: they are answered on the Chief of Staff page. Returns `spoken` (French, to read aloud as it is) and `details`.",
+  },
+  reply_thread: {
+    title: "Répondre dans un fil",
+    description:
+      "Post the owner's reply in a thread with the Chief of Staff (or the main chat), as the owner: it is kept as their message, marked as sent through Claude, and the chief is told a message waits; nothing else runs. Use it when the owner dictates an answer to a thread; when it isn't clear which thread or what to say, confirm aloud with the owner before calling. It never answers a decision (push, deploy, mail, key, deletion, setting, spending): those are answered on the Chief of Staff page only. `text`: the owner's words, up to 4,000 characters. Returns `spoken` (French, to read aloud as it is) and `details`.",
+  },
+  create_task: {
+    title: "Créer une tâche",
+    description:
+      "Open a task in the software factory, as the owner: a new thread with the Chief of Staff for one project, the description as the owner's first message. It starts nothing by itself (no agent, no ticket, no command): the Chief of Staff decides how to carry it out, and anything needing the owner's approval comes back as a decision on the Chief of Staff page. When the project or the request is ambiguous, confirm aloud with the owner before calling. `project`: a project's name or folder name (list_projects); when it matches several projects or none, nothing is opened and `needs_input` or `details.candidates` say which there are. `title` is optional (else the description's first sentence). Returns `spoken` (French, to read aloud as it is) and `details`.",
   },
 };
 
@@ -38,9 +71,9 @@ export function toolResult(out: ToolOutput, isError = false) {
   };
 }
 
-/** A sentence that can't be read aloud never leaves: the error's own sentence instead (a bug in a template). */
-function checked(spoken: string): string {
-  return spokenRefusal(spoken) === null ? spoken : SPOKEN_ERRORS.failed;
+/** A sentence that can't be read aloud never leaves: the error's own sentence instead (a bug in a template), or `fallback`. */
+function checked(spoken: string, fallback: string = SPOKEN_ERRORS.failed): string {
+  return spokenRefusal(spoken) === null ? spoken : fallback;
 }
 
 export function projectsOutput(list: readonly { slug: string; name: string | null }[]): ToolOutput {
@@ -61,17 +94,140 @@ export function factoryOutput(f: FactoryFacts, chiefPage: string | null): ToolOu
       ticketsInProgress: f.ticketsInProgress,
       staffActive: f.staffActive,
       ...(chiefPage ? { link: chiefPage } : {}),
+      // (step 2, additive: the open threads by id, those waiting for the owner first)
+      ...(f.threads ? { openThreads: f.threads.slice(0, OPEN_THREADS_LISTED), awaitingRule: AWAITING_RULE } : {}),
     },
   };
 }
 
-/** A voice task as list_recent_tasks shows it (from step 2: a thread with the Chief of Staff started by voice). */
-export type VoiceTask = { ref: string; project: string | null; state: string; spoken: string };
+/** Open threads get_factory_status lists, at most. */
+export const OPEN_THREADS_LISTED = 30;
+
+/**
+ * A task as list_recent_tasks shows it: a thread with the Chief of Staff opened through this connector (create_task).
+ * `title`, `shortTitle`, `awaitingOwner` and `createdAt` are step 2's (additive).
+ */
+export type VoiceTask = { ref: string; project: string | null; state: string; spoken: string; title?: string; shortTitle?: string; awaitingOwner?: boolean; createdAt?: string };
 
 export function recentTasksOutput(tasks: readonly VoiceTask[], waitingOnly: boolean): ToolOutput {
+  const facts = tasks.map((t) => ({ ref: t.ref, title: t.shortTitle ?? t.title ?? "", view: t.state as TaskState, awaiting: !!t.awaitingOwner }));
   return {
-    spoken: checked(recentTasksSpoken(tasks.length, waitingOnly)),
+    spoken: checked(tasks.length ? tasksSpoken(facts, waitingOnly) : recentTasksSpoken(0, waitingOnly)),
     details: { waitingOnly, tasks: tasks.slice(0, 5) },
+  };
+}
+
+/** A task's line for `details.tasks[].spoken`. */
+export const voiceTaskLine = (t: { ref: string; title: string; state: TaskState; awaitingOwner: boolean }) => taskLine({ ref: t.ref, title: t.title, view: t.state, awaiting: t.awaitingOwner });
+
+// ─── Step 2: the threads ────────────────────────────────────────────────────
+
+/** What `details` says of decisions, wherever they show. */
+export const DECISIONS_NOTE = "Decisions are answered on the Chief of Staff page only, never through this connector.";
+
+/** A message as read_thread lists it (`details.messages`). */
+export type ThreadMessageOut = {
+  id: string;
+  kind: "text" | "split" | "pointer";
+  /** the chief, the connector's owner, or another person of the server */
+  from: "chief" | "owner" | "person";
+  name: string;
+  /** a person who wasn't an admin when they wrote */
+  member: boolean;
+  /** sent through this connector */
+  via: "claude_connector" | null;
+  at: string;
+  /** plain text as the page shows it (threads-core messageText) */
+  text: string;
+  /** its attachments: label and kind only (never where they are kept, never a link) */
+  attachments: { label: string; kind: string }[];
+  /** a pointer card's thread */
+  thread?: string;
+};
+
+/** What read_thread found. */
+export type ThreadRead = {
+  /** "T-6"; null: the main chat */
+  ref: string | null;
+  title: string | null;
+  shortTitle: string | null;
+  project: { slug: string; name: string } | null;
+  view: TaskState | null;
+  whereItStands: string | null;
+  awaitingOwner: boolean;
+  decisions: { number: number; title: string }[];
+  messages: ThreadMessageOut[];
+  /** older messages are there */
+  more: boolean;
+  /** the last message said, for the spoken gist */
+  last: ThreadSpokenFacts["last"];
+  link: string | null;
+  now: Date;
+};
+
+export function readThreadOutput(r: ThreadRead): WriteOutput {
+  const facts = { ref: r.ref, title: r.title, view: r.view, awaiting: r.awaitingOwner, decisions: r.decisions.map((d) => d.number), last: r.last, now: r.now };
+  return {
+    spoken: checked(threadSpoken(facts), SPOKEN_ERRORS.threadFailed),
+    // (the audit keeps who spoke last and when, never the words)
+    auditSpoken: checked(threadSpoken({ ...facts, withWords: false }), SPOKEN_ERRORS.threadFailed),
+    details: {
+      thread: r.ref ?? "main",
+      title: r.title,
+      shortTitle: r.shortTitle,
+      project: r.project,
+      state: r.view,
+      whereItStands: r.whereItStands,
+      awaitingOwner: r.awaitingOwner,
+      awaitingRule: AWAITING_RULE,
+      decisionsWaiting: r.decisions.map((d) => ({ id: `D-${d.number}`, title: d.title })),
+      decisionsNote: DECISIONS_NOTE,
+      messages: r.messages,
+      more: r.more,
+      ...(r.link ? { link: r.link } : {}),
+    },
+  };
+}
+
+/** What the chief is told of a message or a task, in `details`. */
+export const TOLD_NOTE = "Kept as the owner's message, marked as sent through the Claude connector. The chief is told by one fixed line that a message waits (never its words) and reads it with its CLI; nothing is typed anywhere.";
+
+/** A write tool's answer: the tool's output, and the spoken answer the audit keeps (without the words posted). */
+export type WriteOutput = ToolOutput & { auditSpoken?: string };
+
+export function replyOutput(r: { ref: string | null; message: { id: number; at: Date }; repeated: boolean; reopened: boolean; text: string; chief: ChiefState; link: string | null }): WriteOutput {
+  const said = replySpoken({ ref: r.ref, text: r.text, reopened: r.reopened, chief: r.chief });
+  const plain = `C'est posté${r.ref ? ` dans le fil ${r.ref}` : " dans le chat principal"}.`;
+  return {
+    spoken: checked(said.spoken, plain),
+    auditSpoken: checked(said.audit, plain),
+    details: { thread: r.ref ?? "main", message: `M-${r.message.id}`, at: r.message.at.toISOString(), repeated: r.repeated, reopened: r.reopened, via: "claude_connector", told: TOLD_NOTE, decisionsNote: DECISIONS_NOTE, ...(r.link ? { link: r.link } : {}) },
+  };
+}
+
+/** What create_task's thread is, in `details`. */
+export const TASK_NOTE =
+  "A task is a thread with the Chief of Staff: it starts nothing by itself (no agent, no ticket, no command). The Chief of Staff decides how to carry it out; anything needing the owner's approval comes back as a decision on the Chief of Staff page.";
+
+export function createTaskOutput(t: { ref: string; title: string; project: { slug: string; name: string }; repeated: boolean; chief: ChiefState; link: string | null }): WriteOutput {
+  const spoken = checked(taskSpoken({ ref: t.ref, project: t.project.name, chief: t.chief }), `C'est noté : j'ai ouvert le fil ${t.ref}.`);
+  return {
+    spoken,
+    auditSpoken: spoken,
+    details: { thread: t.ref, title: t.title, project: t.project, repeated: t.repeated, via: "claude_connector", note: TASK_NOTE, told: TOLD_NOTE, ...(t.link ? { link: t.link } : {}) },
+  };
+}
+
+/** create_task when the project isn't one of the server's: nothing opened, the candidates (and which, by voice, when 2 or 3). */
+export function projectChoiceOutput(kind: "many" | "none", asked: string, candidates: readonly { slug: string; name: string | null }[]): WriteOutput {
+  const names = candidates.map((p) => p.name?.trim() || p.slug);
+  const spoken = checked(projectChoiceSpoken(kind, names), "Je n'ai rien ouvert : je ne sais pas de quel projet il s'agit.");
+  const choices = names.map((x) => speakableName(x) ?? x).slice(0, 3);
+  return {
+    spoken,
+    auditSpoken: spoken,
+    details: { opened: false, project: asked, matches: kind === "many" ? "several" : "none", candidates: candidates.slice(0, 50).map((p) => ({ slug: p.slug, name: p.name?.trim() || p.slug })) },
+    ...(kind === "many" && candidates.length <= 3 ? { needs_input: { question: "Pour quel projet ?", choices } } : {}),
   };
 }
 

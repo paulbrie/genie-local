@@ -25,6 +25,7 @@ import {
   type ProjectChoice,
   type MessageDelivery,
   type MessageKind,
+  type MessageVia,
   type ThreadOrigin,
   type ThreadState,
   type ThreadView,
@@ -127,6 +128,8 @@ export type MessageView = {
   by: string | null;
   /** a person who wasn't an admin when they wrote */
   member: boolean;
+  /** posted through the Claude connector (dictated or typed in the Claude app) rather than on this page; additive */
+  via?: MessageVia | null;
   mine: boolean;
   at: string;
   /** where a person's message is with the chief */
@@ -287,6 +290,7 @@ async function messageViews(store: ChatApiStore, list: ChatMessage[], me: Viewer
       body: m.body,
       by: m.author === "user" ? m.byName : null,
       member: m.author === "user" && m.byAdmin === false,
+      via: m.author === "user" ? (m.via ?? null) : null,
       mine: m.author === "user" && m.bySubject === me.subject,
       at: m.createdAt.toISOString(),
       delivery: m.author === "user" && (m.kind === "text" || m.kind === "split") ? messageDelivery(m) : null,
