@@ -1,6 +1,7 @@
 /**
  * Spiridush Bridge, the service worker. It keeps one WebSocket open to Spiridush
- * (<server>/browser-ws, see admin/server/browser-bridge.mjs) and runs the
+ * (<server>/browser-ws, see admin/server/browser-bridge.mjs and the protocol in
+ * admin/docs/remote-control-protocol.md) and runs the
  * commands Spiridush sends in the tabs its user shared from the popup, or that
  * Spiridush opened itself. Control goes through chrome.debugger (the DevTools
  * protocol), so clicks and keys are real input events, and `cdp` passes any
@@ -34,6 +35,10 @@
 import { DEFAULT_SERVER } from "./config.js";
 
 const VERSION = chrome.runtime.getManifest().version;
+/** The Remote Control protocol this extension speaks, sent in its claim and hello (docs/remote-control-protocol.md). */
+const PROTO = 1;
+/** The close code for a client too old for its server: it keeps its pairing and stops trying until updated. */
+const TOO_OLD = 4426;
 const PING_MS = 20_000;
 const NAV_WAIT_MS = 20_000;
 const MAX_TEXT = 20_000;
@@ -99,6 +104,13 @@ async function connect(claim) {
     status = "idle";
     return;
   }
+  // Refused as too old (4426): no retrying until updated (a reload of the extension), paired again or Reconnect.
+  const { tooOld } = await chrome.storage.session.get("tooOld");
+  if (tooOld && !claim) {
+    status = "disconnected";
+    lastError = tooOld;
+    return;
+  }
   if (ws) {
     ws.onclose = null;
     ws.close();
@@ -107,8 +119,8 @@ async function connect(claim) {
   const sock = new WebSocket(socketUrl(server));
   ws = sock;
   sock.onopen = () => {
-    if (claim) sock.send(JSON.stringify({ t: "claim", code: claim.code, name: claim.name, info: info() }));
-    else sock.send(JSON.stringify({ t: "hello", token: s.token, info: info() }));
+    if (claim) sock.send(JSON.stringify({ t: "claim", code: claim.code, name: claim.name, info: info(), proto: PROTO }));
+    else sock.send(JSON.stringify({ t: "hello", token: s.token, info: info(), proto: PROTO }));
   };
   sock.onmessage = (ev) => onMessage(sock, ev.data);
   sock.onerror = () => {
@@ -133,6 +145,12 @@ async function connect(claim) {
       return;
     }
     if (ev.code === 4409) return; // a newer connection of ours took over
+    if (ev.code === TOO_OLD) {
+      // This server needs a newer extension: keep the token (an updated one says hello with it), stop trying.
+      chrome.storage.session.set({ tooOld: ev.reason || "this extension is too old for its Spiridush: download it again" });
+      detachAll();
+      return;
+    }
     reconnectTimer = setTimeout(() => connect(), backoff);
     backoff = Math.min(backoff * 2, 30_000);
   };
@@ -192,6 +210,7 @@ async function pair(serverRaw, code, name) {
   const server = normServer(serverRaw);
   pendingServer = server;
   await chrome.storage.local.remove(["token", "linkId"]);
+  await chrome.storage.session.remove("tooOld");
   return new Promise((resolve) => {
     claimDone = resolve;
     connect({ server, code, name });
@@ -214,6 +233,7 @@ async function unpair() {
   clearInterval(pingTimer);
   status = "idle";
   await chrome.storage.local.remove(["token", "linkId", "name"]);
+  await chrome.storage.session.remove("tooOld");
   shared = {};
   await saveShared();
   await detachAll();
@@ -929,6 +949,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return { ok: true };
       case "reconnect":
         backoff = 1000;
+        await chrome.storage.session.remove("tooOld");
         await connect();
         return { ok: true };
       case "share":

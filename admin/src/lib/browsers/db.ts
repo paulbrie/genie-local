@@ -4,6 +4,9 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 
 import { db } from "@/db";
 import { browserLinks } from "@/db/schema";
+import { protoOf, type LinkInfo, type Protocol } from "@/lib/browsers/proto-core.mjs";
+
+export type { LinkInfo, Protocol };
 
 /** A tab the extension shares with Spiridush, as it reports them. */
 export type BrowserTab = {
@@ -18,7 +21,7 @@ export type BrowserTab = {
   attached?: boolean;
 };
 
-/** What Spiridush Desktop reports about its computer (admin/desktop). */
+/** What Spiridush Desktop (its own repo, paulbrie/spiridush-desktop) reports about its computer. */
 export type DesktopState = {
   displays?: { id: number; name: string; x: number; y: number; width: number; height: number; scale: number; primary: boolean }[];
   os?: string;
@@ -45,7 +48,9 @@ type Live = {
   online: true;
   connectedAt: number;
   ip: string;
-  info: Record<string, string | undefined>;
+  info: LinkInfo;
+  /** the protocol it said it speaks in its claim or hello */
+  proto: number;
   tabs: BrowserTab[];
   unsharedTabs: number;
   state: DesktopState;
@@ -58,6 +63,7 @@ type Hub = {
   createPairCode(createdBy: string | null): { code: string; expiresAt: number };
   connected(): Live[];
   get(id: number): Live | null;
+  protocol(): Protocol;
   command(id: number, type: string, args?: Record<string, unknown>, timeoutMs?: number, onChunk?: (c: Chunk) => void): Promise<unknown>;
   events(id: number, after?: number, waitMs?: number): Promise<{ seq: number; events: BridgeEvent[] }>;
   disconnect(id: number): boolean;
@@ -75,7 +81,9 @@ export type BrowserSummary = {
   createdBy: string | null;
   createdAt: Date;
   lastSeenAt: Date | null;
-  info: Record<string, string | undefined>;
+  info: LinkInfo;
+  /** the protocol it speaks: live, else the one its last claim or hello said (a hello refused as too old too), else 1 */
+  proto: number;
   online: boolean;
   connectedAt: number | null;
   tabs: BrowserTab[];
@@ -96,6 +104,7 @@ export async function listBrowsers(): Promise<BrowserSummary[]> {
   return rows
     .map((r) => {
       const l = live.get(r.id);
+      const info = (l?.info ?? r.info ?? {}) as LinkInfo;
       return {
         id: r.id,
         name: r.name,
@@ -103,7 +112,8 @@ export async function listBrowsers(): Promise<BrowserSummary[]> {
         createdBy: r.createdBy,
         createdAt: r.createdAt,
         lastSeenAt: r.lastSeenAt,
-        info: (l?.info ?? r.info ?? {}) as Record<string, string | undefined>,
+        info,
+        proto: l?.proto ?? protoOf(info),
         online: !!l,
         connectedAt: l?.connectedAt ?? null,
         tabs: l?.tabs ?? [],
@@ -135,6 +145,11 @@ export async function setServesOllama(id: number, on: boolean): Promise<boolean>
       .returning({ id: browserLinks.id });
     return rows.length > 0;
   });
+}
+
+/** The protocol the hub speaks and the oldest it serves; null without the hub (a bare `next dev`). */
+export function hubProtocol(): Protocol | null {
+  return browserBridge()?.protocol() ?? null;
 }
 
 /** Where this box's Ollama gateway listens (OLLAMA_GATEWAY; "" when off). */

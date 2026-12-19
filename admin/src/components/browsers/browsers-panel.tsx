@@ -24,10 +24,12 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { BASE_PATH } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import { DesktopControl, modelsOnly } from "@/components/browsers/desktop-control";
-import type { DesktopState } from "@/lib/browsers/db";
+import type { DesktopState, LinkInfo, Protocol } from "@/lib/browsers/db";
+import { protoNotice, versionLine, type ProtoNotice } from "@/lib/browsers/proto-core.mjs";
 
-// Spiridush Desktop's builds (admin/desktop, .github/workflows/desktop.yml): the latest, unsigned
-const DESKTOP_RELEASE = "https://github.com/paulbrie/genie-local/releases/download/desktop-latest";
+// Spiridush Desktop's builds (its own repo, paulbrie/spiridush-desktop; its .github/workflows/desktop.yml): the
+// latest, unsigned. genie-local's own desktop-latest release stays, frozen, for the servers still on an older admin.
+const DESKTOP_RELEASE = "https://github.com/paulbrie/spiridush-desktop/releases/download/desktop-latest";
 const DESKTOP_DOWNLOADS = [
   { label: "macOS (Apple Silicon)", file: "Spiridush-Desktop-macos-arm64.dmg" },
   { label: "macOS (Intel)", file: "Spiridush-Desktop-macos-x64.dmg" },
@@ -44,7 +46,9 @@ type Browser = {
   state: DesktopState;
   createdBy: string | null;
   lastSeenAt: string | null;
-  info: { userAgent?: string; platform?: string; version?: string; os?: string; hostname?: string };
+  info: LinkInfo;
+  /** the protocol it speaks (docs/remote-control-protocol.md) */
+  proto: number;
   online: boolean;
   tabs: Tab[];
   unsharedTabs: number;
@@ -81,6 +85,8 @@ export function BrowsersPanel() {
   const [browsers, setBrowsers] = useState<Browser[] | null>(null);
   // where this box's own Ollama listens (server/ollama-gateway.mjs), "" when off
   const [gateway, setGateway] = useState("");
+  // the hub's protocol and the oldest it serves (null: no hub, or an admin from before the field)
+  const [protocol, setProtocol] = useState<Protocol | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [pickedTab, setTabId] = useState<number | null>(null);
   const [pairing, setPairing] = useState<{ code: string; expiresAt: number } | null>(null);
@@ -93,6 +99,7 @@ export function BrowsersPanel() {
       const list: Browser[] = json.browsers ?? [];
       setBrowsers(list);
       setGateway(typeof json.ollamaGateway === "string" ? json.ollamaGateway : "");
+      setProtocol(json.protocol && typeof json.protocol.minProto === "number" ? json.protocol : null);
       setSelected((cur) => (cur && list.some((b) => b.id === cur) ? cur : (list.find((b) => b.online)?.id ?? null)));
     } catch {
       /* next poll */
@@ -126,6 +133,7 @@ export function BrowsersPanel() {
   }, [browsers]);
 
   const browser = browsers?.find((b) => b.id === selected) ?? null;
+  const notice = browser ? protoNotice(browser.kind, browser.info.version, browser.proto, protocol) : null;
   // The tab picked while it's still shared, else the browser's active one, else the first.
   const tabs = browser?.tabs ?? [];
   const tabId = tabs.some((t) => t.id === pickedTab) ? pickedTab : (tabs.find((t) => t.active)?.id ?? tabs[0]?.id ?? null);
@@ -167,12 +175,7 @@ export function BrowsersPanel() {
             <Monitor /> Spiridush Desktop
           </summary>
           <div className="absolute z-10 mt-1 flex w-72 flex-col gap-1 rounded-lg border bg-background p-2 text-sm shadow-lg">
-            {DESKTOP_DOWNLOADS.map((d) => (
-              <a key={d.file} href={`${DESKTOP_RELEASE}/${d.file}`} className="rounded px-2 py-1 hover:bg-muted">
-                <Download className="mr-1.5 inline size-3.5" />
-                {d.label}
-              </a>
-            ))}
+            <DesktopDownloadLinks />
             <p className="px-2 pt-1 text-xs text-muted-foreground">
               Unsigned test builds. macOS: right-click the app → Open the first time, then allow Screen Recording and
               Accessibility. Windows: More info → Run anyway. Linux: make the AppImage executable and run it, or
@@ -263,14 +266,17 @@ export function BrowsersPanel() {
                     ? ` · seen ${new Date(b.lastSeenAt).toLocaleString()}`
                     : ""}
               </div>
+              <div className="text-xs text-muted-foreground">{versionLine(b.kind, b.info.version, b.proto)}</div>
+              <RowNotice notice={protoNotice(b.kind, b.info.version, b.proto, protocol)} />
             </div>
           ))}
         </div>
 
         <div className="min-w-0">
+          {browser && notice && <ProtoNoticeBox notice={notice} kind={browser.kind} />}
           {!browser ? (
             <p className="text-sm text-muted-foreground">Pick a browser or a computer.</p>
-          ) : !browser.online ? (
+          ) : notice?.level === "outdated" ? null : !browser.online ? (
             <p className="text-sm text-muted-foreground">
               {browser.kind === "desktop"
                 ? `${browser.name} isn't connected: it's off or asleep, nobody is logged in, or Spiridush Desktop was quit or unpaired.`
@@ -283,6 +289,50 @@ export function BrowsersPanel() {
           )}
         </div>
       </section>
+    </div>
+  );
+}
+
+/** The five installers of the latest Spiridush Desktop. */
+function DesktopDownloadLinks() {
+  return (
+    <>
+      {DESKTOP_DOWNLOADS.map((d) => (
+        <a key={d.file} href={`${DESKTOP_RELEASE}/${d.file}`} className="rounded px-2 py-1 hover:bg-muted">
+          <Download className="mr-1.5 inline size-3.5" />
+          {d.label}
+        </a>
+      ))}
+    </>
+  );
+}
+
+/** Under a pairing's row: "Update …" in red when it's too old for this server, "update available" when a newer one is out. */
+function RowNotice({ notice }: { notice: ProtoNotice | null }) {
+  if (!notice) return null;
+  return notice.level === "outdated" ? (
+    <div className="mt-0.5 text-xs font-medium text-destructive">{notice.title}</div>
+  ) : (
+    <div className="mt-0.5 text-xs text-muted-foreground">update available</div>
+  );
+}
+
+/** A pairing too old for this server (refused until updated, its pairing kept), or one with a newer version out. */
+function ProtoNoticeBox({ notice, kind }: { notice: ProtoNotice; kind: "chrome" | "desktop" }) {
+  if (notice.level === "older") return <p className="mb-2 text-xs text-muted-foreground">{notice.title}: {notice.text}</p>;
+  return (
+    <div role="status" className="mb-3 rounded-lg border border-destructive/40 p-3 text-sm">
+      <div className="font-medium text-destructive">{notice.title}</div>
+      <p className="mt-1 text-muted-foreground">{notice.text}</p>
+      {kind === "desktop" ? (
+        <div className="mt-2 flex flex-col gap-0.5">
+          <DesktopDownloadLinks />
+        </div>
+      ) : (
+        <a href={`${API}/extension`} download className={cn(buttonVariants({ variant: "outline", size: "sm" }), "mt-2")}>
+          <Download /> Chrome extension
+        </a>
+      )}
     </div>
   );
 }

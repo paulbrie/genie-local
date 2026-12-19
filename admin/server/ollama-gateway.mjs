@@ -5,7 +5,7 @@
  * models). Anything on the box that speaks Ollama (an agent's curl, the ollama CLI, an app's ollama client with
  * its default host, a container with host networking) then uses that computer's models with no configuration,
  * and no key: loopback is the box itself, as trusted as the agents' key in its environment. The app relays only
- * the calls that list, describe and answer (admin/desktop, models.rs: pull, create, copy and delete are refused
+ * the calls that list, describe and answer (Spiridush Desktop's models.rs: pull, create, copy and delete are refused
  * there), and the answer streams as the model writes it. With no computer to serve, a 503 says why.
  *
  * OLLAMA_GATEWAY: "host:port" to listen elsewhere, "off" for none; default 127.0.0.1:11434.

@@ -25,22 +25,27 @@
  * Events (console messages, errors, navigations, dialogs, tabs shared or not)
  * go into a ring per browser, read with `hub.events(id, after, waitMs)`.
  *
- * Wire protocol (JSON frames):
+ * Wire protocol (JSON frames; written down in docs/remote-control-protocol.md, which this hub owns):
  *   extension → hub                        hub → extension
- *   claim {code, name, info}               paired {id, name, token}
- *   hello {token, info}                    welcome {id, name}
+ *   claim {kind, code, name, info, proto?} paired {id, name, token, proto, minProto}
+ *   hello {token, info, proto?}            welcome {id, name, proto, minProto}
  *   tabs {tabs, unshared}                  cmd {id, type, args}
  *   result {id, ok, data?, error?}         pong {}
- *   event {kind, tabId?, data}
+ *   chunk {id, head? | data?}              refused {reason, code?, proto?, minProto?}
+ *   event {kind, tabId?, data}             revoked {}
  *   ping {}
  *   unpair {}
  *   state {state}                          (Spiridush Desktop: its displays, OS, what it may do)
  *
- * A claim says its `kind`: "chrome" (the extension) or "desktop" (Spiridush Desktop, admin/desktop: a whole
- * computer, its screens, input, files and shell). Both share everything here; only the commands differ.
+ * A claim says its `kind`: "chrome" (the extension) or "desktop" (Spiridush Desktop, its own repo,
+ * paulbrie/spiridush-desktop: a whole computer, its screens, input, files and shell). Both share everything here;
+ * only the commands differ. `proto` is the protocol the client speaks (absent: 1; src/lib/browsers/proto-core.mjs):
+ * one below the hub's minimum is refused with 4426, never 4401, and keeps its pairing.
  */
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import pg from "pg";
+
+import { linkInfo, minProtoOf, PROTO, protocolFields, tooOld } from "../src/lib/browsers/proto-core.mjs";
 
 const CODE_TTL_MS = 10 * 60_000;
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -100,19 +105,8 @@ function pushEvent(id, ev) {
   r.waiters.clear();
 }
 
-const cleanInfo = (v) => {
-  const o = v && typeof v === "object" ? v : {};
-  const str = (x, n = 300) => (typeof x === "string" ? x.slice(0, n) : undefined);
-  return {
-    userAgent: str(o.userAgent),
-    platform: str(o.platform, 60),
-    version: str(o.version, 30),
-    // Spiridush Desktop (admin/desktop) says these instead of a user agent
-    os: str(o.os, 80),
-    hostname: str(o.hostname, 120),
-    user: str(o.user, 80),
-  };
-};
+/** The oldest protocol served, read at each claim and hello (server.mjs loads .env.local after this module). */
+const minProto = () => minProtoOf(process.env);
 /** What a pairing is: the Chrome extension, or the Spiridush Desktop app (a whole computer). */
 const KINDS = new Set(["chrome", "desktop"]);
 /** A desktop's state as it reports it (its displays, what it may do), kept small. */
@@ -131,6 +125,8 @@ class Browser {
     this.ip = ip;
     this.connectedAt = Date.now();
     this.kind = link.kind ?? "chrome";
+    // the protocol it said it speaks in its claim or hello (absent: 1)
+    this.proto = info.proto ?? 1;
     this.tabs = [];
     this.unshared = 0;
     this.state = {};
@@ -189,6 +185,7 @@ class Browser {
       connectedAt: this.connectedAt,
       ip: this.ip,
       info: this.info,
+      proto: this.proto,
       tabs: this.tabs,
       unsharedTabs: this.unshared,
       state: this.state,
@@ -214,9 +211,9 @@ export function handleBrowserConnection(ws, ip) {
   let browser = null;
   const helloTimer = setTimeout(() => ws.close(4401, "no hello"), HELLO_WITHIN_MS);
 
-  const refuse = (code, reason) => {
+  const refuse = (code, reason, extra = {}) => {
     try {
-      ws.send(JSON.stringify({ t: "refused", reason }));
+      ws.send(JSON.stringify({ t: "refused", reason, ...extra }));
     } catch {
       /* closing anyway */
     }
@@ -235,7 +232,7 @@ export function handleBrowserConnection(ws, ip) {
     if (!browser) {
       if (msg.t === "hello" && typeof msg.token === "string") {
         clearTimeout(helloTimer);
-        const info = cleanInfo(msg.info);
+        const info = linkInfo(msg);
         let rows;
         try {
           ({ rows } = await db().query("select id, name, kind from browser_links where token_hash = $1 and revoked_at is null", [sha256(msg.token)]));
@@ -245,8 +242,17 @@ export function handleBrowserConnection(ws, ip) {
         }
         if (!rows[0]) return refuse(4401, "unknown or revoked pairing: pair this browser again");
         db().query("update browser_links set info = $2 where id = $1", [rows[0].id, info]).catch(() => {});
+        const min = minProto();
+        const old = tooOld(rows[0].kind ?? "chrome", info.proto, min);
+        if (old) {
+          // Too old for this hub: 4426, never 4401 (that would make it forget its pairing), so once updated it says
+          // hello with the same token. Its info, with the protocol it spoke, is kept: the Remote Control page says
+          // to update it.
+          pushEvent(rows[0].id, { kind: "outdated", data: { proto: info.proto, minProto: min, version: info.version } });
+          return refuse(old.code, old.reason, old.frame);
+        }
         browser = attach(ws, rows[0], info, ip);
-        browser.send({ t: "welcome", id: browser.id, name: browser.name });
+        browser.send({ t: "welcome", id: browser.id, name: browser.name, ...protocolFields(min) });
         return;
       }
       if (msg.t === "claim") {
@@ -254,6 +260,13 @@ export function handleBrowserConnection(ws, ip) {
         sweepCodes();
         const tries = claimTries.get(ip) ?? { tries: 0, until: Date.now() + CLAIM_WINDOW_MS };
         if (tries.tries >= CLAIM_TRIES) return refuse(4429, "too many wrong codes: wait a few minutes");
+        const kind = KINDS.has(msg.kind) ? msg.kind : "chrome";
+        const info = linkInfo(msg);
+        const min = minProto();
+        const old = tooOld(kind, info.proto, min);
+        // Too old: refused before the code is looked at, so it isn't spent and no try is counted (updated, the same
+        // code pairs).
+        if (old) return refuse(old.code, old.reason, old.frame);
         const code = normCode(msg.code);
         const entry = code && codes.get(code);
         if (!entry) {
@@ -262,8 +275,6 @@ export function handleBrowserConnection(ws, ip) {
           return refuse(4401, "wrong or expired code: make a new one on Spiridush's Browsers page");
         }
         codes.delete(code);
-        const info = cleanInfo(msg.info);
-        const kind = KINDS.has(msg.kind) ? msg.kind : "chrome";
         const name = (typeof msg.name === "string" && msg.name.trim().slice(0, 80)) || (kind === "desktop" ? (info.hostname ?? "Computer") : "Chrome");
         const token = randomBytes(32).toString("base64url");
         const { rows } = await db().query(
@@ -271,7 +282,7 @@ export function handleBrowserConnection(ws, ip) {
           [name, sha256(token), entry.createdBy, info, kind],
         );
         browser = attach(ws, rows[0], info, ip);
-        browser.send({ t: "paired", id: browser.id, name: browser.name, token });
+        browser.send({ t: "paired", id: browser.id, name: browser.name, token, ...protocolFields(min) });
         return;
       }
       return;
@@ -347,6 +358,10 @@ const hub = {
   },
   get(id) {
     return browsers.get(Number(id))?.summary() ?? null;
+  },
+  /** The protocol this hub speaks and the oldest it serves (a client below that is refused with 4426). */
+  protocol() {
+    return { proto: PROTO, minProto: minProto() };
   },
   /** Run one command in a browser; resolves with its data, rejects with its error; `onChunk` gets a streamed answer's pieces. */
   async command(id, type, args = {}, timeoutMs = COMMAND_TIMEOUT_MS, onChunk) {

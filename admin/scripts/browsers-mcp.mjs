@@ -136,19 +136,25 @@ async function points(a) {
 const TOOLS = [
   {
     name: "browsers_list",
-    description: "The browsers (the Spiridush Bridge extension) and computers (Spiridush Desktop) paired with Spiridush: which are connected, the tabs each browser shares, each computer's displays.",
+    description: "The browsers (the Spiridush Bridge extension) and computers (Spiridush Desktop) paired with Spiridush: which are connected, the tabs each browser shares, each computer's displays, each one's version and protocol, and which are refused as too old for this server.",
     inputSchema: obj({}),
     run: async () => {
-      const { browsers } = await api("");
+      const { browsers, protocol } = await api("");
       if (!browsers.length) return text("No browser paired: someone pairs one on Spiridush's Remote Control page.");
+      // too old for this server (docs/remote-control-protocol.md): refused until its owner updates it, its pairing kept
+      const tooOld = (b) =>
+        protocol && (b.proto ?? 1) < protocol.minProto
+          ? `, REFUSED as too old for this server (protocol ${b.proto ?? 1}, it needs ${protocol.minProto}): its owner must ${b.kind === "desktop" ? "install the new Spiridush Desktop" : "download the extension again"}`
+          : "";
+      const version = (b) => [b.info?.version && `${b.kind === "desktop" ? "app" : "extension"} ${b.info.version}`, `protocol ${b.proto ?? 1}`].filter(Boolean).join(" · ");
       return text(
         browsers
           .map((b) =>
             b.kind === "desktop"
-              ? [`#${b.id} ${b.name} — computer, ${b.online ? "connected" : "offline"}${b.state?.paused ? ", PAUSED by its owner" : ""} (${[b.info?.os, b.state?.user && `as ${b.state.user}`].filter(Boolean).join(", ")})`]
+              ? [`#${b.id} ${b.name} — computer, ${b.online ? "connected" : "offline"}${b.state?.paused ? ", PAUSED by its owner" : ""}${tooOld(b)} (${[b.info?.os, b.state?.user && `as ${b.state.user}`, version(b)].filter(Boolean).join(", ")})`]
                   .concat((b.state?.displays ?? []).map((d) => `   display ${d.id}${d.primary ? " (main)" : ""}: ${d.width}×${d.height} points`))
                   .join("\n")
-              : [`#${b.id} ${b.name} — ${b.online ? "connected" : "offline"}${b.online && b.unsharedTabs ? ` (${b.unsharedTabs} tabs not shared)` : ""}`]
+              : [`#${b.id} ${b.name} — ${b.online ? "connected" : "offline"}${b.online && b.unsharedTabs ? ` (${b.unsharedTabs} tabs not shared)` : ""}${tooOld(b)} (${version(b)})`]
                   .concat(b.tabs.map((t) => `   tab ${t.id}${t.active ? " (active)" : ""}${t.opened ? " (opened by Spiridush)" : ""}: ${t.title} — ${t.url}`))
                   .join("\n"),
           )
@@ -269,7 +275,7 @@ const TOOLS = [
     },
   },
 
-  // ------------------------------------------------ computers (Spiridush Desktop, admin/desktop)
+  // ------------------------------------------------ computers (Spiridush Desktop, its own repo: paulbrie/spiridush-desktop)
   {
     name: "desktop_screenshot",
     description: "A screenshot of a paired computer's display. x, y for desktop_click and the like are pixels of this picture (converted for you); its size is said with it.",

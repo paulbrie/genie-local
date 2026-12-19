@@ -788,6 +788,17 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
     whole auth (wrong codes are throttled per X-Real-IP). Unpairing (here, or the
     popup) sets `revoked_at` and drops the socket. A DB error answers 1011, never
     4401: 4401 makes the extension forget its token.
+  · **The protocol** is the hub's, written down in `docs/remote-control-protocol.md` (frames, commands, state, close
+    codes, limits, routes, and how to change it: the hub first, additive, the version rule). Its version: a client
+    sends `proto` in its claim and hello (absent: 1, every client before the field); the hub speaks `PROTO` and serves
+    from `MIN_PROTO` up (`src/lib/browsers/proto-core.mjs`, pure and tested; both 1, so nobody is refused), says both
+    in `paired` and `welcome`, and keeps the client's in `browser_links.info.proto` (no migration). One below the
+    minimum gets `refused` and close **4426**, never 4401: its pairing stays (the hello's info stored, an `outdated`
+    event), and an updated client says hello with the same token; a too-old claim is refused before its code, so the
+    code isn't spent. The page shows each pairing's version and protocol, and "Update Spiridush Desktop" (or the
+    extension) with the downloads on one refused; `browsers_list` says so. Raising `MIN_PROTO` cuts off old installs:
+    the owner's decision. `REMOTE_CONTROL_TEST_MIN_PROTO` raises it on an instance not in production, for tests
+    (`bridge-handshake.test.ts`, on a throwaway Postgres: `BROWSERS_TEST_DATABASE_URL`, migrated).
   · Control: only tabs the person shared from the popup (or "Share every tab"),
     plus tabs Spiridush opened itself. Everything goes through `chrome.debugger`
     (real mouse/key events, Runtime.evaluate, Page.captureScreenshot, raw CDP), so
@@ -810,7 +821,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
     through the background to `/api/browsers/ext/{terminals,screen,talk,key}`, which take the pairing token
     (`Authorization: Bearer`, `src/lib/browsers/ext.ts`) instead of a session: proxy-rules.ts lets that prefix past
     the session and origin checks. The overlay ignores untrusted (page-made) events.
-  · **Computers** (Spiridush Desktop, `desktop/`, see its README): a Tauri app for macOS, Windows and Linux on the same hub.
+  · **Computers** (Spiridush Desktop, its own repo `paulbrie/spiridush-desktop`, on this box
+    `projects/spiridush-desktop`, see its README; `desktop/` here is a frozen copy, not edited, to be removed): a
+    Tauri app for macOS, Windows and Linux on the same hub.
     Its claim says `kind: "desktop"` (`browser_links.kind`), it reports `{t:"state"}` (displays, OS, user, what
     its owner allows, paused), and takes its own commands (screenshot per display, click/type/key/scroll/drag in
     display points, ui_tree, apps/open/focus, clipboard, run, ls/read/write). The Remote Control page shows a desktop
@@ -829,7 +842,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
     `PATCH /api/browsers/[id] {servesOllama}`, the panel's checkbox; with none marked, the only connected computer
     sharing its models), so an agent's curl, the ollama CLI, or an app's ollama client with its default host use
     that computer's models with no key and no configuration (loopback is the box itself). No computer to serve:
-    a 503 saying why. `GET /api/browsers` says the gateway's address (`ollamaGateway`). Builds: `.github/workflows/desktop.yml` (one job per OS: dmg ×2, nsis, AppImage + deb) → the `desktop-latest` pre-release.
+    a 503 saying why. `GET /api/browsers` says the gateway's address (`ollamaGateway`). Builds: the app's own repo
+    (one job per OS: dmg ×2, nsis, AppImage + deb) → its `desktop-latest` pre-release, linked by `DESKTOP_RELEASE`
+    (browsers-panel.tsx). genie-local's own `desktop-latest` (from `.github/workflows/desktop.yml` here) stays,
+    frozen, for servers still on an older admin.
   · `GET /api/browsers/extension` zips `extension/` with `config.js` rewritten to
     the address it was downloaded from; people install it with Load unpacked.
     Editing the extension means a re-download (or a reload of the unpacked folder).
