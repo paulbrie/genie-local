@@ -7,7 +7,7 @@ import { sql, type SQL } from "drizzle-orm";
 
 import type { StoredFile } from "./attach-disk";
 import { claimUploads, insertChiefAttachments } from "./attach-store";
-import { autoCloseDue, CHAT_LIMITS, EVENT_LINE, keptText, liveWorker, standingOf, viaOf, type ChatPending, type CloseFacts, type MessageAuthor, type MessageKind, type MessageVia, type Standing, type ThreadOrigin, type ThreadState, type WorkerState } from "./chat-core";
+import { autoCloseDue, CHAT_LIMITS, EVENT_LINE, keptText, liveWorker, parseRef, standingOf, viaOf, type ChatPending, type CloseFacts, type MessageAuthor, type MessageKind, type MessageVia, type Standing, type ThreadOrigin, type ThreadState, type WorkerState } from "./chat-core";
 import { ChiefNotReady, type Db, type Who } from "./store";
 
 /** Migration 0047 hasn't run: the chat's tables aren't there. A ChiefNotReady, so step 1's catches hold. */
@@ -554,10 +554,14 @@ export async function searchThreads(db: Db, q: string, limit = 30): Promise<Thre
     const words = q.trim().split(/\s+/).filter(Boolean).slice(0, 6);
     if (!words.length) return [];
     const like = (w: string) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    // (also the project's folder name, and its display name when the server knows one)
+    // (also the project's folder name, and its display name when the server knows one; and its number: "T-13", "t13",
+    // "#13" or "13" finds T-13, as the page's threadMatches)
     const where = sql.join(
-      words.map((w) => sql`(t.title ilike ${like(w)} or coalesce(t.summary, '') ilike ${like(w)} or coalesce(t.project, '') ilike ${like(w)}
-        or exists (select 1 from projects p where p.slug = t.project and coalesce(p.name, '') ilike ${like(w)}))`),
+      words.map((w) => {
+        const n = parseRef(w, "T");
+        return sql`(${n !== null ? sql`t.id = ${n} or ` : sql``}t.title ilike ${like(w)} or coalesce(t.summary, '') ilike ${like(w)} or coalesce(t.project, '') ilike ${like(w)}
+        or exists (select 1 from projects p where p.slug = t.project and coalesce(p.name, '') ilike ${like(w)}))`;
+      }),
       sql` and `,
     );
     return facts(db, where, sql`t.changed_at desc`, limit);

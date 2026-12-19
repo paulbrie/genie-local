@@ -12,10 +12,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { DecisionView } from "@/lib/chief/api";
 import type { ChatData, MessageView, ThreadDetail, ThreadSummary, WorkerView } from "@/lib/chief/chat-api";
-import { AUTO_CLOSE_MS, CHAT_LIMITS, elapsed, railGroup, type ProjectChoice, type WorkerState } from "@/lib/chief/chat-core";
+import { AUTO_CLOSE_MS, CHAT_LIMITS, elapsed, railGroup, railLabel, threadMatches, type ProjectChoice, type WorkerState } from "@/lib/chief/chat-core";
 import { isYesNo, optionsOf, YES_VERB } from "@/lib/chief/core";
 import { plainLine } from "@/lib/chief/light-text";
 import { compactAge, liveOn, starredWords, type StarredProject } from "@/lib/chief/tickets-core";
+import { columnsOf, SIDE_MAIN, sideColumn, type ChiefLayout } from "@/lib/chief/layout-core";
 import { foldTimeline, linesInTimeline, TIMELINE_SHOWN, type TimelineItem } from "@/lib/chief/timeline-core";
 import { confirmDialog, promptDialog } from "@/lib/ask";
 import { formatDateTime } from "@/lib/format";
@@ -28,6 +29,7 @@ import { TicketsBlock } from "./chief-extras";
 import { agoText, clock, DeliveryPill, KindChip } from "./decision-card";
 import { LightText } from "./light-text";
 import { MAIN_MIN, PaneHandle, type PaneSpec } from "./pane-resize";
+import { useScrollKeeper } from "./scroll-keep";
 import "./chief.css";
 import "./chief-chat.css";
 
@@ -53,6 +55,8 @@ export type ChatViewProps = {
   onProject: (slug: string | null) => void;
   /** a note in the open thread's header (voice-follow.tsx: "Shown by Claude · voice"), or nothing */
   headNote?: ReactNode;
+  /** where the thread open goes on a wide screen (layout-core.ts): at the right, or in the middle beside the rail */
+  layout: ChiefLayout;
 };
 
 // ─── A stream with its earlier pages ────────────────────────────────────────
@@ -96,26 +100,33 @@ function useSeen(threadId: number | null, lastId: number | null, shown: boolean)
 
 // ─── The view ───────────────────────────────────────────────────────────────
 
-/**
- * The Chief of Staff page's chat: the thread rail (search, New thread, the main chat, the threads grouped Needs you /
- * Working / Done with a dot for what changed since this person looked), the main chat (paged, pointer cards into
- * threads, "Needs you" pinned above the box), and the thread open (where it stands, its decisions, staff, outcomes,
- * its own messages and box). Three panes from 1280 px, two below (the thread in the main chat's place), one on a phone
- * (its Chat and Threads tabs). Anyone signed in writes; only admins answer decisions and close threads (the routes
- * check it too). A message is kept; the chief is told by a fixed line in its terminal, never the words.
- */
 /** A pane's width on screen now (0 when it isn't shown). */
 const widthOf = (g: HTMLElement, sel: string) => (g.querySelector(sel) as HTMLElement | null)?.getBoundingClientRect().width ?? 0;
 
-/** The rail and the thread beside the main chat, resizable on a desktop (pane-resize.tsx), remembered per person. */
-function paneSpecs(who: string): { rail: PaneSpec; thread: PaneSpec } {
+/**
+ * The side column's width now: the thread's at the right, or the main chat's when the thread is in the middle (the
+ * grid's `data-layout`, read when asked, so a handle made before a switch measures the layout of now); 0 when the
+ * main chat and a thread aren't both shown (below xl a thread takes the main chat's place).
+ */
+function sideWidth(g: HTMLElement): number {
+  const main = widthOf(g, ".chf-main");
+  const thread = widthOf(g, ".chf-thread");
+  if (!main || !thread) return 0;
+  return g.dataset.layout === "thread-middle" ? main : thread;
+}
+
+/**
+ * The rail, the thread beside the main chat and the main chat beside a thread in the middle, resizable on a desktop
+ * (pane-resize.tsx), remembered per person. The middle column, whichever it is, keeps MAIN_MIN.
+ */
+function paneSpecs(who: string): { rail: PaneSpec; thread: PaneSpec; side: PaneSpec } {
   return {
     rail: {
       cssVar: "--chf-rail-w",
       storageKey: `admin.chief.rail.${who}`,
       min: 220,
-      // (a thread beside the main chat keeps its width; below xl it takes the main chat's place)
-      max: (g) => Math.min(520, g.getBoundingClientRect().width - MAIN_MIN - (widthOf(g, ".chf-main") > 0 ? widthOf(g, ".chf-thread") : 0)),
+      // (the side column keeps its width; below xl a thread takes the main chat's place)
+      max: (g) => Math.min(520, g.getBoundingClientRect().width - MAIN_MIN - sideWidth(g)),
       edge: "right",
       label: "Resize the threads' list",
     },
@@ -127,9 +138,29 @@ function paneSpecs(who: string): { rail: PaneSpec; thread: PaneSpec } {
       edge: "left",
       label: "Resize the thread",
     },
+    side: {
+      cssVar: "--chf-side-w",
+      storageKey: `admin.chief.side.${who}`,
+      min: SIDE_MAIN.min,
+      max: (g) => Math.min(SIDE_MAIN.max, g.getBoundingClientRect().width - widthOf(g, ".chf-rail") - MAIN_MIN),
+      edge: "left",
+      label: "Resize the main chat",
+    },
   };
 }
 
+/**
+ * The Chief of Staff page's chat: the thread rail (search, New thread, the main chat, the threads grouped Needs you /
+ * Working / Done with a dot for what changed since this person looked), the main chat (paged, pointer cards into
+ * threads, "Needs you" pinned above the box), and the thread open (where it stands, its decisions, staff, outcomes,
+ * its own messages and box). Three panes from 1280 px: rail, main chat, thread; or, "Thread in the middle", rail,
+ * thread, main chat (layout-core.ts); two below (the thread in the main chat's place), one on a phone (its Chat and
+ * Threads tabs). The panes are in the page in the order they're seen, so Tab and a screen reader follow the eye: the
+ * switch moves one pane (React moves its element, nothing is made again) and each pane keeps its scroll
+ * (scroll-keep.ts); opening or closing a thread only adds or takes away its pane, so the main chat is never moved.
+ * Anyone signed in writes; only admins answer decisions and close threads (the routes check it too). A message is
+ * kept; the chief is told by a fixed line in its terminal, never the words.
+ */
 export function ChatView(p: ChatViewProps) {
   const { chat, threadId } = p;
   const thread = chat.thread && chat.thread.id === threadId ? chat.thread : null;
@@ -161,19 +192,36 @@ export function ChatView(p: ChatViewProps) {
     [reload, onThread],
   );
 
+  // The panes in the order they're seen (keyed: a switch of layout moves one rather than making it again; a thread
+  // opened is put in its place, so the main chat never moves for it). The side column has the handle on its left edge.
+  const side = sideColumn(p.layout, !!threadId);
+  const panes = {
+    rail: <Rail key="rail" {...p} handle={!p.mobile && <PaneHandle spec={specs.rail} controls="chf-rail" />} />,
+    main: (
+      <MainChat
+        key="main"
+        {...p}
+        onOpenThread={openThread}
+        onSplit={split}
+        shown={!p.mobile || pane === "main"}
+        handle={!p.mobile && side === "main" ? <PaneHandle spec={specs.side} controls="chf-main" /> : null}
+      />
+    ),
+    thread: threadId ? (
+      <ThreadPanel
+        key="thread"
+        {...p}
+        detail={thread}
+        onOpenThread={openThread}
+        shown={!!thread}
+        handle={!p.mobile && side === "thread" && <PaneHandle key={`t${threadId}`} spec={specs.thread} controls="chf-thread" />}
+      />
+    ) : null,
+  };
+
   return (
-    <div className="chf-chat" data-pane-grid="" data-thread={threadId ? "" : undefined} data-pane={pane}>
-      <Rail {...p} handle={!p.mobile && <PaneHandle spec={specs.rail} controls="chf-rail" />} />
-      <MainChat {...p} onOpenThread={openThread} onSplit={split} shown={!p.mobile || pane === "main"} />
-      {threadId && (
-        <ThreadPanel
-          {...p}
-          detail={thread}
-          onOpenThread={openThread}
-          shown={!!thread}
-          handle={!p.mobile && <PaneHandle key={`t${threadId}`} spec={specs.thread} controls="chf-thread" />}
-        />
-      )}
+    <div className="chf-chat" data-pane-grid="" data-thread={threadId ? "" : undefined} data-pane={pane} data-layout={p.layout}>
+      {columnsOf(p.layout, !!threadId).map((c) => panes[c])}
     </div>
   );
 }
@@ -191,10 +239,11 @@ function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle, pr
   const [found, setFound] = useState<{ q: string; list: ThreadSummary[] } | null>(null);
   const [making, setMaking] = useState(false);
 
-  // Searching: the threads on the rail at once, then the server's answer (closed ones of before too).
+  // Searching: the threads on the rail at once, then the server's answer (closed ones of before too; a number alone,
+  // "7", is asked too: T-7 may be one closed long ago).
   useEffect(() => {
     const words = q.trim();
-    if (words.length < 2) return;
+    if (words.length < 2 && !/^\d$/.test(words)) return;
     let active = true;
     const t = setTimeout(async () => {
       const r = await call(`/api/chief/threads?q=${encodeURIComponent(words)}`, "GET");
@@ -207,9 +256,9 @@ function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle, pr
   }, [q]);
 
   const local = useMemo(() => {
-    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    // (a word may be in the title or in the project's name or folder name; the server's answer does the same, and the summary too)
-    return words.length ? chat.threads.filter((t) => words.every((w) => `${t.title} ${t.projectTag?.label ?? ""} ${t.project ?? ""}`.toLowerCase().includes(w))) : chat.threads;
+    // (a word may be its number, "T-13", "t13", "13", or in the title or the project's name or folder name; the server's
+    // answer does the same, and the summary too)
+    return q.trim() ? chat.threads.filter((t) => threadMatches({ id: t.id, title: t.title, project: t.project, projectLabel: t.projectTag?.label }, q)) : chat.threads;
   }, [q, chat.threads]);
   // (the project filter: its threads only; one without a project shows under All alone)
   const list = (found && found.q === q.trim() ? found.list : local).filter((t) => !project || t.project === project);
@@ -223,7 +272,7 @@ function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle, pr
         <label className="chf-rail-search">
           <Search aria-hidden />
           <span className="sr-only">Search threads</span>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search threads" onKeyDown={(e) => e.key === "Escape" && setQ("")} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search threads or T-n" onKeyDown={(e) => e.key === "Escape" && setQ("")} />
           {q && (
             <button type="button" onClick={() => setQ("")} aria-label="Clear the search">
               <X />
@@ -334,18 +383,30 @@ function ProjectFilter({ starred, value, onChange }: { starred: StarredProject[]
   );
 }
 
+/**
+ * A thread's row: the "new" dot, the title on one line, then its number ("T-13", as it's said aloud and as the chief
+ * writes it; muted, figures of one width, so the numbers line up down the rail), its project's tag and where it stands;
+ * the state pill at the right. Its name to a screen reader starts with the number (railLabel).
+ */
 function RailItem({ t, current, onOpen }: { t: ThreadSummary; current: boolean; onOpen: () => void }) {
   return (
-    <button type="button" className="chf-rail-item" data-current={current ? "" : undefined} data-closed={t.closedAt ? "" : undefined} onClick={onOpen} aria-current={current ? "true" : undefined}>
-      <span className="chf-dot" data-on={t.unread ? "" : undefined} aria-label={t.unread ? "new since you looked" : undefined} />
+    <button
+      type="button"
+      className="chf-rail-item"
+      data-current={current ? "" : undefined}
+      data-closed={t.closedAt ? "" : undefined}
+      onClick={onOpen}
+      aria-current={current ? "true" : undefined}
+      aria-label={railLabel({ id: t.id, title: t.title, view: t.view, badge: t.badge, projectLabel: t.projectTag?.label, line: t.line, unread: t.unread })}
+    >
+      <span className="chf-dot" data-on={t.unread ? "" : undefined} />
       <span className="chf-rail-main">
         <span className="chf-rail-title">{t.title}</span>
-        {(t.projectTag || t.line) && (
-          <span className="chf-rail-sub">
-            {t.projectTag && <ProjectTag tag={t.projectTag} />}
-            {t.line && <span className="chf-rail-line">{t.line}</span>}
-          </span>
-        )}
+        <span className="chf-rail-sub">
+          <span className="chf-rail-id">T-{t.id}</span>
+          {t.projectTag && <ProjectTag tag={t.projectTag} />}
+          {t.line && <span className="chf-rail-line">{t.line}</span>}
+        </span>
       </span>
       <ThreadPill view={t.view} text={t.badge} liveWorkers={t.liveWorkers} />
     </button>
@@ -406,7 +467,7 @@ function NewThread({ onDone, projects }: { onDone: (id: number | null) => void; 
 
 // ─── The main chat ──────────────────────────────────────────────────────────
 
-function MainChat(p: ChatViewProps & { onOpenThread: (id: number) => void; onSplit: (m: MessageView) => void; shown: boolean }) {
+function MainChat(p: ChatViewProps & { onOpenThread: (id: number) => void; onSplit: (m: MessageView) => void; shown: boolean; handle?: ReactNode }) {
   const { chat } = p;
   const s = useStream("main", "main", chat.main.messages, chat.main.hasMore);
   useSeen(null, s.messages.at(-1)?.id ?? null, p.shown && !p.threadId);
@@ -414,7 +475,8 @@ function MainChat(p: ChatViewProps & { onOpenThread: (id: number) => void; onSpl
   const first = !chat.threads.length && !s.messages.length;
 
   return (
-    <section className="chf-main" aria-label="Main chat">
+    <section className="chf-main" id="chf-main" aria-label="Main chat">
+      {p.handle}
       <header className="chf-pane-head">
         <h2 className="chf-pane-title">Main chat</h2>
         <span className="chf-pane-note">Everyone on this server reads and writes here. Each message shows who wrote it.</span>
@@ -428,6 +490,7 @@ function MainChat(p: ChatViewProps & { onOpenThread: (id: number) => void; onSpl
         chiefProblem={p.problem}
         onOpenThread={p.onOpenThread}
         onSplit={p.onSplit}
+        moved={p.layout}
         empty={
           <div className="chf-empty">
             <Wisp size={44} title="" />
@@ -518,6 +581,8 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
   const { detail: t, threadId } = p;
   const s = useStream(`t${threadId}`, String(threadId), t?.messages ?? [], t?.hasMore ?? false);
   useSeen(threadId, s.messages.at(-1)?.id ?? null, p.shown && !!t);
+  // (its scrolling part: what it says first, then its messages)
+  const keep = useScrollKeeper(":scope > :not(.chf-thread-facts, .chf-stream), .chf-thread-facts > *, .chf-stream > *", p.layout);
 
   if (!t) {
     return (
@@ -595,7 +660,7 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
         {p.headNote}
       </header>
 
-      <div className="chf-thread-scroll">
+      <div ref={keep} className="chf-thread-scroll">
         <div className="chf-thread-facts">
           <section className="chf-stands" aria-label="Where it stands">
             <h3 className="chf-h">Where it stands{t.summaryAt ? ` · ${agoText(t.summaryAt)}` : ""}</h3>

@@ -88,6 +88,35 @@ export function parseRef(s: string | undefined | null, prefix: "T" | "M"): numbe
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
+/**
+ * Whether a thread answers a search (the rail's, on the page; the server's `searchThreads` asks the same of its rows, and
+ * of the summary too): every word is its number ("T-13", "t13", "#13", "13") or a piece of its title, its project's
+ * folder name or its display name, case aside.
+ */
+export function threadMatches(t: { id: number; title: string; project?: string | null; projectLabel?: string | null }, q: string): boolean {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = `${t.title} ${t.projectLabel ?? ""} ${t.project ?? ""}`.toLowerCase();
+  return words.every((w) => parseRef(w, "T") === t.id || hay.includes(w));
+}
+
+/**
+ * A rail row's name for a screen reader, its number first as it's said aloud: "T-13, <title>, needs you, 2 decisions
+ * waiting, armata, <its line>, new since you looked".
+ */
+export function railLabel(t: { id: number; title: string; view: ThreadView; badge: string; projectLabel?: string | null; line: string; unread: boolean }): string {
+  const state = THREAD_LABEL[t.view];
+  const n = /^\d+$/.test(t.badge) ? Number(t.badge) : null;
+  const badge =
+    n !== null && t.view === "needs_you"
+      ? `${n} decision${n === 1 ? "" : "s"} waiting`
+      : n !== null && t.view === "working"
+        ? `${n} staff at work`
+        : [state, "you", t.view].includes(t.badge)
+          ? ""
+          : t.badge;
+  return [threadRef(t.id), t.title, state, badge, t.projectLabel ?? "", t.line, t.unread ? "new since you looked" : ""].filter(Boolean).join(", ");
+}
+
 /** Why a thread's title won't do, or null: one line, 3 to 120 characters. */
 export function threadTitleRefusal(title: string): string | null {
   const t = keptText(title);

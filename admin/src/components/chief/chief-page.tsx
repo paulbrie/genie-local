@@ -1,13 +1,14 @@
 "use client";
 
 import { SquareTerminal } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { PageData } from "@/lib/chief/api";
 import type { ChatData } from "@/lib/chief/chat-api";
 import { steadyList } from "@/lib/chief/chat-core";
 import { PROJECT_RE } from "@/lib/chief/core";
+import { layoutKey, parseLayout, pickLayout, type ChiefLayout } from "@/lib/chief/layout-core";
 import { BASE_PATH } from "@/lib/config";
 import { useIsMobile } from "@/lib/use-is-mobile";
 import { CHIEF_WAITING_EVENT } from "@/lib/use-nav-badges";
@@ -17,6 +18,7 @@ import { ChatView } from "./chat-view";
 import { ChatBar, TeamButton, TeamPanel, useTeam } from "./chief-extras";
 import { DecisionsView } from "./decisions-view";
 import { useVoiceFollow } from "./voice-follow";
+import { LayoutSwitch } from "./layout-switch";
 import "./chief.css";
 import "./chief-chat.css";
 
@@ -42,13 +44,23 @@ function chiefPill(c: ReadyPage["chief"]): { tone: string; text: string } {
   return { tone: "need", text: "not running Claude" };
 }
 
-/** What the address says: ?tab=decide|threads, ?thread=<n>, ?d=<n> (a decision's card), ?project=<folder name> (the rail's filter). */
-function fromAddress(): { tab: Tab | null; thread: number | null; d: number | null; project: string | null } {
+/**
+ * What the address says: ?tab=decide|threads, ?thread=<n>, ?d=<n> (a decision's card), ?project=<folder name> (the
+ * rail's filter), ?layout=thread-middle|chat-middle (the columns: a link that sets them, remembered, then left out of the
+ * address).
+ */
+function fromAddress(): { tab: Tab | null; thread: number | null; d: number | null; project: string | null; layout: ChiefLayout | null } {
   const q = new URLSearchParams(window.location.search);
   const n = (k: string) => (/^\d{1,9}$/.test(q.get(k) ?? "") ? Number(q.get(k)) : null);
   const tab = q.get("tab");
   const project = q.get("project") ?? "";
-  return { tab: tab === "decide" || tab === "threads" || tab === "chat" ? tab : null, thread: n("thread"), d: n("d"), project: PROJECT_RE.test(project) ? project : null };
+  return {
+    tab: tab === "decide" || tab === "threads" || tab === "chat" ? tab : null,
+    thread: n("thread"),
+    d: n("d"),
+    project: PROJECT_RE.test(project) ? project : null,
+    layout: parseLayout(q.get("layout")),
+  };
 }
 
 /**
@@ -73,12 +85,22 @@ export function ChiefPage() {
   const [chat, setChat] = useState<ChatData | null>(null);
   const [error, setError] = useState<string | null>(null);
   // what the address says at first (the page's first render is "Reading…" either way, so the server's null matches)
-  const [first] = useState(() => (typeof window === "undefined" ? { tab: null, thread: null, d: null, project: null } : fromAddress()));
+  const [first] = useState(() => (typeof window === "undefined" ? { tab: null, thread: null, d: null, project: null, layout: null } : fromAddress()));
   const [tab, setTab] = useState<Tab | null>(first.d ? "decide" : first.tab);
   const [threadId, setThreadId] = useState<number | null>(first.thread);
   const [card, setCard] = useState<number | null>(first.d);
   // the rail's project filter (its threads and the tickets block; never the main chat)
   const [project, setProject] = useState<string | null>(first.project);
+  // the columns on a wide screen: the address's or a click's choice (kept for this person in this browser), else the
+  // one kept, else today's (layout-core.ts). Read when the person is known, which is when the chat is first drawn: no
+  // other layout is ever painted before it.
+  const [layoutPicked, setLayoutPicked] = useState<ChiefLayout | null>(first.layout);
+  const who = chat?.me.name ?? page?.me.name ?? null;
+  const layoutKept = useMemo(() => (who && typeof window !== "undefined" ? localStorage.getItem(layoutKey(who)) : null), [who]);
+  const layout = pickLayout(layoutPicked, layoutKept);
+  useEffect(() => {
+    if (who && layoutPicked) localStorage.setItem(layoutKey(who), layoutPicked);
+  }, [who, layoutPicked]);
   const mobile = useIsMobile("(max-width: 1023px)");
   // (three panes from 1280 px: the main chat stays beside a thread)
   const wide = useIsMobile("(min-width: 1280px)");
@@ -209,6 +231,7 @@ export function ChiefPage() {
           ))}
         </div>
         <span className="chf-head-actions">
+          {current !== "decide" && <LayoutSwitch value={layout} onChange={setLayoutPicked} />}
           <Button size="sm" variant="outline" disabled={!chiefName} onClick={() => chiefName && openTerminal(chiefName)} title={chiefName ? `Open "${chiefName}" in the terminal dock` : "No Chief of Staff terminal"}>
             <SquareTerminal /> <span className="chf-hide-phone">Open terminal</span>
           </Button>
@@ -265,6 +288,7 @@ export function ChiefPage() {
           project={project}
           onProject={setProject}
           headNote={voice.headNote}
+          layout={layout}
         />
       ) : null}
       <ChatBar

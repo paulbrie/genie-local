@@ -1345,8 +1345,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   kept as an alias), `thread close T-n [--why …]`, `thread list [--all]`, `thread show T-n` (both print the project),
   `thread project T-n <slug|none>` (set or clear the project afterwards; the folder-name rule `--project` has,
   `PROJECT_RE`); each says what to do next. **A thread's project is a tag** (`chief_threads.project`, no migration):
-  the rail's row has it as a small quiet chip at the start of the second line (`.chf-ptag`, 45% of the row at most,
-  truncated, so the state pill is never pushed out; the shared tooltip has the whole name and the folder name), the
+  the rail's row has it as a small quiet chip on the second line, after the thread's number (`.chf-ptag`, 45% of the
+  row at most, truncated, so the state pill is never pushed out; the shared tooltip has the whole name and the folder
+  name), the
   open thread's header has it too, a link to `/projects/<slug>` when the server has a project of that slug and plain
   text otherwise, and so do pointer cards. `projectTag` (pure, in `chat-core.ts`) gives the display name of a known
   project (its folder name when it has none), else the stored text neutralised (controls, hidden and bidi characters
@@ -1529,6 +1530,16 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `steadyChat` in `chief-page.tsx`), and `MessageItem` is memoised, so the stream and its scroll stay put. The API's
   `refThread` adds `stands`, `waiting`, `running`, `activeAt` and `projectTag` (an older page ignores them; an older
   server's card draws without them), `ThreadFacts` `runningWorkers` (counted in the same query).
+- **A thread's number in the rail** (the owner, 2026-12-19, dictated: show each thread's identifier in the list): every
+  thread row's second line starts with "T-13" (`.chf-rail-id`, as the tickets block's `#n`: 11 px, mono, tabular
+  figures, muted, never shrunk), then the project's chip and the line; the title keeps the whole first line and still
+  truncates, the state pill, the ring and the blue "new" dot keep their size and place (checked at 220, 264 and 520 px).
+  The row's accessible name starts with it (`railLabel` in `chat-core.ts`, pure and tested: "T-13, <title>, needs you,
+  2 decisions waiting, armata, <line>, new since you looked"). The search finds a thread by its number however it's
+  written, "T-13", "t13", "#13" or "13", alone or with other words (`threadMatches` on the page, tested; `searchThreads`
+  on the server: a word that reads as a thread's number, `parseRef`, matches its id or the text as before; a single
+  digit is asked of the server too). Pointer cards show the number between the pill and the title (`.chf-pc-id`,
+  `aria-hidden`: their name already says "Open thread T-n").
 - **Starred projects in the rail, and a project filter** (`ProjectFilter` in `chat-view.tsx`; `starredActivity`,
   `liveOn`, `starredWords` in `tickets-core.ts`, tested; `starredLive` in `tickets.ts`): under the main chat, the
   viewer's own starred projects (`project_stars`, not archived), by name, each a chip with its open threads' count and a
@@ -1693,7 +1704,34 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   pointer), so nothing re-renders; kept per person in this browser (`admin.chief.rail.<name>`,
   `admin.chief.thread.<name>`) and put back in a layout effect, before the first paint of the chat (the chat is drawn
   in the browser once its data came, so there is no flash). The handle finds its grid from its own element (a
-  parent's ref isn't attached yet when a child's first layout effect runs). Not on a phone.
+  parent's ref isn't attached yet when a child's first layout effect runs). Not on a phone. With the thread in the
+  middle (below), the main chat at the right has the handle on its left edge instead of the thread (320 to 960 px, 400
+  by default, the thread keeping 360; `--chf-side-w`, kept as `admin.chief.side.<name>`), and the rail's maximum
+  counts whichever column is at the right.
+- **Two layouts of the chat** (the owner, 2026-12-19: "Thread in the middle" beside today's; `layout-core.ts` pure and
+  tested, `layout-switch.tsx`, `scroll-keep.ts`): a quiet two-button switch in the page's header, before Open terminal
+  (`role="group"` "Columns", each button `aria-pressed` and named "Main chat in the middle" / "Thread in the middle",
+  a glyph of the columns, the shared tooltip saying what each does; from 1280 px only, as three columns are, and not on
+  the Decisions tab). **Main chat in the middle** is today's and the default: rail | main chat | thread. **Thread in
+  the middle**: rail | the open thread, taking the width | the main chat as a side column (400 px, its handle above).
+  Kept per person in this browser (`admin.chief.layout.<name>`) and read before the chat is first drawn, so no flash;
+  `?layout=thread-middle|chat-middle` sets it and keeps it, then leaves the address. No thread open, the main chat is
+  in the middle either way: no empty column. Below 1280 px nothing changes in either: the thread in the main chat's
+  place from 1024, the tabs on a phone. The selected rail row reads as joined to the column beside the rail: in this
+  layout the rail's right border is a line drawn under its rows (`::after`), the current row has the page's background
+  and a 2 px primary bar at its left and covers that line, and a scrollbar that takes room (a mouse's) sits at the
+  rail's left (`direction: rtl` on the scrolling list only). **The panes are reordered in the page, not by CSS
+  `order`**, so Tab and a screen reader go in the order on screen (rail, thread, main chat, then the chat bar; landmarks
+  "Threads", "Thread T-n", "Main chat"): opening or leaving a thread only adds or removes the thread's pane, so the main
+  chat is never remade (its scroll, the stream, nothing reloaded); switching layouts moves one pane, which a browser
+  scrolls to its top, so each scrolling pane notes its place as it scrolls and puts it back after a move or a change of
+  size (`useScrollKeeper`: at the end stays at the end, else the first message or section in sight stays where it
+  was; a scroll the browser makes itself during the change isn't noted). **The chat bar** is outside the columns, at
+  the page's foot under all three, the same element in both layouts: its draft, dictation and an upload under way
+  carry through a switch and a thread opened or left. It writes to the thread open (in the middle in the new layout,
+  at the right in today's), else to the main chat, as before ("to:" says which). From 1280 to about 1500 px the thread
+  takes priority: the main chat starts at 400 px and gives way down to 320, the thread keeping at least 360 (a 1300 px
+  window with the sidebar folded: rail 264, thread 580, main chat 400).
 - Data: migration 0048 (additive): `chief_attachments` (public id, message (set null when it goes), position, origin
   chief or user, who sent it and whether an admin, label, kind, type, extension, size, SHA-256, width, height,
   duration, state uploading/ready/removed and why, the parts received); not declared in schema.ts. A build live before

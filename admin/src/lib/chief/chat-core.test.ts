@@ -13,10 +13,12 @@ import {
   projectTag,
   parseRef,
   railGroup,
+  railLabel,
   staffWords,
   standingOf,
   steadyList,
   threadBadge,
+  threadMatches,
   threadTitleRefusal,
   threadView,
   waitingWords,
@@ -237,5 +239,37 @@ describe("chief chat: a thread's card", () => {
     assert.deepEqual([grew[0] === a, grew[1] === b, grew.length], [true, true, 3]);
     const fresh = [structuredClone(a)];
     assert.equal(steadyList(null, fresh), fresh);
+  });
+});
+
+describe("chief chat: a thread's number in the rail", () => {
+  const t = { id: 13, title: "An Armata battle worker on t1", project: "armata", projectLabel: "Armata" };
+
+  it("the rail's search finds a thread by its number, however it's written", () => {
+    for (const q of ["T-13", "t13", "t-13", "#13", "13", " T-13 ", "T13"]) assert.ok(threadMatches(t, q), q);
+    for (const q of ["T-1", "T-130", "131", "M-13"]) assert.ok(!threadMatches(t, q), q);
+  });
+
+  it("and by its words, every word holding: the number and a title word, the project's folder or display name", () => {
+    assert.ok(threadMatches(t, "battle"));
+    assert.ok(threadMatches(t, "T-13 armata"));
+    assert.ok(threadMatches(t, "13 BATTLE worker"));
+    assert.ok(!threadMatches(t, "T-13 zebra"));
+    assert.ok(!threadMatches(t, "T-12 battle"));
+    assert.ok(threadMatches({ ...t, title: "Release 13 of the map editor" }, "13"), "a number in the title still matches");
+    assert.ok(threadMatches(t, ""), "no words: every thread");
+    assert.ok(threadMatches({ id: 4, title: "No project" }, "t4"));
+  });
+
+  it("names a row for a screen reader with its number first", () => {
+    assert.equal(
+      railLabel({ id: 13, title: "An Armata battle worker", view: "needs_you", badge: "you", projectLabel: "armata", line: "Contract agreed", unread: true }),
+      "T-13, An Armata battle worker, needs you, armata, Contract agreed, new since you looked",
+    );
+    assert.equal(railLabel({ id: 4, title: "Map editor", view: "needs_you", badge: "2", line: "", unread: false }), "T-4, Map editor, needs you, 2 decisions waiting");
+    assert.equal(railLabel({ id: 5, title: "Deploy", view: "working", badge: "14 min", projectLabel: null, line: "Building", unread: false }), "T-5, Deploy, working, 14 min, Building");
+    assert.equal(railLabel({ id: 6, title: "Deploy", view: "working", badge: "2", line: "", unread: false }), "T-6, Deploy, working, 2 staff at work");
+    assert.equal(railLabel({ id: 7, title: "Push", view: "done", badge: "pushed", line: "", unread: false }), "T-7, Push, done, pushed");
+    assert.equal(railLabel({ id: 8, title: "Old", view: "closed", badge: "closed", line: "", unread: false }), "T-8, Old, closed");
   });
 });

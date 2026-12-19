@@ -1,16 +1,16 @@
 "use client";
 
 // A pane's edge that resizes it, for the Chief of Staff page's chat on a desktop (the threads' rail, the thread beside
-// the main chat): drag it (pointer capture; no text selected meanwhile), arrows by 16 px, Home and End to the bounds,
+// the main chat, or the main chat beside the thread in the middle): drag it (pointer capture; no text selected meanwhile), arrows by 16 px, Home and End to the bounds,
 // a double click back to the default. The width is a CSS variable on the chat's grid, set as the pointer moves, so
 // nothing re-renders while dragging; remembered per person in this browser and put back before the first paint (the
-// chat is drawn in the browser only, once its data came). The bounds follow the window: the main chat keeps room.
+// chat is drawn in the browser only, once its data came). The bounds follow the window: the middle column keeps room.
 // The admin had no resizable pane to reuse (the terminal dock's windows use CSS `resize`); chief-chat.css draws it.
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 export const PANE_STEP = 16;
-/** what the main chat keeps when panes beside it grow */
+/** what the middle column (the main chat, or the thread in the middle) keeps when the panes beside it grow */
 export const MAIN_MIN = 360;
 
 export type PaneSpec = {

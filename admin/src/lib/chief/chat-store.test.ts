@@ -258,6 +258,15 @@ describe("chief chat's database", { skip: !URL && "no CHIEF_CHAT_TEST_DATABASE_U
     await q("delete from projects where slug like 'chat-test-p%'");
   });
 
+  it("a thread found by its number: T-13, t13, #13 or 13, alone or with other words", async () => {
+    const t = await openThread(db, { title: "Numbered search thing", origin: "chief" });
+    const id = t.thread.id;
+    for (const w of [`T-${id}`, `t${id}`, `#${id}`, `${id}`, ` t-${id} `]) assert.ok((await searchThreads(db, w)).some((x) => x.id === id), w);
+    assert.deepEqual((await searchThreads(db, `T-${id} numbered`)).map((x) => x.id), [id], "with a title word");
+    assert.deepEqual((await searchThreads(db, `T-${id} zzzz-nothing`)).map((x) => x.id), [], "every word holds");
+    assert.ok(!(await searchThreads(db, `T-${id + 100000}`)).some((x) => x.id === id), "another number");
+  });
+
   it("the rail: open threads and those closed lately, search by title, who looked when", async () => {
     const a = await openThread(db, { title: "Invite links expire", origin: "chief" });
     const b = await openThread(db, { title: "Admin blinks on resize", origin: "chief", summary: "the canvas renderer" });

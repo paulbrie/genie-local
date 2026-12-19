@@ -14,6 +14,7 @@ import { formatDateTime } from "@/lib/format";
 import { Attachments, useLightbox } from "./attachments";
 import { agoText, clock } from "./decision-card";
 import { LightText } from "./light-text";
+import { useScrollKeeper } from "./scroll-keep";
 import "./chief-chat.css";
 
 const VIEW_TONE: Record<ThreadView, string> = { needs_you: "need", working: "work", done: "done", closed: "idle" };
@@ -120,7 +121,9 @@ export function cardLabel(t: CardIn): string {
  * a card whose thread changed re-renders; the stream's scroll stays): the state pill (the ring when at work), the title,
  * the project's tag, "where it stands" on one line (the whole of it in the shared tooltip), the staff at work, the
  * decisions waiting (in the needs-you colour) and how long since it last changed ("no staff at work" only on a thread
- * working with nobody live: why its pill has no ring). Three lines whatever it says, so a change never moves the stream. One button (one click, the keyboard's), one name: the sentence (cardLabel).
+ * working with nobody live: why its pill has no ring). Its number ("T-13") before the title, as in the rail. Three
+ * lines whatever it says, so a change never moves the stream. One button (one click, the keyboard's), one name: the
+ * sentence (cardLabel).
  */
 export function PointerCard({ t, at, onOpen }: { t: CardIn; at: string; onOpen: (id: number) => void }) {
   const waiting = waitingWords(t.waiting ?? 0);
@@ -130,6 +133,9 @@ export function PointerCard({ t, at, onOpen }: { t: CardIn; at: string; onOpen: 
       <TooltipTrigger render={<button type="button" className="chf-pointer" onClick={() => onOpen(t.id)} aria-label={cardLabel(t)} />}>
         <span className="chf-pc-top">
           <ThreadPill view={t.view} liveWorkers={t.liveWorkers} />
+          <span className="chf-pc-id" aria-hidden>
+            T-{t.id}
+          </span>
           <strong className="chf-pc-title">{t.title}</strong>
           <ChevronRight className="chf-pointer-go" aria-hidden />
         </span>
@@ -304,18 +310,22 @@ type ListProps = {
   /** a key of the stream: a new one scrolls to its end */
   stream: string;
   label: string;
+  /** changes when the page moves the pane among its columns (the layout): its scroll is put back (scroll-keep.ts) */
+  moved?: unknown;
 };
 
 /**
  * A stream of messages, oldest first, an "Earlier messages" button while there are more. Kept at its end while the
- * end is in sight (or after one's own message); left where it is while reading further up.
+ * end is in sight (or after one's own message); left where it is while reading further up, and where it was when its
+ * pane changes width or is moved to another column (useScrollKeeper, when it is the pane's scrolling part).
  */
-export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenThread, onSplit, empty, stream, label }: ListProps) {
+export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenThread, onSplit, empty, stream, label, moved }: ListProps) {
   const endRef = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const shownStream = useRef<string | null>(null);
   const lastId = useRef<number | null>(null);
   const [older, setOlder] = useState(false);
+  const keep = useScrollKeeper(":scope > *", moved);
 
   useEffect(() => {
     const el = endRef.current;
@@ -338,7 +348,7 @@ export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenTh
   }, [stream, last]);
 
   return (
-    <div className="chf-stream" role="log" aria-label={label} aria-live="polite">
+    <div ref={keep} className="chf-stream" role="log" aria-label={label} aria-live="polite">
       {hasMore && (
         <Button
           size="sm"
