@@ -2,7 +2,8 @@
 // same object as structured content and as a JSON text block (MCP's tools page: a tool returning structured content
 // SHOULD also return it serialised). `spoken` comes from spoken-core's templates and passes `spokenRefusal`; `details`
 // are fixed fields for a screen. Pure. Step 1: three read-only tools; step 2: read_thread, reply_thread and create_task
-// (threads.ts does their reading and writing). See AGENTS.md "The Claude connector".
+// (threads.ts does their reading and writing); then show_thread (the owner's page follows: the voice focus). See AGENTS.md "The
+// Claude connector".
 
 import {
   factorySpoken,
@@ -10,6 +11,7 @@ import {
   projectsSpoken,
   recentTasksSpoken,
   replySpoken,
+  showSpoken,
   speakableName,
   SPOKEN_ERRORS,
   spokenRefusal,
@@ -26,7 +28,7 @@ import { AWAITING_RULE, type TaskState } from "./threads-core";
 export type NeedsInput = { question: string; choices: string[] };
 export type ToolOutput = { spoken: string; details?: Record<string, unknown>; needs_input?: NeedsInput };
 
-export type ToolName = "list_projects" | "get_factory_status" | "list_recent_tasks" | "read_thread" | "reply_thread" | "create_task";
+export type ToolName = "list_projects" | "get_factory_status" | "list_recent_tasks" | "read_thread" | "reply_thread" | "create_task" | "show_thread";
 
 /** What each tool says of itself in tools/list. Read-only, closed world: Claude may allow them once and for all. */
 export const TOOL_META: Record<ToolName, { title: string; description: string }> = {
@@ -48,12 +50,17 @@ export const TOOL_META: Record<ToolName, { title: string; description: string }>
   read_thread: {
     title: "Lire un fil",
     description:
-      "Read a thread with the factory's Chief of Staff, or the main chat: its latest messages (10 by default, `limit` up to 30) with who wrote each (the chief, the owner, or another person, members marked), what the thread is, where it stands, the decisions waiting in it (number and title only) and `awaitingOwner`, whether it waits for the owner's answer (the rule is in `details.awaitingRule`). Use it when the owner asks what a thread says or whether something waits for them; get_factory_status gives the threads' ids. `thread`: T-12, 12, t12, or main. Decisions can't be answered through this connector: they are answered on the Chief of Staff page. Returns `spoken` (French, to read aloud as it is) and `details`.",
+      "Read a thread with the factory's Chief of Staff, or the main chat: its latest messages (10 by default, `limit` up to 30) with who wrote each (the chief, the owner, or another person, members marked), what the thread is, where it stands, the decisions waiting in it (number and title only) and `awaitingOwner`, whether it waits for the owner's answer (the rule is in `details.awaitingRule`). Use it when the owner asks what a thread says or whether something waits for them; get_factory_status gives the threads' ids. It also shows the thread on the owner's Chief of Staff page (as show_thread does: don't call both; `details.shownOnPage`). `thread`: T-12, 12, t12, or main. Decisions can't be answered through this connector: they are answered on the Chief of Staff page. Returns `spoken` (French, to read aloud as it is) and `details`.",
   },
   reply_thread: {
     title: "Répondre dans un fil",
     description:
       "Post the owner's reply in a thread with the Chief of Staff (or the main chat), as the owner: it is kept as their message, marked as sent through Claude, and the chief is told a message waits; nothing else runs. Use it when the owner dictates an answer to a thread; when it isn't clear which thread or what to say, confirm aloud with the owner before calling. It never answers a decision (push, deploy, mail, key, deletion, setting, spending): those are answered on the Chief of Staff page only. `text`: the owner's words, up to 4,000 characters. Returns `spoken` (French, to read aloud as it is) and `details`.",
+  },
+  show_thread: {
+    title: "Afficher un fil",
+    description:
+      "Show a thread with the Chief of Staff (or the main chat) on the owner's Chief of Staff page, so they see it on their screen while you talk: the page opens it within a few seconds if it is open and they aren't typing there (else it offers a Show button). It changes nothing kept, only what the owner's own page shows, for 10 minutes. Use it when the owner asks to see, open, select or show a thread (\"Montre-moi le fil 12\", \"Ouvre le fil sur l'Armata\": find its id with get_factory_status first). read_thread, reply_thread and create_task already show the thread they act on: don't call show_thread as well. `thread`: T-12, 12, t12, or main. Returns `spoken` (French, to read aloud as it is) and `details` (`pageOpen`: whether a page of the owner's is open, as far as the server can tell).",
   },
   create_task: {
     title: "Créer une tâche",
@@ -163,6 +170,8 @@ export type ThreadRead = {
   last: ThreadSpokenFacts["last"];
   link: string | null;
   now: Date;
+  /** (the voice focus) the thread was shown on the owner's page, as far as the server can tell (a page of theirs is open) */
+  shownOnPage?: boolean;
 };
 
 export function readThreadOutput(r: ThreadRead): WriteOutput {
@@ -185,6 +194,8 @@ export function readThreadOutput(r: ThreadRead): WriteOutput {
       messages: r.messages,
       more: r.more,
       ...(r.link ? { link: r.link } : {}),
+      // (the voice focus, additive)
+      shownOnPage: r.shownOnPage === true,
     },
   };
 }
@@ -195,13 +206,24 @@ export const TOLD_NOTE = "Kept as the owner's message, marked as sent through th
 /** A write tool's answer: the tool's output, and the spoken answer the audit keeps (without the words posted). */
 export type WriteOutput = ToolOutput & { auditSpoken?: string };
 
-export function replyOutput(r: { ref: string | null; message: { id: number; at: Date }; repeated: boolean; reopened: boolean; text: string; chief: ChiefState; link: string | null }): WriteOutput {
+export function replyOutput(r: { ref: string | null; message: { id: number; at: Date }; repeated: boolean; reopened: boolean; text: string; chief: ChiefState; link: string | null; shownOnPage?: boolean }): WriteOutput {
   const said = replySpoken({ ref: r.ref, text: r.text, reopened: r.reopened, chief: r.chief });
   const plain = `C'est posté${r.ref ? ` dans le fil ${r.ref}` : " dans le chat principal"}.`;
   return {
     spoken: checked(said.spoken, plain),
     auditSpoken: checked(said.audit, plain),
-    details: { thread: r.ref ?? "main", message: `M-${r.message.id}`, at: r.message.at.toISOString(), repeated: r.repeated, reopened: r.reopened, via: "claude_connector", told: TOLD_NOTE, decisionsNote: DECISIONS_NOTE, ...(r.link ? { link: r.link } : {}) },
+    details: {
+      thread: r.ref ?? "main",
+      message: `M-${r.message.id}`,
+      at: r.message.at.toISOString(),
+      repeated: r.repeated,
+      reopened: r.reopened,
+      via: "claude_connector",
+      told: TOLD_NOTE,
+      decisionsNote: DECISIONS_NOTE,
+      ...(r.link ? { link: r.link } : {}),
+      ...(r.shownOnPage !== undefined ? { shownOnPage: r.shownOnPage } : {}),
+    },
   };
 }
 
@@ -209,12 +231,22 @@ export function replyOutput(r: { ref: string | null; message: { id: number; at: 
 export const TASK_NOTE =
   "A task is a thread with the Chief of Staff: it starts nothing by itself (no agent, no ticket, no command). The Chief of Staff decides how to carry it out; anything needing the owner's approval comes back as a decision on the Chief of Staff page.";
 
-export function createTaskOutput(t: { ref: string; title: string; project: { slug: string; name: string }; repeated: boolean; chief: ChiefState; link: string | null }): WriteOutput {
+export function createTaskOutput(t: { ref: string; title: string; project: { slug: string; name: string }; repeated: boolean; chief: ChiefState; link: string | null; shownOnPage?: boolean }): WriteOutput {
   const spoken = checked(taskSpoken({ ref: t.ref, project: t.project.name, chief: t.chief }), `C'est noté : j'ai ouvert le fil ${t.ref}.`);
   return {
     spoken,
     auditSpoken: spoken,
-    details: { thread: t.ref, title: t.title, project: t.project, repeated: t.repeated, via: "claude_connector", note: TASK_NOTE, told: TOLD_NOTE, ...(t.link ? { link: t.link } : {}) },
+    details: {
+      thread: t.ref,
+      title: t.title,
+      project: t.project,
+      repeated: t.repeated,
+      via: "claude_connector",
+      note: TASK_NOTE,
+      told: TOLD_NOTE,
+      ...(t.link ? { link: t.link } : {}),
+      ...(t.shownOnPage !== undefined ? { shownOnPage: t.shownOnPage } : {}),
+    },
   };
 }
 
@@ -228,6 +260,41 @@ export function projectChoiceOutput(kind: "many" | "none", asked: string, candid
     auditSpoken: spoken,
     details: { opened: false, project: asked, matches: kind === "many" ? "several" : "none", candidates: candidates.slice(0, 50).map((p) => ({ slug: p.slug, name: p.name?.trim() || p.slug })) },
     ...(kind === "many" && candidates.length <= 3 ? { needs_input: { question: "Pour quel projet ?", choices } } : {}),
+  };
+}
+
+// ─── The voice focus: the owner's page follows ───────────────────────────────
+
+/** What `details.note` says of show_thread and the focus the other thread tools set. */
+export const SHOW_NOTE =
+  "The owner's Chief of Staff page (when open, seen, and the owner isn't typing there) opens this thread within a few seconds, as a click would, with a small note saying Claude showed it; otherwise it offers a Show button for 30 s. The focus holds 10 minutes; the page acts on it only in its first minute. Nothing is kept or changed but what the owner's own page shows; the owner can turn the following off on the page.";
+
+/** show_thread: what is shown, where, and whether a page of the owner's is open. */
+export function showOutput(s: {
+  ref: string | null;
+  title: string | null;
+  shortTitle: string | null;
+  view: TaskState | null;
+  pageOpen: boolean;
+  pageSeenAt: Date | null;
+  focus: { id: string; at: Date; expiresAt: Date };
+  link: string | null;
+}): WriteOutput {
+  const spoken = checked(showSpoken({ ref: s.ref, title: s.title, pageOpen: s.pageOpen }), s.ref ? `Le fil ${s.ref} est affiché.` : "Le chat principal est affiché.");
+  return {
+    spoken,
+    auditSpoken: spoken,
+    details: {
+      thread: s.ref ?? "main",
+      title: s.title,
+      shortTitle: s.shortTitle,
+      state: s.view,
+      pageOpen: s.pageOpen,
+      pageSeenAt: s.pageSeenAt ? s.pageSeenAt.toISOString() : null,
+      focus: { id: s.focus.id, at: s.focus.at.toISOString(), expiresAt: s.focus.expiresAt.toISOString() },
+      note: SHOW_NOTE,
+      ...(s.link ? { link: s.link } : {}),
+    },
   };
 }
 

@@ -10,6 +10,7 @@ import { CHAT_LIMITS } from "./chat-core";
 import { ChatNotReady, type ChatMessage, type OpenThreadInput, type ThreadFacts, type Writer } from "./chat-store";
 import type { TeamSource, ThreadWorkerIn } from "./team-core";
 import type { StarredTickets } from "./tickets";
+import { focusForSubject, VoiceFocusStore } from "../mcp/voice-focus";
 
 const T0 = new Date("2026-12-18T17:00:00Z");
 
@@ -452,6 +453,26 @@ describe("chief chat api: what the page gets", () => {
   it("finds threads by their titles", async () => {
     const r = await out(await api().search(req("/api/chief/threads?q=invite")));
     assert.deepEqual((r.json.threads as { id: number }[]).map((t) => t.id), [1]);
+  });
+
+  it("the Claude connector's voice focus, additive: the owner's own session only; each read noted, in memory", async () => {
+    // the connector's store on the test's clock, its owner Paul (src/lib/mcp/voice.ts does the same with the app's)
+    const focus = new VoiceFocusStore(() => T0.getTime());
+    const voice = { poll: (subject: string) => focus.polled(subject), focus: async (subject: string) => focusForSubject(focus, subject, "paul@example.com") };
+    const withVoice = () => chatApi({ store, who: async () => viewer, chief: async () => ({ name: "Chief of Staff", status: "claude-working" }), team: async () => team, now: () => T0, voice });
+    const read = async () => (await (await withVoice().page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.equal((await read()).voiceFocus, null, "the owner, nothing shown now");
+    assert.equal(focus.lastPoll(PAUL.subject), T0.getTime());
+    const f = focus.show("paul@example.com", 2).focus;
+    assert.deepEqual((await read()).voiceFocus, { thread: "T-2", id: f.id, at: T0.toISOString() });
+    viewer = IOANA;
+    assert.ok(!("voiceFocus" in (await read())), "another person: not even the key");
+    viewer = { subject: "admin", userId: null, name: "admin (shared login)", admin: true };
+    assert.ok(!("voiceFocus" in (await read())), "the shared password login: never");
+    assert.equal(focus.lastPoll("admin"), T0.getTime());
+    // an admin without the connector wired: as before
+    viewer = PAUL;
+    assert.ok(!("voiceFocus" in ((await (await api().page(req("/api/chief/chat"))).json()) as object)));
   });
 });
 

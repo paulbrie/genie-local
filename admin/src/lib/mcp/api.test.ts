@@ -11,6 +11,7 @@ import type { AuditRow, AuthRequest, McpClient } from "./store";
 import { awaitingOwner, shortTitle } from "./threads-core";
 import type { ConnectorChat } from "./threads";
 import { voiceTaskLine, type VoiceTask } from "./tools-core";
+import { focusForSubject, VoiceFocusStore } from "./voice-focus";
 
 // The connector's handlers on a store in memory and the real SDK: OAuth from /authorize to the token endpoint, the
 // owner rule, rotation and reuse, the bearer check, the address allow-list, limits, and the tools in both eras; step
@@ -262,6 +263,8 @@ function setup(over: { env?: McpEnv; viewer?: ConsentViewer | null; failProjects
   const logs: string[] = [];
   let viewer: ConsentViewer | null = over.viewer === undefined ? { subject: `user:${OWNER}`, admin: true } : over.viewer;
   const chat = new ChatMemory(() => store.now);
+  // (the owner's voice focus, on the test's clock: what the Chief of Staff page reads)
+  const voice = new VoiceFocusStore(() => store.now);
   const api = mcpApi({
     store,
     reads: {
@@ -289,6 +292,7 @@ function setup(over: { env?: McpEnv; viewer?: ConsentViewer | null; failProjects
       },
     },
     ...(over.noChat ? {} : { chat }),
+    voice,
     limiters: { calls: new RateLimiter(), badBearer: new RateLimiter(), token: new RateLimiter(), authorize: new RateLimiter() },
     basePath: "/admin",
     env: over.env ?? { MCP_ON_DEV: "1", MCP_PUBLIC_ORIGIN: ORIGIN },
@@ -296,7 +300,7 @@ function setup(over: { env?: McpEnv; viewer?: ConsentViewer | null; failProjects
     now: () => new Date(store.now),
     log: (l) => logs.push(l),
   });
-  return { api, store, client, logs, chat, setViewer: (v: ConsentViewer | null) => (viewer = v) };
+  return { api, store, client, logs, chat, voice, setViewer: (v: ConsentViewer | null) => (viewer = v) };
 }
 
 type Setup = ReturnType<typeof setup>;
@@ -681,7 +685,7 @@ describe("the MCP endpoint", () => {
     assert.equal((await s.api.mcp(mcpCall("mcp_at_aaaaaaaaaaaa_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", {}))).status, 429);
   });
 
-  it("the 2026-07-28 revision: the six tools listed, the reads read-only, with their output schemas", async () => {
+  it("the 2026-07-28 revision: the seven tools listed, the reads read-only, with their output schemas", async () => {
     const s = setup();
     const t = await connect(s);
     const res = await s.api.mcp(mcpCall(t.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: META } }, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" }));
@@ -690,7 +694,7 @@ describe("the MCP endpoint", () => {
     assert.equal(res.headers.get("cache-control"), "no-store");
     const body = await res.json();
     const tools = body.result.tools as { name: string; annotations: Record<string, boolean>; outputSchema: { properties: Record<string, unknown> }; inputSchema: unknown }[];
-    assert.deepEqual(tools.map((x) => x.name).sort(), ["create_task", "get_factory_status", "list_projects", "list_recent_tasks", "read_thread", "reply_thread"]);
+    assert.deepEqual(tools.map((x) => x.name).sort(), ["create_task", "get_factory_status", "list_projects", "list_recent_tasks", "read_thread", "reply_thread", "show_thread"]);
     for (const x of tools) {
       assert.equal(x.annotations.readOnlyHint, !["reply_thread", "create_task"].includes(x.name), x.name);
       assert.equal(x.annotations.destructiveHint, false);
@@ -708,7 +712,7 @@ describe("the MCP endpoint", () => {
     assert.equal(body.result.structuredContent.spoken, "Il y a 2 projets : Portail et Armata.");
     assert.deepEqual(JSON.parse(body.result.content[0].text), body.result.structuredContent);
     const f = await (await s.api.mcp(modernCall(t.access_token, "get_factory_status"))).json();
-    assert.match(f.result.structuredContent.spoken, /^Le chef d'équipe tourne/);
+    assert.match(f.result.structuredContent.spoken, /^Le Chief of Staff tourne/);
     assert.equal(f.result.structuredContent.details.link, `${ORIGIN}/admin/chief`);
     const r = await (await s.api.mcp(modernCall(t.access_token, "list_recent_tasks", { waiting_only: true }))).json();
     assert.equal(r.result.structuredContent.spoken, "Aucune tâche lancée à la voix n'attend ta réponse.");
@@ -876,7 +880,7 @@ describe("step 2: the threads", () => {
     );
     assert.deepEqual(d.messages[2].attachments, [{ label: "capture.png", kind: "image" }]);
     assert.ok(!JSON.stringify(out).includes("/api/chief/attachments"), "no attachment's address");
-    assert.match(out.spoken, new RegExp(`^Le fil T-${th.id}, Passerelle vocale : brancher, attend ta décision D-41, à prendre sur la page Chief of Staff\\. Le chef d'équipe a écrit il y a 5 minutes, en 2 phrases ; la première : Le build est vert…$`));
+    assert.match(out.spoken, new RegExp(`^Le fil T-${th.id}, Passerelle vocale : brancher, attend ta décision D-41, à prendre sur la page Chief of Staff\\. Le Chief of Staff a écrit il y a 5 minutes, en 2 phrases ; la première : Le build est vert…$`));
     const main = await tool(s, t.access_token, "read_thread", { thread: "main" });
     assert.equal(main.out.details!.thread, "main");
     assert.equal(main.out.spoken, "Le chat principal n'a pas encore de message.");
@@ -906,7 +910,7 @@ describe("step 2: the threads", () => {
     assert.deepEqual([m.threadId, m.author, m.body, m.bySubject, m.byUserId, m.byName, m.byAdmin, m.via], [th.id, "user", text, `user:${OWNER}`, 3, "Paul", true, "claude_connector"]);
     assert.match(m.clientKey!, /^mcp-[0-9a-f]{32}-[0-9a-z]+$/);
     assert.equal(s.chat.kicks, 1);
-    assert.equal(out.spoken, `C'est posté dans le fil T-${th.id}, en commençant par : Oui, vas-y, déploie ce soir après les tests, et préviens Ioana quand… Le chef d'équipe va le lire.`);
+    assert.equal(out.spoken, `C'est posté dans le fil T-${th.id}, en commençant par : Oui, vas-y, déploie ce soir après les tests, et préviens Ioana quand… Le Chief of Staff va le lire.`);
     assert.ok(!out.spoken.includes("ligne"), "never more than the first 12 words");
     assert.equal(out.details!.via, "claude_connector");
     assert.equal(out.details!.message, `M-${m.id}`);
@@ -918,7 +922,7 @@ describe("step 2: the threads", () => {
     const a = s.store.audits.find((x) => x.tool === "reply_thread")!;
     assert.equal(a.outcome, "ok");
     assert.deepEqual(JSON.parse(a.arguments!), { thread: `T-${th.id}`, text: { sha256: sha256Hex(text), length: text.length } });
-    assert.equal(a.spoken, `C'est posté dans le fil T-${th.id}. Le chef d'équipe va le lire.`);
+    assert.equal(a.spoken, `C'est posté dans le fil T-${th.id}. Le Chief of Staff va le lire.`);
     assert.ok(!JSON.stringify(s.store.audits).includes("déploie ce soir"), "nor in read_thread's: who spoke last, not what");
     assert.match(s.store.audits.at(-1)!.spoken!, /Tu as écrit en dernier, à l'instant\.$/);
   });
@@ -988,7 +992,7 @@ describe("step 2: the threads", () => {
     const { out } = await tool(s, t.access_token, "reply_thread", { thread: `T-${th.id}`, text: "Rouvre-le : le bouton ne marche plus." });
     assert.equal(out.details!.reopened, true);
     assert.equal(s.chat.threads.get(th.id)!.closedAt, null);
-    assert.match(out.spoken, /Le fil était fermé : il est rouvert, et le chef d'équipe va le lire\.$/);
+    assert.match(out.spoken, /Le fil était fermé : il est rouvert, et le Chief of Staff va le lire\.$/);
     const gone = await tool(s, t.access_token, "reply_thread", { thread: "T-404", text: "Oui." });
     assert.deepEqual([gone.isError, gone.out.spoken], [true, "Je ne trouve pas le fil T-404."]);
     const main = await tool(s, t.access_token, "reply_thread", { thread: "main", text: "Bonjour." });
@@ -1056,7 +1060,7 @@ describe("step 2: the threads", () => {
     assert.deepEqual([m.threadId, m.body, m.byAdmin, m.via], [th.id, description, true, "claude_connector"]);
     assert.deepEqual(s.chat.tasks.map((x) => [x.threadId, x.project, x.tokenId]), [[th.id, "portal", s.store.tokens.at(-2)!.id]]);
     assert.equal(s.chat.kicks, 1);
-    assert.equal(out.spoken, `C'est noté : j'ai ouvert le fil T-${th.id} pour Portail. Le chef d'équipe le prendra en charge.`);
+    assert.equal(out.spoken, `C'est noté : j'ai ouvert le fil T-${th.id} pour Portail. Le Chief of Staff le prendra en charge.`);
     assert.match(out.details!.note, /starts nothing by itself/);
     const again = await tool(s, t.access_token, "create_task", { project: "portail", description }, 21);
     assert.equal(again.out.details!.thread, `T-${th.id}`);
@@ -1109,6 +1113,119 @@ describe("step 2: the threads", () => {
     assert.equal(all.out.spoken, `2 tâches récentes lancées à la voix ; la dernière, T-${b.id}, Corrige le menu sur mobile, est en cours.`);
     const waiting = await tool(s, t.access_token, "list_recent_tasks", { waiting_only: true });
     assert.equal(waiting.out.spoken, `La tâche T-${a.id}, Ajoute un export CSV des factures, attend ta réponse.`);
+  });
+});
+
+describe("the voice focus: the owner's page follows (show_thread, the voice focus)", () => {
+  /** the owner's page read the chat just now (as GET /api/chief/chat notes it) */
+  const pageRead = (s: Setup) => s.voice.polled(`user:${OWNER}`);
+
+  it("show_thread: the thread becomes the owner's focus; said shown, or shown once a page is open", async () => {
+    const s = setup();
+    const t = await connect(s);
+    const th = s.chat.addThread({ title: "Passerelle vocale : brancher le connecteur sur la production" });
+    const closed = await tool(s, t.access_token, "show_thread", { thread: `fil ${th.id}` });
+    assert.equal(closed.isError, false);
+    assert.equal(closed.out.spoken, `Le fil T-${th.id}, Passerelle vocale : brancher, s'affichera sur la page Chief of Staff dès qu'elle est ouverte.`);
+    assert.equal(closed.out.details!.pageOpen, false);
+    const first = s.voice.focusOf(OWNER)!;
+    assert.equal(first.thread, th.id);
+    pageRead(s);
+    s.store.now += 3_000;
+    const { out } = await tool(s, t.access_token, "show_thread", { thread: th.id });
+    assert.equal(out.spoken, `Le fil T-${th.id}, Passerelle vocale : brancher, est affiché sur la page Chief of Staff.`);
+    const d = out.details!;
+    assert.deepEqual([d.thread, d.title, d.shortTitle, d.state, d.pageOpen], [`T-${th.id}`, th.title, "Passerelle vocale : brancher le…", "working", true]);
+    assert.equal(d.focus.id, s.voice.focusOf(OWNER)!.id);
+    assert.notEqual(d.focus.id, first.id, "each call a new focus");
+    assert.equal(d.focus.expiresAt, new Date(s.store.now + 10 * 60_000).toISOString());
+    assert.equal(d.link, `${ORIGIN}/admin/chief?thread=${th.id}`);
+    const main = await tool(s, t.access_token, "show_thread", { thread: "main" });
+    assert.equal(main.out.spoken, "Le chat principal est affiché sur la page Chief of Staff.");
+    assert.equal(s.voice.focusOf(OWNER)!.thread, null);
+    // a thread there isn't, or not a thread's name: said so, the focus unchanged
+    const none = await tool(s, t.access_token, "show_thread", { thread: "T-999" });
+    assert.deepEqual([none.isError, none.out.spoken], [true, "Je ne trouve pas le fil T-999."]);
+    assert.equal((await tool(s, t.access_token, "show_thread", { thread: "le gros truc" })).isError, true);
+    assert.equal(s.voice.focusOf(OWNER)!.thread, null);
+    // audited as the others: the tool, its thread, the outcome
+    assert.deepEqual(
+      s.store.audits.map((a) => [a.tool, a.arguments, a.outcome]),
+      [
+        ["show_thread", JSON.stringify({ thread: `fil ${th.id}` }), "ok"],
+        ["show_thread", JSON.stringify({ thread: th.id }), "ok"],
+        ["show_thread", '{"thread":"main"}', "ok"],
+        ["show_thread", '{"thread":"T-999"}', "not_found"],
+        ["show_thread", '{"thread":"le gros truc"}', "refused"],
+      ],
+    );
+  });
+
+  it("a connection that only reads may use it (it changes nothing but the owner's own view); listed read-only", async () => {
+    const s = setup();
+    const t = await connect(s);
+    assert.equal(t.scope, "factory offline_access");
+    const th = s.chat.addThread();
+    assert.equal((await tool(s, t.access_token, "show_thread", { thread: th.id })).isError, false);
+    assert.equal(s.voice.focusOf(OWNER)!.thread, th.id);
+    const list = await (await s.api.mcp(mcpCall(t.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: META } }, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" }))).json();
+    const show = list.result.tools.find((x: { name: string }) => x.name === "show_thread");
+    assert.equal(show.annotations.readOnlyHint, true);
+    assert.match(show.description, /don't call show_thread as well/);
+    assert.match(list.result.tools.find((x: { name: string }) => x.name === "read_thread").description, /also shows the thread on the owner's Chief of Staff page/);
+  });
+
+  it("read_thread shows the thread it reads (details.shownOnPage), its spoken answer unchanged", async () => {
+    const s = setup();
+    const t = await connect(s);
+    const th = s.chat.addThread({ title: "Export CSV des factures" });
+    s.chat.say(th.id, "chief", "Le build est vert.");
+    const before = await tool(s, t.access_token, "read_thread", { thread: th.id });
+    assert.equal(before.out.details!.shownOnPage, false, "no page of the owner's open");
+    assert.equal(s.voice.focusOf(OWNER)!.thread, th.id);
+    pageRead(s);
+    const after = await tool(s, t.access_token, "read_thread", { thread: th.id });
+    assert.equal(after.out.details!.shownOnPage, true);
+    assert.equal(after.out.spoken, before.out.spoken);
+    assert.equal(after.out.spoken, `Le fil T-${th.id}, Export CSV des factures, est en cours. Le Chief of Staff a écrit à l'instant : Le build est vert.`);
+    await tool(s, t.access_token, "read_thread", { thread: "main" });
+    assert.equal(s.voice.focusOf(OWNER)!.thread, null);
+    // a thread not found moves nothing
+    await tool(s, t.access_token, "read_thread", { thread: "T-404" });
+    assert.equal(s.voice.focusOf(OWNER)!.thread, null);
+  });
+
+  it("reply_thread and create_task show the thread they act on; a refused write moves nothing", async () => {
+    const s = setup();
+    const ro = await connect(s);
+    const th = s.chat.addThread();
+    assert.equal((await tool(s, ro.access_token, "reply_thread", { thread: th.id, text: "Oui." })).isError, true);
+    assert.equal(s.voice.focusOf(OWNER), null, "a read-only connection's refused reply");
+    const t = await connect(s, WRITE);
+    pageRead(s);
+    const r = await tool(s, t.access_token, "reply_thread", { thread: th.id, text: "Oui, vas-y." }, "r-1");
+    assert.equal(r.out.details!.shownOnPage, true);
+    assert.equal(s.voice.focusOf(OWNER)!.thread, th.id);
+    const c = await tool(s, t.access_token, "create_task", { project: "portal", description: "Ajoute un export CSV des factures." }, "c-1");
+    const opened = Number(c.out.details!.thread.slice(2));
+    assert.equal(s.voice.focusOf(OWNER)!.thread, opened);
+    assert.equal(c.out.details!.shownOnPage, true);
+    // several projects match: nothing opened, nothing shown
+    await tool(s, t.access_token, "create_task", { project: "arm", description: "Corrige le menu." }, "c-2");
+    assert.equal(s.voice.focusOf(OWNER)!.thread, opened);
+  });
+
+  it("the focus is the owner's: another person's session and the shared login never get it; it holds 10 minutes", async () => {
+    const s = setup();
+    const t = await connect(s);
+    const th = s.chat.addThread();
+    await tool(s, t.access_token, "show_thread", { thread: th.id });
+    assert.equal(focusForSubject(s.voice, `user:${OWNER}`, OWNER)?.thread, `T-${th.id}`);
+    assert.equal(focusForSubject(s.voice, "user:ana@example.com", OWNER), undefined);
+    assert.equal(focusForSubject(s.voice, "admin", OWNER), undefined);
+    assert.equal(s.voice.focusOf("ana@example.com"), null);
+    s.store.now += 10 * 60_000;
+    assert.equal(focusForSubject(s.voice, `user:${OWNER}`, OWNER), null);
   });
 });
 

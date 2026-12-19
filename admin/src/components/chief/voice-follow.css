@@ -1,0 +1,83 @@
+/*
+ * The Chief of Staff page following Claude's voice (voice-follow.tsx): the quiet note in a thread's header, the chip
+ * offered instead of a switch, the chat bar's "follow voice" toggle. A stylesheet of its own, as chief.css says why.
+ * Nothing here moves the page: the note hangs off the header's foot and the chip floats over the chat's top.
+ */
+@reference "../../app/globals.css";
+
+/* a zero-size anchor out of the thread header's flow: the note hangs from its bottom right edge, over the content,
+   so the header never moves (the header is a positioned box only while the note is in it) */
+.chf-thread-head:has(> .chf-vf-anchor) {
+  @apply relative;
+}
+
+.chf-vf-anchor {
+  @apply absolute right-4 bottom-0 h-0 w-0;
+}
+
+.chf-vf-live {
+  @apply absolute top-0 right-0 z-10 -translate-y-1/2;
+}
+
+.chf-vf-note {
+  @apply inline-flex h-5 items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 text-[11px] leading-none font-medium whitespace-nowrap text-indigo-800 shadow-xs dark:border-indigo-400/40 dark:bg-indigo-950 dark:text-indigo-200 [&_svg]:size-3;
+}
+
+/* (the main chat's note floats as the chip does) */
+.chf-vf-anchor[data-main] {
+  @apply top-2 right-auto bottom-auto left-1/2;
+}
+
+.chf-vf-anchor[data-main] .chf-vf-live {
+  @apply right-auto left-0 translate-x-[-50%] translate-y-0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chf-vf-note,
+  .chf-vf-chip {
+    animation: chf-vf-in 0.25s ease-out;
+  }
+}
+
+@keyframes chf-vf-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* the layer over the chat's top: no height, so the chat doesn't move when the chip comes or goes */
+.chf-vf-layer {
+  @apply sticky top-0 z-30 h-0;
+}
+
+.chf-vf-chip {
+  @apply absolute top-2 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border bg-background py-1 pr-1 pl-2.5 text-xs whitespace-nowrap text-muted-foreground shadow-md;
+}
+
+.chf-vf-chip-icon {
+  @apply size-3.5 text-indigo-600 dark:text-indigo-300;
+}
+
+.chf-vf-show {
+  @apply rounded-full px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:text-indigo-300 dark:hover:bg-indigo-500/15;
+}
+
+.chf-vf-x {
+  @apply inline-flex size-6 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&_svg]:size-3.5;
+}
+
+/* the chat bar's toggle, in its foot beside dictation's line */
+.chf-vf-toggle {
+  @apply inline-flex h-5 items-center gap-1 rounded-full border px-1.5 text-[11px] leading-none text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&_svg]:size-3;
+}
+
+.chf-vf-toggle[aria-pressed="true"] {
+  @apply border-indigo-200 text-indigo-700 dark:border-indigo-400/40 dark:text-indigo-300;
+}
+
+.chf-vf-toggle[aria-pressed="false"] {
+  @apply border-dashed;
+}

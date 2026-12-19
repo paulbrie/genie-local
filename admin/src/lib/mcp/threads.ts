@@ -4,7 +4,8 @@
 // as the page posts it (their name, user id, session subject, admin re-checked now, the same limits), marked as sent
 // through the connector, and the chief is told by the page's one fixed line; nothing is typed anywhere, no decision is
 // ever answered here. A task is a thread with the Chief of Staff (the design's option B) that starts nothing by
-// itself. See AGENTS.md "The Claude connector".
+// itself. The voice focus: each of them, and show_thread, makes the thread it acts on the owner's "voice focus" (voice-focus.ts),
+// which the owner's Chief of Staff page opens while they talk. See AGENTS.md "The Claude connector".
 
 import { CHAT_LIMITS, keptText, messageRef, projectTag, threadRef, threadView, type MessageVia } from "../chief/chat-core";
 import type { ChatMessage, ThreadFacts, Writer } from "../chief/chat-store";
@@ -12,7 +13,7 @@ import { canWrite } from "./core";
 import { SPOKEN_ERRORS, type ChiefState, type Speaker } from "./spoken-core";
 import { McpNotReady } from "./store";
 import { awaitingOwner, callKeys, messageText, parseThreadArg, resolveProject, shortTitle, taskTitle, type AwaitingFacts } from "./threads-core";
-import { createTaskOutput, projectChoiceOutput, readThreadOutput, replyOutput, type ThreadMessageOut, type WriteOutput } from "./tools-core";
+import { createTaskOutput, projectChoiceOutput, readThreadOutput, replyOutput, showOutput, type ThreadMessageOut, type WriteOutput } from "./tools-core";
 
 /** The owner's latest message and the chief's latest text message in a stream (the awaiting rule's facts). */
 export type LastWords = Pick<AwaitingFacts, "ownerLast" | "chiefLast">;
@@ -48,7 +49,13 @@ export type ConnectorChat = {
 /** Who calls (tools.ts's Caller): the owner's email, the token's family and scopes, the JSON-RPC id. */
 export type ThreadCaller = { tokenId: number; email: string; family: string; scopes: readonly string[]; rpcId: string | null };
 
-export type ThreadCtx = { chat: ConnectorChat; caller: ThreadCaller; chiefPage: string | null; now: Date };
+/**
+ * The owner's page following (the voice focus, voice-focus.ts): this thread (null: the main chat) becomes the owner's focus;
+ * `pageOpen`: a page of theirs read the chat in the last 20 s.
+ */
+export type ShowPort = (thread: number | null) => { id: string; at: Date; expiresAt: Date; pageOpen: boolean; pageSeenAt: Date | null };
+
+export type ThreadCtx = { chat: ConnectorChat; caller: ThreadCaller; chiefPage: string | null; now: Date; show?: ShowPort };
 
 /** A tool's answer with its audit outcome; `isError` for what didn't happen. */
 export type ToolAnswer = WriteOutput & { outcome: "ok" | "refused" | "not_found" | "needs_input" | "limited"; isError?: boolean };
@@ -120,6 +127,8 @@ export async function readThread(ctx: ThreadCtx, args: { thread: unknown; limit?
   });
   const names = new Map(projects.map((p) => [p.slug, p.name] as const));
   const tag = facts?.project ? projectTag(facts.project, names) : null;
+  // (the voice focus: the thread read is shown on the owner's page too)
+  const focus = ctx.show?.(threadId) ?? null;
   const out = readThreadOutput({
     ref: threadId === null ? null : threadRef(threadId),
     title: facts?.title ?? null,
@@ -134,6 +143,7 @@ export async function readThread(ctx: ThreadCtx, args: { thread: unknown; limit?
     last: lastSaid ? { speaker: speakerOf(lastSaid, owner), at: lastSaid.createdAt, text: lastSaid.body, attachments: files.get(lastSaid.id)?.length ?? 0 } : null,
     link: linkTo(ctx.chiefPage, threadId),
     now: ctx.now,
+    shownOnPage: !!focus?.pageOpen,
   });
   return { ...out, outcome: "ok" };
 }
@@ -175,12 +185,14 @@ export async function replyThread(ctx: ThreadCtx, args: { thread: unknown; text:
   const keys = callKeys({ family: ctx.caller.family, rpcId: ctx.caller.rpcId, tool: "reply_thread", parts: [threadId ?? "main", text] }, ctx.now.getTime());
   const earlier = keys ? await ctx.chat.byClientKeys(w.subject, keys.keys) : null;
   if (earlier) {
-    return { ...replyOutput({ ref, message: { id: earlier.id, at: earlier.createdAt }, repeated: true, reopened: false, text, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, threadId) }), outcome: "ok" };
+    const shownOnPage = shownNow(ctx, threadId);
+    return { ...replyOutput({ ref, message: { id: earlier.id, at: earlier.createdAt }, repeated: true, reopened: false, text, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, threadId), shownOnPage }), outcome: "ok" };
   }
   if ((await ctx.chat.sentRecently(w.subject)) >= CHAT_LIMITS.perWindow) return refused(SPOKEN_ERRORS.tooMany, "limited");
   const r = await ctx.chat.post({ threadId, body: text, clientKey: keys?.key ?? null, via: VIA }, w);
   if (!r.repeated) ctx.chat.posted();
-  return { ...replyOutput({ ref, message: { id: r.message.id, at: r.message.createdAt }, repeated: r.repeated, reopened: r.reopened, text, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, threadId) }), outcome: "ok" };
+  const shownOnPage = shownNow(ctx, threadId);
+  return { ...replyOutput({ ref, message: { id: r.message.id, at: r.message.createdAt }, repeated: r.repeated, reopened: r.reopened, text, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, threadId), shownOnPage }), outcome: "ok" };
 }
 
 /**
@@ -201,10 +213,43 @@ export async function createTask(ctx: ThreadCtx, args: { project: string; descri
   const earlier = keys ? await ctx.chat.byClientKeys(w.subject, keys.keys) : null;
   const again = earlier?.threadId ? await ctx.chat.thread(earlier.threadId) : null;
   if (again) {
-    return { ...createTaskOutput({ ref: threadRef(again.id), title: again.title, project, repeated: true, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, again.id) }), outcome: "ok" };
+    const shownOnPage = shownNow(ctx, again.id);
+    return { ...createTaskOutput({ ref: threadRef(again.id), title: again.title, project, repeated: true, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, again.id), shownOnPage }), outcome: "ok" };
   }
   if ((await ctx.chat.sentRecently(w.subject)) >= CHAT_LIMITS.perWindow) return refused(SPOKEN_ERRORS.tooMany, "limited");
   const r = await ctx.chat.openTask({ title, project: p.slug, body: description, clientKey: keys?.key ?? null, via: VIA, tokenId: ctx.caller.tokenId, family: ctx.caller.family }, w);
   if (!r.repeated) ctx.chat.posted();
-  return { ...createTaskOutput({ ref: threadRef(r.thread.id), title: r.thread.title, project, repeated: r.repeated, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, r.thread.id) }), outcome: "ok" };
+  const shownOnPage = shownNow(ctx, r.thread.id);
+  return { ...createTaskOutput({ ref: threadRef(r.thread.id), title: r.thread.title, project, repeated: r.repeated, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, r.thread.id), shownOnPage }), outcome: "ok" };
+}
+
+// ─── The voice focus: the owner's page follows ───────────────────────────────
+
+/** The thread a tool acted on becomes the owner's voice focus; whether a page of theirs is open to show it. */
+const shownNow = (ctx: ThreadCtx, threadId: number | null): boolean => !!ctx.show?.(threadId).pageOpen;
+
+/**
+ * show_thread: a thread (or the main chat) shown on the owner's Chief of Staff page while they talk: it becomes their
+ * voice focus (10 minutes), which their page opens as a click would, or offers to. Nothing kept or changed but that.
+ * Reading only: a connection that can't write may use it.
+ */
+export async function showThread(ctx: ThreadCtx, args: { thread: unknown }): Promise<ToolAnswer> {
+  const arg = parseThreadArg(args.thread);
+  if (!arg) return refused(SPOKEN_ERRORS.badThread);
+  if (!ctx.show) throw new Error("the voice focus isn't wired in this process");
+  const threadId = arg.kind === "thread" ? arg.id : null;
+  const facts = threadId === null ? null : await ctx.chat.thread(threadId);
+  if (threadId !== null && !facts) return notFound(threadId);
+  const s = ctx.show(threadId);
+  const out = showOutput({
+    ref: threadId === null ? null : threadRef(threadId),
+    title: facts?.title ?? null,
+    shortTitle: facts ? shortTitle(facts.title) : null,
+    view: facts ? threadView(facts) : null,
+    pageOpen: s.pageOpen,
+    pageSeenAt: s.pageSeenAt,
+    focus: { id: s.id, at: s.at, expiresAt: s.expiresAt },
+    link: linkTo(ctx.chiefPage, threadId),
+  });
+  return { ...out, outcome: "ok" };
 }

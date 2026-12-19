@@ -3,6 +3,7 @@ import "server-only";
 import { db } from "@/db";
 import { getTeam, sessionOfTerminal } from "@/lib/agent-team";
 import { chiefOf } from "@/lib/chief-of-staff";
+import { chiefVoice } from "@/lib/mcp/voice";
 import { readSessionToken, SESSION_COOKIE, sessionEmail, verifySessionToken } from "@/lib/session";
 import { sendBrief } from "@/lib/task-delegate";
 import { chiefSessions, paneStatus } from "@/lib/terminals";
@@ -319,6 +320,8 @@ export function chatRoutes(): ChatApi {
     posted: kickChiefSweeper,
     team: chiefTeam,
     terminals: terminalsNow,
+    // (the Claude connector's voice focus, for its owner's page only: src/lib/mcp/voice.ts)
+    voice: chiefVoice,
   });
 }
 

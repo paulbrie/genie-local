@@ -39,6 +39,7 @@ import { teamView, type TeamSource, type TeamView, type ThreadWorkerIn } from ".
 import { groupTickets, STALE_DAYS, starredActivity, type StarredProject, type TicketProject } from "./tickets-core";
 import type { StarredLive, StarredTickets } from "./tickets";
 import { buildTimeline, type TimelineItem } from "./timeline-core";
+import type { VoiceFocusView } from "./voice-follow-core";
 
 export type ChatApiStore = {
   listThreads(): Promise<ThreadFacts[]>;
@@ -91,6 +92,11 @@ export type ChatApiDeps = {
    * screen); null when they can't be read: a holder's claim is then "unknown", never stale for it.
    */
   terminals?(): Promise<{ names: string[]; chief: string | null } | null>;
+  /**
+   * The Claude connector's voice focus (src/lib/mcp/voice.ts): `poll` notes this session's read (in memory, no database
+   * write); `focus` is the owner's focus for the owner's own session (null: none now), undefined for anyone else.
+   */
+  voice?: { poll(subject: string): void; focus(subject: string): Promise<VoiceFocusView | null | undefined> };
   now?: () => Date;
 };
 
@@ -200,6 +206,11 @@ export type ChatData =
       projects: ProjectChoice[];
       /** this person's starred projects with what is live on them, for the rail's filter (absent: not known here) */
       starred?: StarredProject[];
+      /**
+       * The thread the Claude connector last showed its owner (voice-follow-core.ts): only in the owner's own session's
+       * answer (null: none now); absent for anyone else and the shared login. Additive.
+       */
+      voiceFocus?: VoiceFocusView | null;
       closedThisWeek: number;
       main: { messages: MessageView[]; hasMore: boolean; unread: boolean };
       thread: ThreadDetail | null;
@@ -454,6 +465,7 @@ export function chatApi(d: ChatApiDeps) {
       const t = now();
       const meView = { name: me.name, admin: me.admin };
       const threadId = threadParam(new URL(req.url).searchParams.get("thread"));
+      d.voice?.poll(me.subject);
       try {
         await closeDue();
         const projects = (await d.store.projects?.().catch(() => [])) ?? [];
@@ -470,6 +482,7 @@ export function chatApi(d: ChatApiDeps) {
         ]);
         const summaries = threads.map((f) => threadSummary(f, seen, t, names));
         const starred = await starredOf(me.subject, summaries, t);
+        const voiceFocus = d.voice ? await d.voice.focus(me.subject).catch(() => undefined) : undefined;
         const body: ChatData = {
           ready: true,
           now: t.toISOString(),
@@ -477,6 +490,7 @@ export function chatApi(d: ChatApiDeps) {
           threads: summaries,
           projects,
           ...(starred ? { starred } : {}),
+          ...(voiceFocus !== undefined ? { voiceFocus } : {}),
           closedThisWeek,
           main: {
             messages: await messageViews(d.store, main.messages, me, t),

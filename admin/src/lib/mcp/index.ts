@@ -19,6 +19,7 @@ import { awaitingOwner, shortTitle } from "./threads-core";
 import type { ConnectorChat } from "./threads";
 import type { ToolReads } from "./tools";
 import { voiceTaskLine, type VoiceTask } from "./tools-core";
+import { voiceFocusStore } from "./voice-focus";
 
 // The Claude connector in the app: the handlers on the app's database, its limiters (one set per process), who a
 // session is (the Chief of Staff page's viewer), what the tools read (the projects, and the factory's state from the
@@ -183,6 +184,8 @@ export function mcpRoutes(): McpApi {
     },
     reads,
     chat: connectorChat,
+    // (the voice focus: the owner's page follows; the chief's chat route reads the same store, src/lib/mcp/voice.ts)
+    voice: { show: (email, thread) => voiceFocusStore().show(email, thread) },
     limiters: limiters(),
     basePath: process.env.APP_BASE_PATH ?? "/admin",
     env: {

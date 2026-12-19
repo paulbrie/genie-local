@@ -54,7 +54,7 @@ import {
   type TokenRow,
 } from "./core";
 import { McpNotReady, type AuditRow, type AuthRequest, type IssueInput, type McpClient, type NewRequest } from "./store";
-import { buildServer, type Caller, type ConnectorChat, type ToolReads } from "./tools";
+import { buildServer, type Caller, type ConnectorChat, type ToolDeps, type ToolReads } from "./tools";
 
 /** What the handlers need of the database (store.ts, bound to a db). */
 export type McpApiStore = {
@@ -87,6 +87,8 @@ export type McpApiDeps = {
   reads: ToolReads;
   /** the Chief of Staff's threads, read and written as the owner (step 2's tools); absent: those tools say not ready */
   chat?: ConnectorChat;
+  /** the owner's voice focus (voice-focus.ts), which their Chief of Staff page follows; absent: none */
+  voice?: ToolDeps["voice"];
   /** in memory, per process (the portal's RateLimiter), one per window */
   limiters: { calls: RateLimiter; badBearer: RateLimiter; token: RateLimiter; authorize: RateLimiter };
   /** the admin's basePath (/admin, /admin-dev) */
@@ -174,7 +176,7 @@ export function mcpApi(d: McpApiDeps) {
   // (`initialize` first) is served below, per request too.
   let modern: McpHttpHandler | null = null;
   const reads = d.reads;
-  const toolDeps = (chiefPage: string | null) => ({ reads, chat: d.chat, audit: (row: AuditRow) => d.store.audit(row), chiefPage, log, logger: sdkLogger, now: () => now().getTime() });
+  const toolDeps = (chiefPage: string | null) => ({ reads, chat: d.chat, voice: d.voice, audit: (row: AuditRow) => d.store.audit(row), chiefPage, log, logger: sdkLogger, now: () => now().getTime() });
   const modernHandler = () =>
     (modern ??= createMcpHandler(
       (ctx) => {

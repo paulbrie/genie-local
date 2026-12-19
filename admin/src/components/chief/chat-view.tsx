@@ -51,6 +51,8 @@ export type ChatViewProps = {
   /** the rail's project filter (a folder name, `?project=`), or null for all */
   project: string | null;
   onProject: (slug: string | null) => void;
+  /** a note in the open thread's header (voice-follow.tsx: "Shown by Claude · voice"), or nothing */
+  headNote?: ReactNode;
 };
 
 // ─── A stream with its earlier pages ────────────────────────────────────────
@@ -590,6 +592,7 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
             {t.closedAt ? "Reopen" : "Close thread"}
           </Button>
         )}
+        {p.headNote}
       </header>
 
       <div className="chf-thread-scroll">

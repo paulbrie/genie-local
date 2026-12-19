@@ -16,6 +16,7 @@ import { openTerminal } from "@/store/terminals";
 import { ChatView } from "./chat-view";
 import { ChatBar, TeamButton, TeamPanel, useTeam } from "./chief-extras";
 import { DecisionsView } from "./decisions-view";
+import { useVoiceFollow } from "./voice-follow";
 import "./chief.css";
 import "./chief-chat.css";
 
@@ -161,6 +162,8 @@ export function ChiefPage() {
     setCard(n);
     setTab("decide");
   }, []);
+  // (the Claude connector's voice focus: its thread opened as a click would, or a chip; voice-follow.tsx)
+  const voice = useVoiceFollow({ chat: chatReady, threadId, onDecisions: shownTab === "decide", open: onThread });
 
   if (!page && !chat) return <main className="chf">{error ? <p className="chf-banner m-4" data-tone="warn">{error}</p> : <p className="chf-loading">Reading…</p>}</main>;
 
@@ -236,6 +239,7 @@ export function ChiefPage() {
           </p>
         )}
       </div>
+      {voice.layer}
       {current === "decide" ? (
         ready ? (
           <>
@@ -260,6 +264,7 @@ export function ChiefPage() {
           onAllDecisions={() => go("decide")}
           project={project}
           onProject={setProject}
+          headNote={voice.headNote}
         />
       ) : null}
       <ChatBar
@@ -269,6 +274,7 @@ export function ChiefPage() {
         problem={problem}
         onScreen={onScreen}
         reload={reload}
+        extra={voice.toggle}
         onOpenThread={(id) => {
           setThreadId(id);
           setTab("chat");

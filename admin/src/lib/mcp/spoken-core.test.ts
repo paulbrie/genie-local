@@ -9,6 +9,7 @@ import {
   projectsSpoken,
   recentTasksSpoken,
   replySpoken,
+  showSpoken,
   speakable,
   speakableName,
   SPOKEN_ERRORS,
@@ -24,7 +25,7 @@ import {
   type FactoryFacts,
   type Speaker,
 } from "./spoken-core";
-import { createTaskOutput, factoryOutput, projectChoiceOutput, projectsOutput, readThreadOutput, recentTasksOutput, replyOutput, toolResult } from "./tools-core";
+import { createTaskOutput, factoryOutput, projectChoiceOutput, projectsOutput, readThreadOutput, recentTasksOutput, replyOutput, showOutput, toolResult } from "./tools-core";
 
 const passes = (s: string, label = s) => {
   const why = spokenRefusal(s);
@@ -69,7 +70,7 @@ describe("spokenRefusal: what can be read aloud", () => {
   });
 
   it("French punctuation, apostrophes, small numbers and short refs are fine", () => {
-    passes("Le chef d'équipe tourne : 3 fils en cours, dont 1 qui t'attend.");
+    passes("Le Chief of Staff tourne : 3 fils en cours, dont 1 qui t'attend.");
     passes("T-42 et D-12 attendent.");
   });
 });
@@ -128,9 +129,9 @@ describe("the templates pass for a spread of inputs", () => {
         }
     assert.equal(
       factorySpoken({ chief: "running", threadsWorking: 2, threadsNeedYou: 1, decisionsWaiting: 1, staffActive: 3, ticketsInProgress: 4 }),
-      "Le chef d'équipe tourne, avec 3 fils en cours dont 1 qui t'attend. 1 décision t'attend, 4 tickets sont en cours et 3 membres de l'équipe sont actifs.",
+      "Le Chief of Staff tourne, avec 3 fils en cours dont 1 qui t'attend. 1 décision t'attend, 4 tickets sont en cours et 3 membres de l'équipe sont actifs.",
     );
-    assert.equal(factorySpoken({ chief: "none", threadsWorking: 0, threadsNeedYou: 0, decisionsWaiting: 0, staffActive: null, ticketsInProgress: 0 }), "Le chef d'équipe ne tourne pas en ce moment. Rien d'autre ne t'attend.");
+    assert.equal(factorySpoken({ chief: "none", threadsWorking: 0, threadsNeedYou: 0, decisionsWaiting: 0, staffActive: null, ticketsInProgress: 0 }), "Le Chief of Staff ne tourne pas en ce moment. Rien d'autre ne t'attend.");
   });
 
   it("list_recent_tasks and the errors", () => {
@@ -243,7 +244,7 @@ describe("step 2's templates pass for a spread of inputs", () => {
     const t = (i: number, awaitingOwner: boolean, shortTitle = `Fil ${i}`) => ({ id: `T-${i}`, shortTitle, state: "needs_you" as const, project: null, awaitingOwner });
     assert.equal(
       factorySpoken({ ...base, threads: [t(6, true, "Passerelle vocale"), t(7, false)] }),
-      "Le chef d'équipe tourne, avec 3 fils en cours. Le fil T-6, Passerelle vocale, attend ta réponse.",
+      "Le Chief of Staff tourne, avec 3 fils en cours. Le fil T-6, Passerelle vocale, attend ta réponse.",
     );
     for (const chief of ["running", "prompt", "no_claude", "none", "unknown"] as ChiefState[])
       for (const k of [1, 2, 3, 4, 9])
@@ -259,13 +260,13 @@ describe("step 2's templates pass for a spread of inputs", () => {
     const base = { ref: "T-6", title: "Passerelle vocale", view: "needs_you" as const, awaiting: true, decisions: [] as number[], now: NOW };
     assert.equal(
       threadSpoken({ ...base, last: last("Je déploie la version 2 ce soir, d'accord ?") }),
-      "Le fil T-6, Passerelle vocale, attend ta réponse. Le chef d'équipe a écrit il y a 5 minutes : Je déploie la version 2 ce soir, d'accord ?",
+      "Le fil T-6, Passerelle vocale, attend ta réponse. Le Chief of Staff a écrit il y a 5 minutes : Je déploie la version 2 ce soir, d'accord ?",
     );
     assert.match(threadSpoken({ ...base, decisions: [41], last: null }), /^Le fil T-6, Passerelle vocale, attend ta décision D-41, à prendre sur la page Chief of Staff\. Il n'y a pas encore de message\.$/);
     assert.match(threadSpoken({ ...base, decisions: [41, 42], last: null }), /attend deux décisions, D-41 et D-42, à prendre sur la page Chief of Staff/);
     assert.match(threadSpoken({ ...base, awaiting: false, view: "working", last: last("Oui, vas-y.", { kind: "owner" }) }), /est en cours\. Tu as écrit il y a 5 minutes : Oui, vas-y\.$/);
     assert.match(threadSpoken({ ...base, awaiting: false, last: last("Premier point. Second point. Troisième.", { kind: "person", name: "Ioana", member: true }) }), /Ioana, membre du serveur, a écrit il y a 5 minutes, en 3 phrases ; la première : Premier point…$/);
-    assert.match(threadSpoken({ ...base, ref: null, title: null, view: null, awaiting: false, last: last("", chief, 2) }), /^Dans le chat principal, le chef d'équipe a envoyé 2 pièces jointes il y a 5 minutes\.$/);
+    assert.match(threadSpoken({ ...base, ref: null, title: null, view: null, awaiting: false, last: last("", chief, 2) }), /^Dans le chat principal, le Chief of Staff a envoyé 2 pièces jointes il y a 5 minutes\.$/);
     const long = threadSpoken({ ...base, last: last("mot ".repeat(200)) });
     assert.ok(long.endsWith("…") && long.length <= 240, long);
     const speakers: Speaker[] = [chief, { kind: "owner" }, { kind: "person", name: "Ana-Maria O'Neil", member: false }, { kind: "person", name: null, member: true }, { kind: "person", name: "x_y/z", member: false }];
@@ -282,11 +283,11 @@ describe("step 2's templates pass for a spread of inputs", () => {
 
   it("reply_thread: where, the first 12 words at most, the chief; the audit's without the words", () => {
     const r = replySpoken({ ref: "T-6", text: "Oui, vas-y, déploie ce soir après les tests.", reopened: false, chief: "running" });
-    assert.equal(r.spoken, "C'est posté dans le fil T-6 : Oui, vas-y, déploie ce soir après les tests. Le chef d'équipe va le lire.");
-    assert.equal(r.audit, "C'est posté dans le fil T-6. Le chef d'équipe va le lire.");
+    assert.equal(r.spoken, "C'est posté dans le fil T-6 : Oui, vas-y, déploie ce soir après les tests. Le Chief of Staff va le lire.");
+    assert.equal(r.audit, "C'est posté dans le fil T-6. Le Chief of Staff va le lire.");
     const words = "un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze";
     const cut = replySpoken({ ref: null, text: words, reopened: true, chief: "none" }).spoken;
-    assert.equal(cut, "C'est posté dans le chat principal, en commençant par : un deux trois quatre cinq six sept huit neuf dix onze douze… Le fil était fermé : il est rouvert, et le chef d'équipe ne tourne pas, ton message l'attendra.");
+    assert.equal(cut, "C'est posté dans le chat principal, en commençant par : un deux trois quatre cinq six sept huit neuf dix onze douze… Le fil était fermé : il est rouvert, et le Chief of Staff ne tourne pas, ton message l'attendra.");
     assert.ok(!cut.includes("treize"), `never more than ${ECHO_WORDS} words`);
     for (const h of HOSTILE)
       for (const chief of ["running", "prompt", "no_claude", "none", "unknown"] as ChiefState[])
@@ -299,7 +300,7 @@ describe("step 2's templates pass for a spread of inputs", () => {
   });
 
   it("create_task and list_recent_tasks", () => {
-    assert.equal(taskSpoken({ ref: "T-12", project: "Portail", chief: "running" }), "C'est noté : j'ai ouvert le fil T-12 pour Portail. Le chef d'équipe le prendra en charge.");
+    assert.equal(taskSpoken({ ref: "T-12", project: "Portail", chief: "running" }), "C'est noté : j'ai ouvert le fil T-12 pour Portail. Le Chief of Staff le prendra en charge.");
     for (const chief of ["running", "prompt", "no_claude", "none", "unknown"] as ChiefState[]) for (const p of ["Portail", "omv-prototype", null, "x".repeat(300)]) passes(taskSpoken({ ref: "T-12", project: p, chief }));
     assert.equal(projectChoiceSpoken("many", ["Armata", "Armata clone"]), "Je n'ai rien ouvert : 2 projets correspondent, Armata et Armata clone. Lequel veux-tu ?");
     passes(projectChoiceSpoken("none", ["Armata", "Portail"]));
@@ -347,5 +348,39 @@ describe("step 2's templates pass for a spread of inputs", () => {
     const none = projectChoiceOutput("none", "zzz", [{ slug: "portal", name: "Portail" }]);
     assert.ok(!none.needs_input);
     passes(none.spoken);
+  });
+});
+
+describe("the voice focus: show_thread's sentence", () => {
+  it("the thread by number and short title, or the main chat; shown now, or once a page is open; never the word chef", () => {
+    assert.equal(showSpoken({ ref: "T-12", title: "Passerelle vocale", pageOpen: true }), "Le fil T-12, Passerelle vocale, est affiché sur la page Chief of Staff.");
+    assert.equal(showSpoken({ ref: "T-12", title: "Passerelle vocale", pageOpen: false }), "Le fil T-12, Passerelle vocale, s'affichera sur la page Chief of Staff dès qu'elle est ouverte.");
+    assert.equal(showSpoken({ ref: null, title: null, pageOpen: true }), "Le chat principal est affiché sur la page Chief of Staff.");
+    assert.equal(showSpoken({ ref: "T-3", title: null, pageOpen: true }), "Le fil T-3 est affiché sur la page Chief of Staff.");
+    for (const h of HOSTILE)
+      for (const pageOpen of [true, false]) {
+        const said = showSpoken({ ref: "T-123456", title: h, pageOpen });
+        passes(said, `«${h.slice(0, 30)}» ${pageOpen}`);
+        assert.ok(!/\bchef\b/i.test(said));
+      }
+    const out = showOutput({ ref: "T-12", title: "Export CSV", shortTitle: "Export CSV", view: "working", pageOpen: false, pageSeenAt: null, focus: { id: "vf-1", at: NOW, expiresAt: new Date(NOW.getTime() + 600_000) }, link: null });
+    passes(out.spoken);
+    const d = out.details as Record<string, unknown>;
+    assert.deepEqual([d.thread, d.state, d.pageOpen, d.pageSeenAt], ["T-12", "working", false, null]);
+    assert.match(String(d.note), /Show button/);
+  });
+
+  it("no sentence of the connector says chef: the owner's word is Chief of Staff", () => {
+    const said = [
+      ...(["running", "prompt", "no_claude", "none", "unknown"] as ChiefState[]).flatMap((chief) => [
+        factorySpoken({ chief, threadsWorking: 2, threadsNeedYou: 1, decisionsWaiting: 1, staffActive: 3, ticketsInProgress: 4 }),
+        taskSpoken({ ref: "T-12", project: "Portail", chief }),
+        replySpoken({ ref: "T-12", text: "Oui.", reopened: true, chief }).spoken,
+      ]),
+      threadSpoken({ ref: "T-6", title: "Passerelle", view: "working", awaiting: false, decisions: [], last: { speaker: { kind: "chief" }, at: NOW, text: "Oui.", attachments: 0 }, now: NOW }),
+      ...Object.values(SPOKEN_ERRORS),
+    ];
+    for (const s of said) assert.ok(!/\bchef\b/i.test(s), s);
+    assert.ok(said.some((s) => s.includes("Le Chief of Staff")));
   });
 });

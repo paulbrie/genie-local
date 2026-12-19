@@ -485,6 +485,8 @@ type BarProps = {
   onScreen: (target: number | null) => boolean;
   reload: () => void;
   onOpenThread: (id: number | null) => void;
+  /** more in the bar's foot, beside dictation's line (the voice-follow toggle) */
+  extra?: ReactNode;
 };
 
 /**
@@ -498,7 +500,7 @@ type BarProps = {
  * while it listens keeps the words heard so far and stops it. The two don't touch: an attachment added or removed
  * leaves dictation on and its words where they were. In the row: "to:", the paperclip, the box, the microphone, Send.
  */
-export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOpenThread }: BarProps) {
+export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOpenThread, extra }: BarProps) {
   // where it goes: the thread open, unless switched while that thread is open (a thread opened or left: back to it)
   const [choice, setChoice] = useState<{ open: number | null; target: number | null } | null>(null);
   const target = choice && choice.open === threadId ? choice.target : threadId;
@@ -624,6 +626,7 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
       </div>
       <p className="chf-bar-meta">
         <DictationLine speech={speech} />
+        {extra}
         {chief && (
           <span className="chf-pill chf-pill-sm" data-tone={chief.tone} title="The chief now">
             chief: {chief.text}

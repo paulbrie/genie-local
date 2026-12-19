@@ -123,14 +123,14 @@ export function factorySpoken(f: FactoryFacts): string {
   const work = threads === 0 ? "sans fil en cours" : `avec ${n(threads, "fil en cours", "fils en cours")}${needYou ? ` dont ${needYou} qui ${needYou === 1 ? "t'attend" : "t'attendent"}` : ""}`;
   const first =
     f.chief === "running"
-      ? `Le chef d'équipe tourne, ${work}.`
+      ? `Le Chief of Staff tourne, ${work}.`
       : f.chief === "prompt"
-        ? `Le chef d'équipe attend une réponse dans son terminal, ${work}.`
+        ? `Le Chief of Staff attend une réponse dans son terminal, ${work}.`
         : f.chief === "no_claude"
-          ? "Le terminal du chef d'équipe est ouvert, mais Claude n'y tourne pas."
+          ? "Le terminal du Chief of Staff est ouvert, mais Claude n'y tourne pas."
           : f.chief === "none"
-            ? "Le chef d'équipe ne tourne pas en ce moment."
-            : "Je n'ai pas pu lire l'état du chef d'équipe.";
+            ? "Le Chief of Staff ne tourne pas en ce moment."
+            : "Je n'ai pas pu lire l'état du Chief of Staff.";
   if (awaiting.length) {
     const list = waitingList(
       awaiting.map((t) => ({ ref: t.id, title: t.shortTitle })),
@@ -276,7 +276,7 @@ export type Speaker = { kind: "chief" } | { kind: "owner" } | { kind: "person"; 
 
 const subjectOf = (s: Speaker): { who: string; aux: string } =>
   s.kind === "chief"
-    ? { who: "le chef d'équipe", aux: "a" }
+    ? { who: "le Chief of Staff", aux: "a" }
     : s.kind === "owner"
       ? { who: "tu", aux: "as" }
       : { who: `${speakableName(s.name) ?? "quelqu'un"}${s.member ? ", membre du serveur," : ""}`, aux: "a" };
@@ -293,7 +293,7 @@ function gistOf(sentence: string, room: number, more: boolean): string {
 }
 
 /**
- * Who spoke last and the gist, one sentence: "Le chef d'équipe a écrit il y a 5 minutes : Je déploie ce soir ?"; a
+ * Who spoke last and the gist, one sentence: "Le Chief of Staff a écrit il y a 5 minutes : Je déploie ce soir ?"; a
  * message of several sentences: "…, en 4 phrases ; la première : Le build est vert…"; cut to `room` at a word with
  * "…"; only attachments: "… a envoyé 2 pièces jointes …". `lead` opens the sentence ("Dans le chat principal").
  */
@@ -362,10 +362,10 @@ export function threadSpoken(f: ThreadSpokenFacts): string {
 
 /** The chief's part in what a write says: whether it will read it soon. */
 function chiefWill(chief: ChiefState, what: "message" | "task"): string {
-  if (chief === "none" || chief === "no_claude") return what === "message" ? "le chef d'équipe ne tourne pas, ton message l'attendra." : "le chef d'équipe ne tourne pas, le fil l'attendra.";
-  if (chief === "prompt") return what === "message" ? "le chef d'équipe attend une réponse dans son terminal, il le lira ensuite." : "le chef d'équipe attend une réponse dans son terminal, il le prendra en charge ensuite.";
-  if (chief === "running") return what === "message" ? "le chef d'équipe va le lire." : "le chef d'équipe le prendra en charge.";
-  return what === "message" ? "le chef d'équipe en sera averti." : "le chef d'équipe le prendra en charge.";
+  if (chief === "none" || chief === "no_claude") return what === "message" ? "le Chief of Staff ne tourne pas, ton message l'attendra." : "le Chief of Staff ne tourne pas, le fil l'attendra.";
+  if (chief === "prompt") return what === "message" ? "le Chief of Staff attend une réponse dans son terminal, il le lira ensuite." : "le Chief of Staff attend une réponse dans son terminal, il le prendra en charge ensuite.";
+  if (chief === "running") return what === "message" ? "le Chief of Staff va le lire." : "le Chief of Staff le prendra en charge.";
+  return what === "message" ? "le Chief of Staff en sera averti." : "le Chief of Staff le prendra en charge.";
 }
 
 /** The echo of what was posted: its first 12 words, speakable, no sentence's end in it. */
@@ -401,6 +401,21 @@ export function replySpoken(r: { ref: string | null; text: string; reopened: boo
 export function taskSpoken(t: { ref: string; project: string | null; chief: ChiefState }): string {
   const p = speakableName(t.project);
   return `C'est noté : j'ai ouvert le fil ${t.ref}${p ? ` pour ${p}` : ""}. ${capitalised(chiefWill(t.chief, "task"))}`;
+}
+
+/**
+ * show_thread (the voice focus): the thread (its number and short title) or the main chat shown on the owner's Chief of Staff
+ * page; with no page of theirs open (none asked the server in the last 20 s), that it will show once one is.
+ */
+export function showSpoken(s: { ref: string | null; title: string | null; pageOpen: boolean }): string {
+  const tail = s.pageOpen ? "est affiché sur la page Chief of Staff." : "s'affichera sur la page Chief of Staff dès qu'elle est ouverte.";
+  if (!s.ref) return `Le chat principal ${tail}`;
+  for (const max of [40, 20, 0]) {
+    const t = max ? speakTitle(s.title, max) : "";
+    const out = `Le fil ${s.ref}${t ? `, ${t},` : ""} ${tail}`;
+    if (out.length <= SPOKEN_LIMITS.chars && spokenRefusal(out) === null) return out;
+  }
+  return `Le fil ${s.ref} ${tail}`;
 }
 
 /** create_task when the project isn't one: nothing opened; several matched (which one?), or none (the projects there are). */

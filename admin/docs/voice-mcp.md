@@ -1,10 +1,10 @@
-# The Claude connector (step 2: it reads, replies in threads and opens tasks)
+# The Claude connector (step 2: it reads, replies in threads and opens tasks; your page follows)
 
 A custom connector for your Claude app (web, desktop, phone, voice mode) that asks this server about its projects and
-the factory's state, reads the Chief of Staff's threads, posts your replies in them and opens tasks, and answers in
-French sentences meant to be read aloud. It never answers a decision (a push, a deploy, a mail, a key, a deletion, a
-setting, a spending): those are answered on the Chief of Staff page only. How it works: AGENTS.md, "The Claude
-connector".
+the factory's state, reads the Chief of Staff's threads, posts your replies in them and opens tasks, shows the thread
+you talk about on your Chief of Staff page, and answers in French sentences meant to be read aloud. It never answers
+a decision (a push, a deploy, a mail, a key, a deletion, a setting, a spending): those are answered on the Chief of
+Staff page only. How it works: AGENTS.md, "The Claude connector".
 
 ## Set it up (once, on the server, after the deploy that brings migration 0050)
 
@@ -53,24 +53,36 @@ so, remove the connector and add it again (same URL and Client ID). `npm run -s 
   are answered on the page), then who wrote last and the gist; a long message is cut with « … ». On a screen Claude
   has the last 10 messages (up to 30 if you ask for more), who wrote each, its attachments by name only.
 - **Reply in a thread** (`reply_thread`): « Réponds dans le fil T-12 : oui, vas-y, déploie ce soir après les tests. »,
-  « Dis au chef d'équipe dans le chat principal que je serai absent demain. » Your words are posted as your message,
+  « Dis au Chief of Staff dans le chat principal que je serai absent demain. » Your words are posted as your message,
   exactly as if typed on the page, with a small "by voice / Claude" mark; the chief is told that a message waits and
   reads it like any other, marked as coming through the connector. Claude repeats only the first 12 words. A closed
   thread opens again. If it wasn't clear which thread or what to say, Claude should ask you first.
 - **Open a task** (`create_task`): « Crée une tâche sur le projet Portail : ajoute un bouton d'export CSV sur la page
   des factures. » It opens a thread with the Chief of Staff for that project, your words its first message (« C'est
-  noté : j'ai ouvert le fil T-13 pour Portail. Le chef d'équipe le prendra en charge. »). It starts nothing itself: no
+  noté : j'ai ouvert le fil T-13 pour Portail. Le Chief of Staff le prendra en charge. »). It starts nothing itself: no
   agent, no ticket, no command. The Chief of Staff decides how to do it, and anything that needs your approval comes
   back as a decision on the Chief of Staff page. The project is matched by its name or folder name, exactly or by a
   unique start; when several match or none, nothing is opened and Claude asks which.
 - **The tasks you opened** (`list_recent_tasks`): « Où en sont mes tâches ? », « Quelles tâches attendent ma
   réponse ? »
+- **Show a thread on your page** (`show_thread`): « Montre-moi le fil 12 », « Ouvre le fil sur l'Armata » (Claude
+  finds its number first), « Affiche le chat principal ». If the Chief of Staff page is open in your browser, it opens
+  that thread within a few seconds, with a small "Shown by Claude · voice" note in its header (« Le fil T-12, Export
+  CSV des factures, est affiché sur la page Chief of Staff. »); if it isn't, Claude says it will show once the page is
+  open (open it within the minute). Reading, replying and opening a task show their thread the same way, so « Lis-moi
+  le fil 12 » brings it on screen too. It changes nothing but what your own page shows; nobody else's page follows.
 
 Then the same in voice mode on the phone, to hear how the answers sound.
 
 **When does a thread "wait for you"?** When a decision of it waits for your answer; or the chief marked it needing you
 and you haven't written in it since; or the chief's last message asks a question (a "?" ending a phrase) and you
 haven't written in it after.
+
+**Your page following Claude:** it never moves while you are typing, dictating, sending a file, answering a
+decision's card or in a dialog: a small "Claude is on T-12 · Show" chip appears at the top of the chat instead (30
+seconds). A thread you opened yourself stays open when Claude reads the main chat. To stop the page from moving at all,
+turn off **follow voice** in the chat bar's foot (beside the dictation language; this browser remembers it): then you
+only get the chip. The focus is kept in the admin's memory: a restart or a deploy forgets it.
 
 **What it never does:** answer a decision, run a command, push, deploy, send a mail, touch a key or a setting, or
 type anything into a terminal. A reply counts as yours (30 messages in 10 minutes, 4,000 characters each, as on the

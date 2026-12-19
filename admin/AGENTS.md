@@ -1561,10 +1561,12 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   {thread}`, `GET /api/chief/threads?q=`, `POST /api/chief/threads {title, body?, fromMessage?, note?}`, `PATCH
   /api/chief/threads/[id] {action: close|reopen}`, `GET /api/chief/team`, `GET /api/chief/tickets`; anyone signed in
   except where said (`chat-api.ts`, injected deps, tested). `GET /api/chief/chat` also says `starred` (the rail's
-  filter), each pointer card's live fields, and the thread open's `timeline`; `workers`, `outcomes` and `from` stay in
-  it for an older page. Code: `chat-core.ts` (pure, client-safe: limits, refs, states, auto-close, the line, the
-  thread's own lines `EVENT_LINE`), `timeline-core.ts` (pure, client-safe: the timeline), `chat-store.ts` (SQL, db
-  handed in), `chat-print.ts` (what `chat read` prints).
+  filter), each pointer card's live fields, and the thread open's `timeline`, and, to the Claude connector's owner's
+  own session only, `voiceFocus` (the thread Claude last showed them: "The Claude connector", the voice focus; each
+  read is noted in memory for it); `workers`, `outcomes` and `from` stay in it for an older page. Code: `chat-core.ts`
+  (pure, client-safe: limits, refs, states, auto-close, the line, the thread's own lines `EVENT_LINE`),
+  `timeline-core.ts` (pure, client-safe: the timeline), `chat-store.ts` (SQL, db handed in), `chat-print.ts` (what
+  `chat read` prints).
 - Data: migration 0047 (additive): `chief_threads`, `chief_messages`, `chief_thread_workers` (with `agent_id`),
   `chief_thread_seen`, and `chief_decisions.thread_id`; none declared in schema.ts. Decisions read the thread through
   `to_jsonb(d)->>'thread_id'`, so this build runs on a database before 0047 (the chat says "not ready", decisions work
@@ -1790,7 +1792,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   exit code and the log's verdict), stopped (by whom), lost, how long, by whom, and their last lines on demand. Read
   only: no stop button (stopping is `servers stop`).
 
-## The Claude connector (`/api/mcp`; step 2 of 4: it reads, replies in threads and opens tasks)
+## The Claude connector (`/api/mcp`; step 2 of 4: it reads, replies in threads, opens tasks; the page follows)
 
 - **What**: a remote MCP server inside the admin, for the owner's Claude app (web, desktop, phone, its voice mode) as
   a custom connector (the owner's brief, 2026-12-18: the factory driven by voice, answers to be read aloud in French).
@@ -1889,6 +1891,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   model: at most two sentences and 240 characters, no markdown, no `/`, no URL or domain, no identifier with `_`, no
   run of 7 digits or 7 characters with a digit, no control, hidden or bidi character, nothing `SECRET_PATTERNS` matches
   (`spokenRefusal`, which every answer passes through: a template that failed it would answer the error sentence).
+  The chief is "le Chief of Staff" in every sentence ("du Chief of Staff", "la page Chief of Staff"), never "chef
+  d'équipe": the owner, 2026-12-19, "chef" reads badly in French (spoken-core.test.ts checks no sentence says it).
   Project names are made speakable (`speakableName`: separators as spaces, ids dropped, 30 characters). A read that
   fails answers a spoken sentence and `isError`, never a trace; `McpNotReady` its own sentence.
 - **Step 2's tools** (French templates in spoken-core.ts, every one through `spokenRefusal`; a person's or the chief's
@@ -1924,10 +1928,55 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `details.candidates`, `needs_input` for 2 or 3, said so), opens a thread (origin user, the project, the title given
   or the description's first sentence cut to the title rule, `taskTitle`) whose first message is the description
   (`via`, the key, an advisory lock per key so two calls make one thread) and an `mcp_tasks` row in the same
-  transaction (`inTx`); spoken "C'est noté : j'ai ouvert le fil T-n pour <projet>. Le chef d'équipe le prendra en
+  transaction (`inTx`); spoken "C'est noté : j'ai ouvert le fil T-n pour <projet>. Le Chief of Staff le prendra en
   charge." It starts nothing itself: the chief decides, and anything needing approval comes back as a decision
   (`details.note`). `list_recent_tasks` lists `mcp_tasks`' threads, newest first, with state and `awaitingOwner`
   (none before 0052).
+- **The voice focus: the page follows** (the owner, 2026-12-19, dictated through the connector: a tool to select a
+  thread so that it shows on the Chief of Staff page while they talk, "si je suis devant").
+  `show_thread {thread}` (T-12, 12, "fil 12", main; read-only, closed world, idempotent: a connection that only reads
+  may use it, it changes nothing kept) makes that thread the owner's **voice focus**; so do `read_thread` (its
+  `details.shownOnPage`, additive; its spoken answer unchanged), `reply_thread` and `create_task` (on success, the
+  thread they acted on; a refused or ambiguous call moves nothing). Its description says to use it when the owner asks
+  to see, open, select or show a thread, and not to call it beside the other three. Spoken: "Le fil T-12, <short
+  title>, est affiché sur la page Chief of Staff.", or "…s'affichera sur la page Chief of Staff dès qu'elle est
+  ouverte." when no page of the owner's read the chat in the last 20 s (`showSpoken`); `details`: thread, title, short
+  title, state, `pageOpen` and `pageSeenAt` (as far as this process can tell), the focus (id, at, expiresAt), a note.
+  Audited as the others (the tool, its thread, ok / not_found / refused). **Where it lives**: `voice-focus.ts`
+  (`VoiceFocusStore`, on globalThis `__voiceFocus`, the connector's routes and the chief's being separate bundles of
+  one process, as the peers' bridges share their jobs): per owner (the token's email, case aside) `{thread, at, id}`,
+  a new id each call, 10 minutes (`VOICE_FOCUS`); and per session subject the time of its page's last `GET
+  /api/chief/chat` (500 subjects at most), in memory, no database write per read. **A restart forgets both** (fine:
+  it is only where the page should look now), and **a page of another process (the dev admin, which shares the
+  database) never gets it**: no migration. `GET /api/chief/chat` notes each read and adds `voiceFocus: {thread:
+  "T-12" | "main", id, at}` (null: none now) **only to the owner's own session** (`user:<the owner's email>`;
+  `focusForSubject`; `src/lib/mcp/voice.ts` reads `mcp_owner` at most once a minute, and nobody gets it where the
+  connector is off in this process); another person's answer and the shared password login's never carry the key.
+  **The page** (`voice-follow.tsx`, the rule `voice-follow-core.ts`'s `voiceAction`, pure and tested; wired in
+  `chief-page.tsx` with a hook, the thread header's `headNote` and the chat bar's `extra`): a focus id this tab hasn't
+  acted on (the last one kept in sessionStorage `admin.chief.voiceActed`, so a reload never plays it again) and under
+  60 s old (its age is the server's `now` minus its `at`, plus the time since the read), on a tab seen: it opens the
+  thread exactly as a click on its row (the Chat tab from Decisions, on a phone the thread; the address by
+  replaceState, `seen` posted by the thread pane as for a click), and a quiet note hangs from the thread header's
+  bottom right for 4 s, "Shown by Claude · voice" (`aria-live="polite"`, the shared tooltip), out of the header's flow
+  so nothing moves. **It never switches, offering instead a chip "Claude is on T-12 · Show"** floating over the chat's
+  top (30 s, or until acted on or dismissed; a click opens as above) when the person is busy, read from the page
+  itself: a draft in any box of the page or files in the bar's tray, a field focused, typed in or left in the last 5 s
+  (a cursor resting in an empty box longer isn't typing: the switch moves no focus, and the bar then writes where the
+  page shows), the microphone on, a file still being sent, a modal dialog, the lightbox or a menu open, the focus in a
+  decision's card; or with **"follow voice"** off (the chat bar's foot, beside dictation's line, only on the owner's
+  page; `aria-pressed`, the shared tooltip; on by default, kept in this browser, `admin.chief.followVoice`). A hidden
+  tab decides when it is seen again (under 60 s), else shows nothing; a page opened within the minute opens it. The
+  keyboard's focus never moves. `main` closes the open thread only when a voice focus opened it, never one the person
+  opened; its thread already on screen: nothing. Each focus acts once, so a person's own click afterwards always wins.
+  What it can't do: a page opened more than a minute after the call shows nothing (though the tool said "dès qu'elle
+  est ouverte"), `pageOpen` is "a page read the chat in the last 20 s", not "the person sees it", and the tool can't
+  know whether the page switched or offered the chip. Tried 2026-12-19 on a throwaway admin (`next dev`, its own
+  Postgres 17 migrated to the latest, `MCP_ON_DEV=1`, behind a throwaway nginx), the SDK's OAuth flow, Playwright's
+  Chromium as the owner, another admin and the shared login: 33 of 33 (switch in about 1 s after the call, the note,
+  focus untouched, `seen` posted, the chip with a draft and the draft intact, Show, follow off, main, a reload not
+  replaying, nobody else getting the key), a phone and dark mode drawn. Not tried: Claude itself in voice mode, a
+  hidden tab coming back, Safari, a screen reader, a production build.
 - **Audit**: one `mcp_audit` row per tool call (token row, client, address, tool, arguments as JSON capped at 2,000
   characters with secrets and `mcp_*` tokens masked, outcome ok / error / not_ready / limited / refused / not_found /
   needs_input, the spoken answer, ms); kept 180 days (pruned on a write, at most hourly). Of a text written
@@ -1974,6 +2023,12 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   (awaiting, the chief's question), reply_thread (the row as the page's, via the connector), read_thread again (not
   awaiting), create_task, the same JSON-RPC call twice, `cos chat read`'s note, the audit: 25 of 25; the page drew the
   "by voice / Claude" mark. Not tried: Claude itself, a real chief terminal told by the line, a production build.
+  The voice focus: `voice-focus.test.ts` (set, a new id each call, 10 minutes, per owner, the page's last read and
+  "open" at 20 s, 500 subjects, who may get it), `voice-follow-core.test.ts` (the page's rule: switch, chip, wait,
+  drop, none; busy, follow off, too old, acted on, the main chat), `api.test.ts` (show_thread through the SDK: spoken
+  both ways, details, not found, the audit; a read-only connection; read_thread, reply_thread and create_task setting
+  it, a refused one not; another person and the shared login never), `spoken-core.test.ts` (its sentence over hostile
+  titles; no sentence says "chef"), `chat-api.test.ts` (`voiceFocus` to the owner's session only, each read noted).
 - **Not built yet**: `get_task_result` and the chief's `--spoken` sentences, the chief's skill rule for connector
   messages; step 3, questions back with up to three choices, cancel, mails to the owner; step 4 (optional), direct
   agents for chosen projects and a Settings page for the connections and the audit. Never: answering decisions by voice.
