@@ -2,27 +2,35 @@
 // VOICE_TEST_PRE_DATABASE_URL, migrated up to 0052 only (this build on a database before 0053). Skipped without them.
 // Never point them at a database that matters: the tests delete what they find.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import path from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
 import * as schema from "../../db/schema";
+import { decryptWith } from "../crypto-core";
 import { postUserMessage, type Writer } from "../chief/chat-store";
 import { listAudit, writeAudit, type Db } from "../mcp/store";
 import {
   activeCall,
   addClosed,
   bumpCall,
+  clearKey,
   closedList,
   endCall,
   expireStale,
   getCall,
+  getKeyEnc,
   getSettings,
   listCalls,
   removeClosed,
+  setAgentId,
   setCaps,
   setEnabled,
+  setKey,
   startCall,
   usage,
   voiceReady,
@@ -30,6 +38,7 @@ import {
   VoiceNotReady,
   writesSince,
 } from "./store";
+import { fakeElevenLabs } from "./elevenlabs-fake";
 
 const URL = process.env.VOICE_TEST_DATABASE_URL;
 const PRE = process.env.VOICE_TEST_PRE_DATABASE_URL;
@@ -50,7 +59,9 @@ describe("the voice call's database (0053)", { skip: !URL && "no VOICE_TEST_DATA
     await pool?.end();
   });
   beforeEach(async () => {
-    await q("delete from voice_calls; update voice_settings set enabled = false, closed_projects = '{evoplayground,omv-prototype}', daily_cap_minutes = 30, monthly_cap_minutes = 700 where id = 1");
+    await q(
+      "delete from voice_calls; update voice_settings set enabled = false, closed_projects = '{evoplayground,omv-prototype}', daily_cap_minutes = 30, monthly_cap_minutes = 700, api_key_enc = null, api_key_hint = null, agent_id = null where id = 1",
+    );
   });
 
   it("ready, its one row made by the migration: off, the payroll project closed by its folder and its old name, 30 and 700 minutes", async () => {
@@ -76,6 +87,60 @@ describe("the voice call's database (0053)", { skip: !URL && "no VOICE_TEST_DATA
     assert.equal(await removeClosed(db, "evoplayground", "test"), true);
     assert.equal(await removeClosed(db, "evoplayground", "test"), false);
     assert.deepEqual(await closedList(db), ["omv-prototype", "armata"]);
+  });
+
+  it("the ElevenLabs key kept encrypted with its note (no character of it), cleared; the agent's id; refused shapes", async () => {
+    assert.equal(await getKeyEnc(db), null);
+    await setKey(db, "v1:aXY=:dGFn:Y3Q=", "set 2026-12-19 18:02Z by genie", "test");
+    assert.deepEqual(await getSettings(db), { enabled: false, closedProjects: ["evoplayground", "omv-prototype"], dailyCapMinutes: 30, monthlyCapMinutes: 700, keySet: true, keyHint: "set 2026-12-19 18:02Z by genie", agentId: null });
+    assert.equal(await getKeyEnc(db), "v1:aXY=:dGFn:Y3Q=");
+    await assert.rejects(setKey(db, "sk_plain_key_0123456789", "x", "test"), VoiceError);
+    await setAgentId(db, "agent_01jabc", "test");
+    await assert.rejects(setAgentId(db, "agent; drop table", "test"), VoiceError);
+    assert.equal(await clearKey(db, "test"), true);
+    assert.equal(await clearKey(db, "test"), false);
+    const s = await getSettings(db);
+    assert.deepEqual([s.keySet, s.keyHint, s.agentId], [false, null, "agent_01jabc"]);
+  });
+
+  it("the CLI itself (scripts/voice.mts): key set from stdin kept encrypted and never printed; key status; agent plan and apply against a fake API", async () => {
+    const KEY = "sk_e2e_" + randomBytes(20).toString("hex");
+    const enc = randomBytes(32).toString("hex");
+    const fake = await fakeElevenLabs({ key: KEY });
+    const admin = path.resolve(import.meta.dirname, "../../..");
+    const cli = (args: string[], stdin = "") =>
+      new Promise<{ code: number; out: string }>((resolve) => {
+        const child = execFile(
+          process.execPath,
+          ["--import", "tsx", "scripts/voice.mts", ...args],
+          { cwd: admin, env: { NODE_ENV: "test", PATH: process.env.PATH, HOME: process.env.HOME, VOICE_DATABASE_URL: URL, APP_ENC_KEY: enc, ELEVENLABS_API_BASE: fake.base, APP_PUBLIC_HOSTS: "box.voice.test" }, timeout: 60_000 },
+          (err: Error | null, stdout: string, stderr: string) => resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out: `${stdout}${stderr}` }),
+        );
+        child.stdin!.end(stdin);
+      });
+    try {
+      const set = await cli(["key", "set"], `${KEY}\n`);
+      assert.equal(set.code, 0, set.out);
+      assert.match(set.out, /Kept the ElevenLabs key, encrypted with APP_ENC_KEY/);
+      const stored = (await getKeyEnc(db))!;
+      assert.equal(decryptWith(Buffer.from(enc, "hex"), stored), KEY);
+      const plan = await cli(["agent", "plan"]);
+      assert.equal(plan.code, 0, plan.out);
+      assert.match(plan.out, /No agent yet: apply makes "Spiridush voice · box\.voice\.test"/);
+      assert.equal(fake.writes().length, 0);
+      const apply = await cli(["agent", "apply"]);
+      assert.equal(apply.code, 0, apply.out);
+      const agentId = (await getSettings(db)).agentId;
+      assert.ok(agentId && fake.agents.has(agentId), apply.out);
+      const status = await cli(["key", "status"]);
+      const all = `${set.out}${plan.out}${apply.out}${status.out}`;
+      assert.ok(!all.includes(KEY) && !all.includes(KEY.slice(-4)) && !all.includes(enc), "neither the key, its end, nor APP_ENC_KEY printed");
+      const wrong = await cli(["key", "set", KEY]);
+      assert.equal(wrong.code, 2, "a key as an argument is refused");
+      assert.ok(!wrong.out.includes(KEY));
+    } finally {
+      await fake.close();
+    }
   });
 
   it("one call not ended per owner, even two starts at once; ended once, its seconds; stale ones expired; the log", async () => {
@@ -167,6 +232,7 @@ describe("before migration 0053", { skip: !PRE && "no VOICE_TEST_PRE_DATABASE_UR
     await assert.rejects(startCall(db, { owner: OWNER, provider: "stand-in", expiresAt: inMin(15) }), VoiceNotReady);
     await assert.rejects(usage(db, OWNER), VoiceNotReady);
     await assert.rejects(setEnabled(db, true, "test"), VoiceNotReady);
+    await assert.rejects(getKeyEnc(db), VoiceNotReady);
     assert.deepEqual(await closedList(db), ["evoplayground", "omv-prototype"]);
     assert.equal(await writesSince(db, owner.subject, 600_000), 0);
     // the connector's audit as before (no call column named)

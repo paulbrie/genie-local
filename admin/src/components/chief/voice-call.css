@@ -64,8 +64,9 @@
   @apply text-sm font-semibold;
 }
 
+/* the state on a row of its own under the title (a long one, "Waiting for your yes", wrapped the fold button alone) */
 .chf-vc-state {
-  @apply text-xs text-muted-foreground;
+  @apply order-last basis-full pl-[1.125rem] text-xs text-muted-foreground;
 }
 
 .chf-vc[data-state="confirming"] .chf-vc-state {

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { agentReply, autoEnd, CALL_PAGE, callReducer, clockOf, INITIAL_CALL, pendingOf, shownState, TRANSCRIPT_MAX, type CallEvent, type CallState } from "./call-core";
+import { speechEnv } from "../speech-input-core";
+import { agentReply, autoEnd, CALL_PAGE, callReducer, clockOf, CONSENT_LINE, INITIAL_CALL, micProblem, pendingOf, shownState, TRANSCRIPT_MAX, type CallEvent, type CallState } from "./call-core";
 
 // The call panel's rules: its states, the transcript, a write waiting for the yes, when the page ends a call itself,
 // and what the agent gets back from a tool.
@@ -92,5 +93,27 @@ describe("a tool's answer for the agent", () => {
     assert.deepEqual(pendingOf("create_task", { project: "portail", description: "Ajoute." }, t)!.where, "Portail");
     assert.equal(pendingOf("read_thread", {}, r), null);
     assert.equal(pendingOf("reply_thread", {}, { spoken: "C'est posté." }), null);
+  });
+});
+
+describe("the microphone, asked before a call starts", () => {
+  const chrome = speechEnv({ ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36", secure: true, hasApi: true });
+  const iphone = speechEnv({ ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", secure: true, hasApi: true });
+  it("blocked (and where to allow it, per browser), declined, none, held, a plain http page; nothing started in each", () => {
+    const blocked = micProblem("NotAllowedError", chrome, "denied");
+    assert.equal(blocked.code, "blocked");
+    assert.match(blocked.words, /blocked for this site\. Allow it: the icon at the left of the address bar → Microphone → Allow \(and System Settings/);
+    assert.match(micProblem("NotAllowedError", iphone, "denied").words, /aA in the address bar → Website Settings → Microphone/);
+    assert.equal(micProblem("NotAllowedError", chrome, "prompt").code, "declined");
+    assert.equal(micProblem("NotFoundError", chrome).code, "none");
+    assert.equal(micProblem("NotReadableError", chrome).code, "busy");
+    assert.equal(micProblem("insecure", chrome).code, "insecure");
+    assert.equal(micProblem("NotAllowedError", { ...chrome, secure: false }).code, "insecure");
+    assert.match(micProblem("WeirdError", chrome).words, /the browser said WeirdError/);
+    for (const n of ["NotAllowedError", "NotFoundError", "NotReadableError", "insecure", null]) assert.match(micProblem(n, chrome).words, /Nothing was started\.$/);
+  });
+
+  it("the consent says what ElevenLabs keeps: no recording, the transcript 1 day", () => {
+    assert.match(CONSENT_LINE, /ElevenLabs keeps no recording and keeps the transcript 1 day/);
   });
 });

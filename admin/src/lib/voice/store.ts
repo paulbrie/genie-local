@@ -1,5 +1,5 @@
 // The voice call in the admin in the database (store.test.ts runs it on a throwaway Postgres): its settings (on or
-// off, the projects closed to voice, the caps), its calls (one not ended per owner, how long, how they ended, no word
+// off, the projects closed to voice, the caps, the ElevenLabs key encrypted and the agent's id), its calls (one not ended per owner, how long, how they ended, no word
 // of them) and the count of writes posted by voice. No "server-only" import and the db handed in, so the tests and
 // the CLI (scripts/voice.mts, scripts/mcp.mts) give their own; the app's is in ./index.ts. SQL only: migration 0053
 // isn't declared in schema.ts; before it everything throws VoiceNotReady, except the closed projects (the default
@@ -117,6 +117,51 @@ export async function removeClosed(db: Db, slug: string, by: string | null): Pro
           where id = 1 and ${slug.trim()} = any(closed_projects) returning id`,
     );
     return r.length > 0;
+  });
+}
+
+// ─── The ElevenLabs key and agent ───────────────────────────────────────────
+
+/**
+ * The key as kept: encrypted (crypto-core.ts' `v1:…`, APP_ENC_KEY), or null. Read only when a call starts and by the
+ * CLI's agent commands; never shown.
+ */
+export async function getKeyEnc(db: Db): Promise<string | null> {
+  return ready(async () => {
+    const [r] = await rows<{ api_key_enc: string | null }>(db, sql`select api_key_enc from voice_settings where id = 1`);
+    return r?.api_key_enc ?? null;
+  });
+}
+
+/**
+ * Keep a key, already encrypted, with its note (`api_key_hint`: when and by whom, never a character of the key). The
+ * agent id stays: a new key of the same account still reaches it.
+ */
+export async function setKey(db: Db, enc: string, note: string, by: string | null): Promise<void> {
+  if (!/^v1:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/.test(enc)) throw new VoiceError("The key must be kept encrypted.");
+  await ready(async () => {
+    await ensureRow(db);
+    await db.execute(sql`update voice_settings set api_key_enc = ${enc}, api_key_hint = ${note.slice(0, 200)}, updated_at = now(), updated_by = ${by} where id = 1`);
+  });
+}
+
+/** Forget the key (and its note); false when none was kept. The agent id stays, for a key set again. */
+export async function clearKey(db: Db, by: string | null): Promise<boolean> {
+  return ready(async () => {
+    const r = await rows<{ id: number }>(
+      db,
+      sql`update voice_settings set api_key_enc = null, api_key_hint = null, updated_at = now(), updated_by = ${by} where id = 1 and api_key_enc is not null returning id`,
+    );
+    return r.length > 0;
+  });
+}
+
+/** The agent `voice -- agent apply` made (its ElevenLabs id), or null to forget it. */
+export async function setAgentId(db: Db, agentId: string | null, by: string | null): Promise<void> {
+  if (agentId !== null && !/^[\w-]{1,100}$/.test(agentId)) throw new VoiceError("That isn't an ElevenLabs agent id.");
+  await ready(async () => {
+    await ensureRow(db);
+    await db.execute(sql`update voice_settings set agent_id = ${agentId}, updated_at = now(), updated_by = ${by} where id = 1`);
   });
 }
 

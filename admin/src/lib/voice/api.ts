@@ -16,6 +16,7 @@ import { TOOL_NAMES, WRITE_TOOLS, type Caller, type ToolRun, type ToolRunner } f
 import type { ToolName } from "../mcp/tools-core";
 import {
   callEndingOf,
+  callEndReasonOf,
   callExpiry,
   callLive,
   callView,
@@ -25,6 +26,7 @@ import {
   voiceCallOn,
   voiceOwnerRefusal,
   type CallEnding,
+  type CallEndReason,
   type CallRow,
   type ProviderName,
   type Usage,
@@ -32,7 +34,7 @@ import {
   type VoiceEnv,
   type VoiceSettings,
 } from "./core";
-import type { VoiceProvider, VoiceSession } from "./provider";
+import { VoiceMintFailed, VoiceNotConfigured, type VoiceProvider, type VoiceSession } from "./provider";
 import { VoiceNotReady } from "./store";
 
 /** What the handlers need of the database (store.ts, bound to a db). */
@@ -174,7 +176,8 @@ export function voiceApi(d: VoiceApiDeps) {
 
     /**
      * POST /api/voice/call: a new call (one at a time per owner: 409 with the one going on; the day's and month's caps:
-     * 429), its row, then what the page starts it with (the provider's: nothing for the stand-in; a token in part 2).
+     * 429, both before anything is minted), its row, then what the page starts it with (the provider's: nothing for the
+     * stand-in; for ElevenLabs a conversation token or signed URL minted for this call, the key never leaving here).
      */
     start: (req: Request) =>
       guarded(async () => {
@@ -198,9 +201,12 @@ export function voiceApi(d: VoiceApiDeps) {
         try {
           session = await p.mint(r.call);
         } catch (e) {
+          // (the row ends at once, so it counts its few seconds and frees the owner's one call)
           await d.store.end(r.call.id, "error");
-          log(`[voice] call ${r.call.id} couldn't start: ${e instanceof Error ? e.message : String(e)}`);
-          return fail(502, e instanceof Error ? e.message : "The call couldn't start.", "mint_failed");
+          if (e instanceof VoiceNotConfigured) return fail(503, e.message, "not_configured");
+          const code = e instanceof VoiceMintFailed ? e.code : "error";
+          log(`[voice] call ${r.call.id} couldn't start (${code})`);
+          return fail(502, e instanceof VoiceMintFailed ? e.message : "The call couldn't start on this server. Nothing was started.", "mint_failed");
         }
         log(`[voice] call ${r.call.id} started (${p.name}) by ${g.owner}`);
         return json(201, { call: callView(r.call), session, limits: LIMITS, usage: { ...u, dailyCapMinutes: g.settings.dailyCapMinutes, monthlyCapMinutes: g.settings.monthlyCapMinutes } });
@@ -216,14 +222,18 @@ export function voiceApi(d: VoiceApiDeps) {
         if (!c || c.ownerEmail !== g.owner) return fail(404, "No such call of yours.");
         const text = await cappedText(req, 1024);
         let how: CallEnding = "ended";
+        let why: CallEndReason | null = null;
         try {
-          how = callEndingOf((JSON.parse(text || "{}") as { how?: unknown }).how);
+          const b = JSON.parse(text || "{}") as { how?: unknown; why?: unknown };
+          how = callEndingOf(b.how);
+          why = callEndReasonOf(b.why);
         } catch {
           /* ended */
         }
         const ended = await d.store.end(c.id, how);
         d.confirms.dropCall(c.id);
-        if (!c.endedAt) log(`[voice] call ${c.id} ended (${how})`);
+        // (why: a fixed code the page sends, kept in the log only: connection_lost, mic, start_failed…)
+        if (!c.endedAt) log(`[voice] call ${c.id} ended (${how}${why ? `: ${why}` : ""})`);
         return json(200, { call: ended ? callView(ended) : null });
       }),
 

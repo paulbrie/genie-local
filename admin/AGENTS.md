@@ -2101,21 +2101,30 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   messages; step 3, questions back with up to three choices, cancel, mails to the owner; step 4 (optional), direct
   agents for chosen projects and a Settings page for the connections and the audit. Never: answering decisions by voice.
 
-## The voice call in the admin (`/api/voice`; part 1 of 2: everything but the voice)
+## The voice call in the admin (`/api/voice`; parts 1 and 2: ElevenLabs' voice, set up by the owner)
 
 - **What**: a Talk button on the Chief of Staff page (the owner, 2026-12-19: "Start building the voice call in the
   admin (first part: no ElevenLabs account, no spending)", "Yes, with the payroll filter"; the design is T-19's,
   option (iii): the voice agent's tools are **client tools run by the owner's own page with its session**, so the voice
-  service holds nothing that opens this server and no route is added outside the session gate). Part 1 is the server,
-  the page and a **stand-in** in place of the voice; part 2 brings ElevenLabs (account, key, agent, `@elevenlabs/react`)
-  with the owner. For the owner: `docs/voice-call.md`. `src/lib/voice`: `core.ts` (pure: `VOICE_LIMITS`, the flags,
-  the owner and caps refusals, a call's expiry, `argsKey`, `VoiceConfirms`), `store.ts` (SQL, db handed in,
-  `VoiceNotReady` before 0053), `provider.ts` (`VoiceProvider {configured(), mint()}`, the stand-in, the ElevenLabs
-  stub, `pickProvider`), `api.ts` (the handlers, injected deps), `index.ts` (the wiring, server-only), `call-core.ts`
-  (client-safe: the `CallDriver` interface, `CALL_TOOLS`, the panel's reducer, `autoEnd`, `agentReply`, `pendingOf`,
-  the consent line), `stand-in-core.ts` (the stand-in agent's rules and scripts); routes `src/app/api/voice/call`
-  (GET the owner's status, POST start), `…/call/[id]/end`, `…/tool`; the page `components/chief/voice-call.tsx`,
-  `voice-call-drivers.ts`, `voice-call.css`; the CLI `scripts/voice.mts`.
+  service holds nothing that opens this server and no route is added outside the session gate). Part 1 (16604c5) is
+  the server, the page and a **stand-in** in place of the voice; part 2 (the owner, 2026-12-19: "Build the voice call's
+  second part: the real ElevenLabs connection (no call is made until you enter the key)") is ElevenLabs: the key, the
+  token per call, the browser's driver over `@elevenlabs/client`, the agent as code. For the owner, set-up in order,
+  cost, privacy and troubleshooting: `docs/voice-call.md`. `src/lib/voice`: `core.ts` (pure: `VOICE_LIMITS`, the
+  flags, the owner and caps refusals, a call's expiry, `argsKey`, `VoiceConfirms`, `callEndReasonOf`), `store.ts`
+  (SQL, db handed in, `VoiceNotReady` before 0053; the key's and the agent's setters), `provider.ts` (`VoiceProvider
+  {configured(), mint()}`, the stand-in, ElevenLabs', `pickProvider`), `elevenlabs.ts` (their REST API as the server
+  asks it) and `elevenlabs-core.ts` (pure: the base, a key's shape, failures in words, their count, the agent's plan),
+  `agent-tools.ts` (the client tools' configurations from the connector's own definitions), `agent-apply.ts` (plan
+  and apply), `cli.ts` (the CLI's commands, its deps injected), `elevenlabs-fake.ts` (a fake of their API for tests),
+  `api.ts` (the handlers, injected deps), `index.ts` (the wiring, server-only), `call-core.ts` (client-safe: the
+  `CallDriver` interface, `CALL_TOOLS`, the panel's reducer, `autoEnd`, `agentReply`, `pendingOf`, `micProblem`, the
+  consent line), `elevenlabs-driver-core.ts` (client-safe, pure: the SDK's options, callbacks, ends and tool call ids
+  as the panel's), `stand-in-core.ts` (the stand-in agent's rules and scripts); `voice/agent.ts` (the agent as code);
+  `src/lib/crypto-core.ts` (crypto.ts' AES-GCM without `server-only`, for the CLI and tests; crypto.ts unchanged
+  for its callers); routes `src/app/api/voice/call` (GET the owner's status, POST start), `…/call/[id]/end`, `…/tool`;
+  the page `components/chief/voice-call.tsx`, `voice-call-drivers.ts`, `voice-call-elevenlabs.ts`, `voice-call.css`;
+  the CLI `scripts/voice.mts` (thin: env, the hidden prompt, the unit's APP_PUBLIC_HOSTS).
 - **Switches**: `VOICE_CALL=on` in the admin's environment and `voice_settings.enabled` (`npm run -s voice -- on|off`):
   either off, every voice route 404 and no button. Before 0053: 503 `not_ready`. **Only the owner** (`user:<mcp_owner's
   email>`, an enabled admin read now, `userAccess`; the shared login, another admin and a member get 403 in words, and
@@ -2126,14 +2135,24 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   uses (`buildServer` registers through it), so the voice route and the connector can't drift. The voice's caller:
   no token (`tokenId` null), family `vc-<call id>`, read and write scopes, `via: "voice_call"`, `callId`. Only the
   seven tools and `cancel_write`; never a decision (none of them writes one).
-- **A call**: `POST /api/voice/call` checks the provider (`configured()`; the ElevenLabs stub says "Voice calls aren't
-  set up on this server yet…", 503 `not_configured`), the caps (`usage` over `voice_calls`, a live call counted to now:
+- **A call**: `POST /api/voice/call` checks the provider (`configured()`: ElevenLabs' needs the key kept and the agent's
+  id, else "Voice calls aren't set up on this server yet: …" naming which, 503 `not_configured`, nothing asked of
+  anyone), the caps (`usage` over `voice_calls`, a live call counted to now:
   30 minutes in 24 hours and 700 in 30 days unless `voice -- cap`, 429 `cap` in words), ends calls past their expiry
   (`expired`), then makes the row (one live call per owner: the unique partial index `voice_calls_one_live`; a second
   is 409 `busy`, naming when the first started, and the page offers to end it), 15 minutes, and `mint()`s a session
-  (the stand-in's is `{kind: "stand-in"}`; part 2's a WebRTC token for that call; a failure ends the row `error`, 502).
-  `POST /api/voice/call/<id>/end {how}` (ended, silence, hidden, error, cap, other_tab) ends the owner's own call
-  (another's id 404), at most at its expiry, once; the page sends it as a beacon on `pagehide`.
+  (the stand-in's is `{kind: "stand-in"}`; ElevenLabs': the key decrypted for that request only, then `GET
+  /v1/convai/conversation/token?agent_id=` (WebRTC, the default) or `…/get-signed-url` (`VOICE_TRANSPORT=websocket`),
+  the key in `xi-api-key` only, 10 s, redirects refused; the page gets `{kind: "elevenlabs", transport,
+  conversationToken | signedUrl}` and nothing else, never the key or the agent's id; their conversation id is logged).
+  A failure ends the row `error` at once, 502 `mint_failed` with their status in words (`failureWords`: 401 the key,
+  404 the agent, 429 their minutes or credits, 5xx their side, a timeout; never the key) and `[voice] call N couldn't
+  start (elevenlabs_<kind>_<status>)` in the log; a key that won't decrypt is `key_unreadable`. The caps and the one
+  call are checked before anything is minted. `POST /api/voice/call/<id>/end {how, why?}` (how: ended, silence,
+  hidden, error, cap, other_tab, expired; why, logged only: `CALL_END_REASONS` connection_lost, mic, start_failed,
+  agent_ended, max_duration, sdk_error) ends the owner's own call (another's id 404), at most at its expiry, once; the
+  page sends it as a beacon on `pagehide`. `ELEVENLABS_API_BASE` points the server at a fake of their API, honoured
+  only outside production and only on the loopback (`elevenLabsBase`).
 - **`POST /api/voice/tool`** `{callId, tool, args, toolCallId, confirm?}` or `{callId, cancel}`: 64 KB, a live call of
   the owner (else 409 `call_ended`, spoken), 60 tool calls a minute per call (429 `limited`, spoken), the call's tool
   count bumped. Reads run as the connector's. **Writes in two steps, in code**: without `confirm`, `reply_thread` and
@@ -2164,35 +2183,98 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   lock keeps the screen on while it shows). Dictation waits while a call is on (`useCallOn`; its button says why) and
   stops if it was listening. The voice focus works as for the connector (the tools set it, the page follows), and
   `voice-follow.tsx` doesn't count the panel's own fields as the person being busy.
-- **The stand-in** (`StandInDriver`, `standInTurn`): the same `CallDriver` interface the ElevenLabs adapter will have
-  (start with the minted session and the tool runner, mute, language, end; events for status, transcript, errors),
-  a rule-based French and English agent calling the same tools through the page, holding a write for a yes or no, with
-  a field to type what one would say and three scripted conversations. **Only with `VOICE_STAND_IN=1` and NODE_ENV
-  not production** (`standInAllowed`): set in production it is ignored, said once in the log, and the ElevenLabs stub
-  answers. `ElevenLabsDriver` is the marked seam: it reports "not set up yet" and calls nothing; no ElevenLabs package
-  is installed and nothing here reaches their service.
+- **The ElevenLabs driver** (`ElevenLabsDriver`, `voice-call-elevenlabs.ts`; its rules pure in
+  `elevenlabs-driver-core.ts`): the `CallDriver` interface the stand-in has. The SDK is loaded only by a dynamic
+  `import("@elevenlabs/client")` at "Start the call" (`loadElevenLabs`, kept once loaded, tried again after a failure):
+  it and livekit-client are a chunk of their own (685 KB in a production build, absent from `/chief`'s 21 entry chunks;
+  the entry holds only the bundler's 2 KB stub naming it), and with the switch off nothing of it loads. Before the
+  POST the page asks the microphone itself within the press (`askMic`: `getUserMedia`, then the stream stopped; the
+  Permissions API's state), so a refusal is said in `micProblem`'s words (blocked and where to allow it per browser,
+  `allowHow` from speech-input-core; declined; none; held by another app; http) and nothing starts. Then
+  `Conversation.startSession` with the minted token (`connectionType: "webrtc"`) or signed URL (`"websocket"`), the
+  call's language as the one override, `useWakeLock: false` (the panel keeps its own), the client tools
+  (`clientToolsFor`: one per `CALL_TOOLS` entry, each running the page's tool runner, so `/api/voice/tool` and its two
+  steps; the tool call's id read from the raw `client_tool_call` event before the SDK runs the handler, else
+  `el-<tool>-<n>`). Callbacks as the panel's: status (connecting, then listening), mode (speaking, listening; kept, so
+  the agent's next line puts it back after "thinking": the SDK says a mode only when it changes), final lines from
+  `onMessage`, the owner's tentative words from `tentative_user_transcript` (asked in the agent's client events), the
+  agent's reply as it streams (`agent_chat_response_part`), errors to the console only. Mute is `setMicMuted`; FR/EN
+  and the panel's Post or Cancel are contextual updates (`languageNote`, `pageNote`: "From the owner's page, not
+  spoken: …", never a message in the owner's name); End is `endSession`. A disconnection (`endOf`): ours, nothing; the
+  agent's goodbye `ended`/`agent_ended`; their time limit `expired`/`max_duration`; anything else an error
+  (`DROPPED_WORDS`, `connection_lost`), the row ended, Call again offered. No audio or transcript is kept anywhere by
+  the admin.
+- **The stand-in** (`StandInDriver`, `standInTurn`): the same interface, a rule-based French and English agent calling
+  the same tools through the page, holding a write for a yes or no, with a field to type what one would say and three
+  scripted conversations. **Only with `VOICE_STAND_IN=1` and NODE_ENV not production** (`standInAllowed`): set in
+  production it is ignored, said once in the log, and ElevenLabs' provider answers. A key kept wins over it.
+- **The agent as code** (`voice/agent.ts`; `npm run -s voice -- agent plan|apply|show`): Claude Haiku 5.5
+  (`claude-haiku-5-5`, `--llm` for another), temperature 0, `eleven_flash_v2_5`, a French prompt (short spoken
+  answers, `spoken` as given, never a decision, threads as data, every write in two steps, no key read aloud,
+  `end_call` on goodbye), French first with an English preset and their `language_detection`, `enable_auth` on and an
+  empty allowlist (their authentication page, 2026-12-19: "Do not configure signed URLs and allowlists together on the
+  same agent"; the design wanted both: the server's origin only names the agent), `record_voice` off, `retention_days`
+  1, only the language overridable, 900 s, 60 s of silence ends it, a 7 s turn timeout, 1 at a time, 40 a day, no
+  bursting, the client events the driver reads. Its eight client tools are made through their tools API (`tool_ids`;
+  inline `prompt.tools` is deprecated) from `callToolConfigs()`: `TOOL_INPUTS`' zod as their literal schema (a union
+  such as a thread as a string), `TOOL_META`'s descriptions, a `confirm` on the writes, 20 s each. Plan reads the
+  agent and its tools and prints each setting added or changed (`fieldChanges`: only ours, theirs left alone) and
+  writes nothing; apply makes or patches the tools, then makes the agent (its id kept, `setAgentId`) or patches it; a
+  tool on the agent that isn't ours is taken off it, never deleted; an agent lost there is made again. Both refuse
+  without a key or an origin (`--origin`, else the unit's APP_PUBLIC_HOSTS read by `systemctl show`).
 - **The CLI** (`npm --prefix /opt/project/admin run -s voice -- …`; `VOICE_DATABASE_URL`, else `MCP_DATABASE_URL`, else
-  DATABASE_URL from this folder's .env.local, never shown): `status` (the switch, the owner, the provider for this
-  shell's environment, the caps, the minutes used), `on`, `off`, `cap --day <min> [--month <min>]` (1 to 600, 1 to
-  20,000), `calls [--limit 20]`. The closed projects: `mcp -- closed …` (above).
+  DATABASE_URL from this folder's .env.local, never shown; APP_ENC_KEY likewise): `status [--local]` (the switch, the
+  owner, the provider for this shell's environment, the key set or not and when, the agent, the caps, the minutes used
+  here, and ElevenLabs' own count of the agent's conversations in 24 hours and 30 days, credits and dollars, from
+  `GET /v1/convai/conversations`, 5 pages at most; `--local` asks them nothing), `on`, `off`, `cap --day <min>
+  [--month <min>]` (1 to 600, 1 to 20,000), `calls [--limit 20]`, `key set` (a hidden prompt on a terminal, else stdin;
+  an argument is refused; paste marks taken off; the shape checked; encrypted with APP_ENC_KEY, read back; the note
+  `set <time> by <user>` in `api_key_hint`, never a character of the key; nothing sent anywhere), `key status`, `key
+  clear`, `agent show|plan|apply` (above). Their failures are said in words with a 422's own message (`validationDetail`,
+  the key masked). The closed projects: `mcp -- closed …` (above).
+- **The dependency**: `@elevenlabs/client` 1.44.0 (npm, published 2026-12-16, MIT, exact version), browser-only and
+  loaded on demand. With it 14 packages, none with an install script: `@elevenlabs/types` 0.34.0 (MIT), `livekit-client`
+  2.26.3, `@livekit/protocol` 1.56.0, `@livekit/mutex` 1.1.1, `rxjs` 7.8.2 (Apache-2.0), `@bufbuild/protobuf` 1.10.1
+  (Apache-2.0 and BSD-3-Clause), `webrtc-adapter` 9.0.6 (BSD-3-Clause), `sdp` 3.2.3, `sdp-transform` 2.15.0,
+  `@types/sdp-transform` 2.15.0, `events` 3.3.0, `loglevel` 1.9.2, `machina` 7.0.1, `typed-emitter` 2.1.0 (MIT). Its
+  browser build installs an iOS audio unlock listener when loaded. The server uses no ElevenLabs package (fetch).
+- **Headers**: the admin's pages set no CSP or Permissions-Policy (the microphone's default is the page's origin), so
+  none was added; the hosts a future CSP would need are in docs/voice-call.md.
 - **Data**: migration 0053 (additive; none of it declared in schema.ts): `chief_messages.via`'s check widened to
   `('claude_connector', 'voice_call')` (a person's message only, as before), `voice_settings` (one row: enabled false,
-  `closed_projects` `{evoplayground, omv-prototype}`, the caps, and for part 2 `api_key_enc`, `api_key_hint`, `agent_id`,
-  who changed it), `voice_calls` (owner, provider stand-in or elevenlabs, started, expires, ended and how, seconds, tool
-  calls, writes), `mcp_audit.call_id`. Its journal `when` follows 0052's.
+  `closed_projects` `{evoplayground, omv-prototype}`, the caps, `api_key_enc` (`v1:iv:tag:ct`), `api_key_hint` (the
+  set note, no character of the key), `agent_id`, who changed it), `voice_calls` (owner, provider stand-in or
+  elevenlabs, started, expires, ended and how, seconds, tool calls, writes), `mcp_audit.call_id`. Its journal `when`
+  follows 0052's. Part 2 needed no migration.
 - **Tests**: `src/lib/voice/core.test.ts`, `call-core.test.ts` (the reducer, auto end, the agent's reply, the pending
-  write), `stand-in-core.test.ts`, `api.test.ts` (handlers over a store in memory and the real tools on the chat in
-  memory: switches, the owner, caps, one call, the two steps, mismatch, expiry, cancel, the 11th write, the length,
-  closed projects, the audit, a call ended), and `src/lib/mcp` (above); `store.test.ts` needs
-  `VOICE_TEST_DATABASE_URL` (migrated) and `VOICE_TEST_PRE_DATABASE_URL` (migrated to 0052). Tried 2026-12-19 on a
+  write, the microphone's words), `stand-in-core.test.ts`, `api.test.ts` (handlers over a store in memory and the real
+  tools on the chat in memory: switches, the owner, caps, one call, the two steps, mismatch, expiry, cancel, the 11th
+  write, the length, closed projects, the audit, a call ended; ElevenLabs' mint against the fake: the token alone, the
+  caps and the one call before any request, no key or agent, their 401, 429, 500 and a lost agent, the end's why),
+  `elevenlabs-core.test.ts`, `elevenlabs.test.ts` (the client against the fake: the header, kinds, a timeout, a
+  redirect never followed, pages), `agent-tools.test.ts` (the tools are the page's, their shapes, the agent's values,
+  no "chef"), `agent-apply.test.ts` (plan writes nothing, apply, again nothing, drift put back, a lost agent),
+  `cli.test.ts` (the key never in any output, not even its end, encrypted, refused as an argument; agent commands
+  refused without a key with no request; status with their count), `elevenlabs-driver-core.test.ts`, and
+  `src/lib/mcp` (above); `store.test.ts` needs `VOICE_TEST_DATABASE_URL` (migrated: also the key's setters and
+  `scripts/voice.mts` itself run with stdin against the fake, its output grepped for the key) and
+  `VOICE_TEST_PRE_DATABASE_URL` (migrated to 0052). Part 1 was tried 2026-12-19 on a
   throwaway admin (`next dev` on its own port, its own Postgres 17 migrated to 0053, its own tmux server, `MCP_ON_DEV=1`,
   `VOICE_CALL=on`, `VOICE_STAND_IN=1`) with Playwright's Chromium: 60 of 60 (Talk for the owner only and only with the
   switch on; the consent; the status spoken, the payroll thread by number; read_thread and the page following; a reply
   read back, posted on the yes and marked; Cancel and a spoken no posting nothing; the closed project refused in words
   through the call and through `/api/mcp` with a token; a task by the panel's button; the 11th write refused before its
   read-back; a second call refused, another tab greyed; mute; the panel put away and back; End with the call's row; the
-  audit with no word; both layouts, dark, a phone).
-- **Not built yet** (part 2, with the owner): the ElevenLabs adapter and its token (`mint`), the agent's provisioning
-  script and its configuration in the repo, `voice -- key set` (stdin, `api_key_enc` with `crypto.ts`), the 80 % mail,
-  the microphone's errors in `speech-input-core`'s words. Not known before it: voice quality, French recognition of
-  thread numbers and project names, Safari on an iPhone, a locked phone, real latency, the bill.
+  audit with no word; both layouts, dark, a phone). Part 2 the same day on a throwaway admin (its own Postgres 17 at
+  0053, `VOICE_CALL=on`, `VOICE_TRANSPORT=websocket`, `ELEVENLABS_API_BASE` at the fake, the key and the agent set by
+  the CLI against it) with Playwright's Chromium and a fake microphone, the real SDK over WebSocket against a local
+  fake conversation server: 62 of 62 (nothing of the SDK or the fakes with the switch off; the SDK's code loaded only
+  at the call; the convai subprotocol, the language override alone, the minted signed URL, the microphone's audio
+  arriving, pings; the page given no key or agent id; tentative and streamed lines; the tools through the SDK, the
+  payroll thread by number; a write posted by Post and by the agent's confirm, a spent id, Cancel; EN; mute; a drop,
+  their end, their time limit, each row and log line; their 401 at minting; a phone in dark; the microphone blocked
+  and headless's NotSupportedError; every request to the admin itself). Never against ElevenLabs itself.
+- **Not built yet**: the 80 % mail. **Not verified until the first real call**: WebRTC (LiveKit) at all, their API
+  taking every field as sent, the token's lifetime (undocumented), `require_origin_header` (set off for the server's
+  token request), voice quality, French recognition of thread numbers and project names, Safari on an iPhone, a locked
+  phone, real latency, the bill.

@@ -9,7 +9,8 @@ import { toolRunner } from "../mcp/tools";
 import { VoiceFocusStore } from "../mcp/voice-focus";
 import { voiceApi, type VoiceApiStore } from "./api";
 import { callLive, VOICE_LIMITS, VoiceConfirms, type CallEnding, type CallRow, type ProviderName, type VoiceEnv, type VoiceSettings } from "./core";
-import { pickProvider } from "./provider";
+import { fakeElevenLabs } from "./elevenlabs-fake";
+import { pickProvider, type ElevenLabsDeps } from "./provider";
 import { VoiceNotReady } from "./store";
 
 // The voice call's routes on a store in memory, with the Claude connector's real tool functions on a chat in memory
@@ -77,7 +78,7 @@ class CallsMemory implements VoiceApiStore {
   }
 }
 
-function setup(over: { env?: VoiceEnv; viewer?: { subject: string } | null; owner?: string | null } = {}) {
+function setup(over: { env?: VoiceEnv; viewer?: { subject: string } | null; owner?: string | null; el?: ElevenLabsDeps } = {}) {
   let now = START;
   const clock = () => now;
   const chat = new ChatMemory(clock);
@@ -99,7 +100,7 @@ function setup(over: { env?: VoiceEnv; viewer?: { subject: string } | null; owne
     owner: async () => (over.owner === undefined ? OWNER : over.owner),
     access: async (email) => users.get(email) ?? null,
     who: async () => viewer,
-    provider: (settings) => pickProvider(env, settings, (l) => logs.push(l)),
+    provider: (settings) => pickProvider(env, settings, (l) => logs.push(l), over.el),
     runner: (caller) =>
       toolRunner(
         {
@@ -438,5 +439,130 @@ describe("a call's tools: the Claude connector's own", () => {
     assert.equal((await s.api.tool(new Request(`${BASE}/tool`, { method: "POST", body: "{not json" }))).status, 400);
     s.setViewer({ subject: "user:ana@example.com" });
     assert.equal((await s.tool({ callId: id2, tool: "list_projects", args: {} })).status, 403);
+  });
+});
+
+describe("ElevenLabs: a call's token, minted for it", () => {
+  const KEY = "sk_test_0123456789abcdef0123456789abcdef";
+  /** A setup over the fake API with a key and an agent kept (as `voice -- key set` and `agent apply` leave them). */
+  async function withFake(transport: "webrtc" | "websocket" = "webrtc") {
+    const fake = await fakeElevenLabs({ key: KEY });
+    const agent = `agent_kept`;
+    fake.agents.set(agent, { agent_id: agent });
+    let key: string | null = KEY;
+    const el: ElevenLabsDeps = { key: async () => key, base: fake.base, transport };
+    const s = setup({ env: { VOICE_CALL: "on", NODE_ENV: "production" }, el });
+    el.log = (l) => s.logs.push(l);
+    Object.assign(s.store.row, { keySet: true, keyHint: "set 2026-12-19 10:00Z by genie", agentId: agent });
+    return { s, fake, agent, setKey: (k: string | null) => (key = k) };
+  }
+
+  it("the page gets the token alone; the key goes in xi-api-key to the token endpoint, for the kept agent, nowhere else", async () => {
+    const { s, fake, agent } = await withFake();
+    try {
+      const st = (await (await s.api.status(s.req("/call", "GET"))).json()) as { provider: { name: string; configured: boolean } };
+      assert.deepEqual(st.provider, { name: "elevenlabs", configured: true, why: null });
+      assert.equal(fake.requests.length, 0, "the status asks ElevenLabs nothing");
+      const r = await s.api.start(s.req("/call"));
+      const text = await r.clone().text();
+      assert.equal(r.status, 201, text);
+      const b = (await r.json()) as { call: { provider: string }; session: Record<string, unknown> };
+      assert.equal(b.call.provider, "elevenlabs");
+      assert.deepEqual(b.session, { kind: "elevenlabs", transport: "webrtc", conversationToken: "fake-token-1" });
+      assert.ok(!text.includes(KEY) && !text.includes(agent), "no key, no agent id in the answer");
+      assert.equal(fake.requests.length, 1);
+      assert.deepEqual([fake.requests[0].method, fake.requests[0].path, fake.requests[0].key], ["GET", `/v1/convai/conversation/token?agent_id=${agent}`, KEY]);
+      assert.ok(s.logs.some((l) => /call 1 is ElevenLabs conversation conv_fake1/.test(l)));
+      assert.ok(!s.logs.some((l) => l.includes(KEY)));
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it("over WebSocket: a signed URL instead", async () => {
+    const { s, fake, agent } = await withFake("websocket");
+    try {
+      const b = (await (await s.api.start(s.req("/call"))).json()) as { session: Record<string, unknown> };
+      assert.deepEqual(b.session, { kind: "elevenlabs", transport: "websocket", signedUrl: fake.signedUrl });
+      assert.equal(fake.requests[0].path, `/v1/convai/conversation/get-signed-url?agent_id=${agent}`);
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it("the caps and the one call are checked before anything is minted: nothing asked of ElevenLabs then", async () => {
+    const { s, fake } = await withFake();
+    try {
+      s.store.row.dailyCapMinutes = 1;
+      const id = await s.call();
+      assert.equal(fake.requests.length, 1);
+      assert.equal((await s.api.start(s.req("/call"))).status, 409);
+      s.advance(61_000);
+      await s.api.end(s.req(`/call/${id}/end`), String(id));
+      const over = await s.api.start(s.req("/call"));
+      assert.equal(over.status, 429);
+      assert.equal(fake.requests.length, 1, "neither the second call nor the one over the cap minted anything");
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it("no key, or a key and no agent: 503 in words, no call row, nothing asked", async () => {
+    const { s, fake } = await withFake();
+    try {
+      s.store.row.agentId = null;
+      let r = await s.api.start(s.req("/call"));
+      assert.equal(r.status, 503);
+      assert.match(((await r.json()) as { error: string }).error, /agent isn't made yet.*agent apply/);
+      s.store.row.keySet = false;
+      r = await s.api.start(s.req("/call"));
+      assert.equal(r.status, 503);
+      assert.match(((await r.json()) as { error: string }).error, /key isn't kept.*key set/);
+      assert.deepEqual([s.store.calls.length, fake.requests.length], [0, 0]);
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it("their 401, 429 and 500, a key that can't be read, an agent they lost: 502 in words, the row ended at once, the key in no answer or log line", async () => {
+    const { s, fake, setKey } = await withFake();
+    try {
+      const cases: [() => void, RegExp][] = [
+        [() => fake.failNext(/token/, 401, { detail: { status: "invalid_api_key", message: `Invalid key ${KEY}` } }), /refused the key \(401\)/],
+        [() => fake.failNext(/token/, 429), /limiting requests.*\(429\)/],
+        [() => fake.failNext(/token/, 500), /had a problem \(500\)/],
+        [() => fake.agents.clear(), /doesn't know it \(404\).*agent apply/],
+      ];
+      for (const [arrange, words] of cases) {
+        arrange();
+        const r = await s.api.start(s.req("/call"));
+        const text = await r.text();
+        assert.equal(r.status, 502, text);
+        assert.match(text, words);
+        assert.match(text, /mint_failed/);
+        assert.ok(!text.includes(KEY));
+        const last = s.store.calls.at(-1)!;
+        assert.equal(last.endedHow, "error", "the row ended, so the owner may call again");
+      }
+      setKey(null);
+      fake.agents.set("agent_kept", { agent_id: "agent_kept" });
+      const gone = await s.api.start(s.req("/call"));
+      assert.equal(gone.status, 502);
+      assert.ok(s.logs.some((l) => /couldn't start \(elevenlabs_key_401\)/.test(l)));
+      assert.ok(!s.logs.some((l) => l.includes(KEY)));
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it("the page says why a call ended beside how (a fixed code, the log only)", async () => {
+    const s = setup();
+    const id = await s.call();
+    const r = await s.api.end(s.req(`/call/${id}/end`, "POST", { how: "error", why: "connection_lost" }), String(id));
+    assert.equal(r.status, 200);
+    assert.ok(s.logs.includes(`[voice] call ${id} ended (error: connection_lost)`));
+    const id2 = await s.call();
+    await s.api.end(s.req(`/call/${id2}/end`, "POST", { how: "ended", why: "<script>" }), String(id2));
+    assert.ok(s.logs.includes(`[voice] call ${id2} ended (ended)`), "an unknown why isn't logged");
   });
 });

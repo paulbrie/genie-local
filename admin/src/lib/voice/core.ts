@@ -5,6 +5,8 @@
 
 import { createHash, randomBytes } from "node:crypto";
 
+import { CALL_END_REASONS, type CallEndReason } from "./call-core";
+
 export const VOICE_LIMITS = {
   /** a call's length at most */
   callMs: 15 * 60_000,
@@ -29,8 +31,12 @@ export const VOICE_LIMITS = {
 /** [how many, within how many ms], as the portal's RateLimiter takes them. */
 export const TOOL_CALL_LIMIT: [number, number] = [VOICE_LIMITS.toolCallsPerMinute, 60_000];
 
-/** What the environment says: `VOICE_CALL=on` lets voice calls be (the owner turns them on: `npm run voice -- on`). */
-export type VoiceEnv = { VOICE_CALL?: string; VOICE_STAND_IN?: string; NODE_ENV?: string };
+/**
+ * What the environment says: `VOICE_CALL=on` lets voice calls be (the owner turns them on: `npm run voice -- on`);
+ * `VOICE_TRANSPORT=websocket` carries them over ElevenLabs' WebSocket instead of WebRTC; `ELEVENLABS_API_BASE` a fake
+ * of their API on the loopback, outside production only (elevenlabs-core.ts).
+ */
+export type VoiceEnv = { VOICE_CALL?: string; VOICE_STAND_IN?: string; NODE_ENV?: string; VOICE_TRANSPORT?: string; ELEVENLABS_API_BASE?: string };
 
 export const voiceCallOn = (env: VoiceEnv) => env.VOICE_CALL === "on";
 
@@ -46,7 +52,10 @@ export type VoiceSettings = {
   closedProjects: string[];
   dailyCapMinutes: number;
   monthlyCapMinutes: number;
-  /** part 2's ElevenLabs key (encrypted) and agent: whether set, and the key's last characters */
+  /**
+   * The ElevenLabs key (kept encrypted with APP_ENC_KEY; never read here) and the agent: whether a key is set, and
+   * `keyHint`, when and by whom it was set (no character of the key: `api_key_hint` holds that note).
+   */
   keySet: boolean;
   keyHint: string | null;
   agentId: string | null;
@@ -55,6 +64,10 @@ export type VoiceSettings = {
 export const CALL_ENDINGS = ["ended", "expired", "silence", "hidden", "error", "cap", "other_tab"] as const;
 export type CallEnding = (typeof CALL_ENDINGS)[number];
 export const callEndingOf = (v: unknown): CallEnding => ((CALL_ENDINGS as readonly unknown[]).includes(v) ? (v as CallEnding) : "ended");
+
+/** Why a call ended beside `how`, as the page says it (call-core.ts): the log only, voice_calls keeps `how`. */
+export const callEndReasonOf = (v: unknown): CallEndReason | null => ((CALL_END_REASONS as readonly unknown[]).includes(v) ? (v as CallEndReason) : null);
+export type { CallEndReason };
 
 export type ProviderName = "stand-in" | "elevenlabs";
 

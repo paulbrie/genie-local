@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { argsKey, callExpiry, callLive, canonicalJson, capRefusal, standInAllowed, voiceCallOn, voiceOwnerRefusal, VOICE_LIMITS, VoiceConfirms } from "./core";
-import { ELEVENLABS_NOT_CONFIGURED, elevenLabsProvider, pickProvider, standInProvider, VoiceNotConfigured } from "./provider";
+import { ELEVENLABS_NO_AGENT, ELEVENLABS_NOT_CONFIGURED, elevenLabsProvider, pickProvider, standInProvider, VoiceNotConfigured } from "./provider";
 
 // The voice call's pure rules: the switches, who may call, the caps, a write's confirmation; and the providers.
 
@@ -19,7 +19,7 @@ describe("the switches", () => {
     assert.equal(standInAllowed({ VOICE_STAND_IN: "true", NODE_ENV: "development" }), false);
   });
 
-  it("the provider: a key kept means ElevenLabs (not configured in this build); else the stand-in where allowed; else not configured", async () => {
+  it("the provider: a key kept means ElevenLabs (configured once an agent is kept too); else the stand-in where allowed; else not configured", async () => {
     const dev = { VOICE_CALL: "on", VOICE_STAND_IN: "1", NODE_ENV: "development" };
     const none = { keySet: false, agentId: null };
     assert.equal(pickProvider(dev, none), standInProvider);
@@ -29,9 +29,11 @@ describe("the switches", () => {
     assert.equal(prod.name, "elevenlabs");
     assert.deepEqual(prod.configured(), { ok: false, why: ELEVENLABS_NOT_CONFIGURED });
     assert.match(logs[0], /ignored in production/);
-    const keyed = pickProvider(dev, { keySet: true, agentId: "agent_1" });
+    const el = { key: async () => "sk_x", base: "http://127.0.0.1:9", transport: "webrtc" as const };
+    const keyed = pickProvider(dev, { keySet: true, agentId: "agent_1" }, () => {}, el);
     assert.equal(keyed.name, "elevenlabs", "a kept key wins over the stand-in");
-    assert.match((keyed.configured() as { why: string }).why, /no ElevenLabs adapter/);
+    assert.deepEqual(keyed.configured(), { ok: true });
+    assert.deepEqual(pickProvider(dev, { keySet: true, agentId: null }, () => {}, el).configured(), { ok: false, why: ELEVENLABS_NO_AGENT });
     await assert.rejects(elevenLabsProvider(none).mint({ id: 1, ownerEmail: OWNER, expiresAt: new Date() }), VoiceNotConfigured);
   });
 });

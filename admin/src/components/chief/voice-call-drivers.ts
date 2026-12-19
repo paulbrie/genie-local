@@ -3,14 +3,15 @@
 // - StandInDriver: no sound, no outside service. The owner's sentences are typed (the panel's stand-in field, on a test
 //   instance only) and a scripted agent (stand-in-core.ts) turns each into the same client tools a real agent calls,
 //   says their `spoken` answers, and holds a write for the yes as a real agent must. For tests and a developer's hands.
-// - ElevenLabsDriver: the seam part 2 fills with ElevenLabs' React SDK (its conversation: startSession with the minted
-//   token, the client tools, onModeChange, onMessage, setMicMuted, sendContextualUpdate, endSession). This build has no
-//   such dependency and calls no one: it reports that voice calls aren't configured.
+// - ElevenLabsDriver (voice-call-elevenlabs.ts): their browser SDK, loaded when a call starts, over the session the
+//   server minted for the call; the same client tools, each run by the page with its own session.
 //
 // See AGENTS.md "The voice call in the admin".
 
 import type { CallDriver, CallLang, CallSession, DriverEvents } from "@/lib/voice/call-core";
 import { greeting, standInTurn, type HeldWrite } from "@/lib/voice/stand-in-core";
+
+import { ElevenLabsDriver } from "./voice-call-elevenlabs";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -94,25 +95,6 @@ export class StandInDriver implements CallDriver {
     await wait(Math.min(1600, 300 + text.length * 8));
     if (this.on === on && this.live) on.status("listening");
   }
-}
-
-/** Why an ElevenLabs call can't start in this build. */
-export const ELEVENLABS_DRIVER_MISSING = "Voice calls aren't set up on this server yet: the ElevenLabs connection comes with part 2 (an account, its key, the agent). Nothing was sent anywhere.";
-
-/**
- * The seam for ElevenLabs' conversation (part 2: @elevenlabs/react, WebRTC, the minted token, CALL_TOOLS as client
- * tools that call /api/voice/tool, its modes and messages as DriverEvents). This build has none of it: starting
- * reports that voice calls aren't configured, and nothing is sent anywhere.
- */
-export class ElevenLabsDriver implements CallDriver {
-  readonly kind = "elevenlabs" as const;
-  async start(_session: CallSession, _opts: { lang: CallLang }, on: DriverEvents): Promise<void> {
-    on.error(ELEVENLABS_DRIVER_MISSING);
-  }
-  setMuted(): void {}
-  setLanguage(): void {}
-  tell(): void {}
-  async end(): Promise<void> {}
 }
 
 /** The driver for a session the server minted. */

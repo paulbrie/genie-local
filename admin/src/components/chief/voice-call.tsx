@@ -1,11 +1,12 @@
 "use client";
 
-import { ChevronDown, Mic, MicOff, Phone, PhoneCall, PhoneOff, Send } from "lucide-react";
+import { ChevronDown, Mic, MicOff, Phone, PhoneCall, PhoneOff, RotateCcw, Send } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { BASE_PATH } from "@/lib/config";
+import { speechEnv } from "@/lib/speech-input-core";
 import { useIsMobile } from "@/lib/use-is-mobile";
 import {
   agentReply,
@@ -18,11 +19,13 @@ import {
   INITIAL_CALL,
   isLive,
   LANG_KEY,
+  micProblem,
   pendingOf,
   shownState,
   STAND_IN_LINE,
   STATE_WORDS,
   type CallDriver,
+  type CallEndReason,
   type CallLang,
   type CallSession,
   type ToolReplyIn,
@@ -32,16 +35,18 @@ import { STAND_IN_SCRIPTS } from "@/lib/voice/stand-in-core";
 
 import { call } from "./chat-client";
 import { driverFor } from "./voice-call-drivers";
+import { loadElevenLabs } from "./voice-call-elevenlabs";
 import "./voice-call.css";
 
 // The voice call in the admin, the page's side (AGENTS.md "The voice call in the admin"): the Talk button in the Chief
 // of Staff header (the Claude connector's owner only, voice calls on: GET /api/voice/call says so) and the call's
 // panel, a dock at the bottom right on a computer and a sheet over the chat bar on a phone. A call runs through a
-// driver (voice-call-drivers.ts: the stand-in now, ElevenLabs' in part 2); each tool its agent calls is run by this
-// page with its own session (/api/voice/tool), a write read back first and posted only with the owner's yes (said, or
-// Post on the panel). One call at a time (the server's, and the other tabs told); dictation waits while it is on; the
-// page follows the thread the call reads or answers (voice-follow.tsx) as for the Claude connector. The rules are
-// call-core.ts's (pure, tested).
+// driver (voice-call-drivers.ts: the stand-in on a test instance, else ElevenLabs', voice-call-elevenlabs.ts, its SDK
+// loaded only now); for ElevenLabs the microphone is asked for before anything is started, so a refusal starts no call
+// and mints nothing. Each tool its agent calls is run by this page with its own session (/api/voice/tool), a write
+// read back first and posted only with the owner's yes (said, or Post on the panel). One call at a time (the
+// server's, and the other tabs told); dictation waits while it is on; the page follows the thread the call reads or
+// answers (voice-follow.tsx) as for the Claude connector. The rules are call-core.ts's (pure, tested).
 
 // ─── A call on in this tab (the chat bar's dictation waits) ─────────────────
 
@@ -74,6 +79,24 @@ type Status = {
 type Live = { id: number; expiresAt: number; provider: "stand-in" | "elevenlabs" };
 
 const errorWords = (r: { status: number; json: Record<string, unknown> }) => (typeof r.json.error === "string" && r.json.error !== "not_found" ? r.json.error : `The call couldn't start (${r.status}).`);
+
+/**
+ * The microphone, asked for before a call starts (within the press, so the browser's question comes at once): a
+ * refusal is said in words and nothing is started, no call row, no token. The stream is kept until the call's own
+ * starts (some browsers ask again otherwise), then stopped.
+ */
+async function askMic(): Promise<{ ok: true; stop(): void } | { ok: false; words: string }> {
+  const env = speechEnv({ ua: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints, secure: window.isSecureContext, hasApi: true });
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return { ok: false, words: micProblem("insecure", env).words };
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    return { ok: true, stop: () => stream.getTracks().forEach((t) => t.stop()) };
+  } catch (e) {
+    const name = e && typeof e === "object" && "name" in e ? String((e as { name: unknown }).name) : null;
+    const state = navigator.permissions ? await navigator.permissions.query({ name: "microphone" as PermissionName }).then((p) => p.state, () => null) : null;
+    return { ok: false, words: micProblem(name, env, state).words };
+  }
+}
 
 export type VoiceCall = { talk: ReactNode; panel: ReactNode; on: boolean };
 
@@ -139,9 +162,9 @@ export function useVoiceCall(who: string | null): VoiceCall {
     };
   }, []);
 
-  /** The call ends here: the driver stopped, the server told, the other tabs too. */
+  /** The call ends here: the driver stopped, the server told (how, and why for its log), the other tabs too. */
   const finish = useCallback(
-    async (how: "ended" | "expired" | "silence" | "hidden" | "error") => {
+    async (how: "ended" | "expired" | "silence" | "hidden" | "error", why?: CallEndReason) => {
       const c = live.current;
       live.current = null;
       const d = driver.current;
@@ -151,7 +174,7 @@ export function useVoiceCall(who: string | null): VoiceCall {
       setCallOn(false);
       channel.current?.postMessage({ type: "call", on: false });
       if (how !== "error") dispatch({ type: "ended", at: Date.now() });
-      if (c) await call(`/api/voice/call/${c.id}/end`, "POST", { how });
+      if (c) await call(`/api/voice/call/${c.id}/end`, "POST", { how, ...(why ? { why } : {}) });
       readStatus();
     },
     [readStatus],
@@ -183,8 +206,8 @@ export function useVoiceCall(who: string | null): VoiceCall {
     [finish],
   );
 
-  const connect = useCallback(async () => {
-    dispatch({ type: "starting" });
+  /** The call itself: its row and what was minted for it (the server's), then the driver over it. */
+  const begin = useCallback(async () => {
     const r = await call("/api/voice/call", "POST", { lang });
     if (!r.ok) {
       const a = r.json.active as { id: number; startedAt: string } | null | undefined;
@@ -208,14 +231,31 @@ export function useVoiceCall(who: string | null): VoiceCall {
         status: (st) => dispatch({ type: "status", status: st, at: Date.now() }),
         transcript: (line) => dispatch({ type: "said", line, at: Date.now() }),
         tool: runTool,
-        error: (words) => {
+        error: (words, why) => {
           dispatch({ type: "error", words, at: Date.now() });
-          void finish("error");
+          void finish("error", why);
         },
-        ended: () => void finish("ended"),
+        ended: (how, why) => void finish(how ?? "ended", why),
       },
     );
   }, [lang, readStatus, runTool, finish]);
+
+  const connect = useCallback(async () => {
+    dispatch({ type: "starting" });
+    // ElevenLabs: the SDK fetched meanwhile, and the microphone first (refused: nothing started)
+    let mic: { stop(): void } | null = null;
+    if (status?.provider.name === "elevenlabs") {
+      void loadElevenLabs().catch(() => {});
+      const m = await askMic();
+      if (!m.ok) return dispatch({ type: "error", words: m.words, at: Date.now() });
+      mic = m;
+    }
+    try {
+      await begin();
+    } finally {
+      mic?.stop();
+    }
+  }, [status?.provider.name, begin]);
 
   const start = useCallback(() => {
     if (!who || isLive(s.phase) || s.phase === "starting") return;
@@ -385,12 +425,17 @@ export function useVoiceCall(who: string | null): VoiceCall {
                     <span className="chf-vc-who">{l.role === "you" ? "You" : "Voice"}</span> {l.text}
                   </p>
                 ))}
+                {s.tentativeAgent && (
+                  <p className="chf-vc-line chf-vc-tentative" data-role="agent" aria-hidden data-testid="voice-tentative-agent">
+                    <span className="chf-vc-who">Voice</span> {s.tentativeAgent}…
+                  </p>
+                )}
                 {s.tentative && (
-                  <p className="chf-vc-line chf-vc-tentative" data-role="you" aria-hidden>
+                  <p className="chf-vc-line chf-vc-tentative" data-role="you" aria-hidden data-testid="voice-tentative">
                     <span className="chf-vc-who">You</span> {s.tentative}…
                   </p>
                 )}
-                {!s.lines.length && !s.tentative && isLive(s.phase) && <p className="chf-vc-muted">Say what you need: the factory&apos;s state, a thread to read, a reply, a task.</p>}
+                {!s.lines.length && !s.tentative && !s.tentativeAgent && isLive(s.phase) && <p className="chf-vc-muted">Say what you need: the factory&apos;s state, a thread to read, a reply, a task.</p>}
               </div>
             )}
 
@@ -433,9 +478,13 @@ export function useVoiceCall(who: string | null): VoiceCall {
                   </p>
                 )}
                 <div className="chf-vc-actions">
-                  {s.busy && (
+                  {s.busy ? (
                     <Button size="sm" variant="outline" onClick={() => void endOther()} data-testid="voice-end-other">
                       End that call
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="outline" onClick={start} disabled={busyElsewhere} data-testid="voice-again">
+                      <RotateCcw aria-hidden /> Call again
                     </Button>
                   )}
                   <Button size="sm" variant="ghost" onClick={() => dispatch({ type: "close" })}>

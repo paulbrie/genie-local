@@ -1,8 +1,11 @@
 // The voice call panel's rules (call-core.test.ts), pure and safe in the browser: the call's states and what moves
-// them, the transcript (final lines, one tentative line), the write waiting for the owner's yes, the clock, the
-// consent line, and the interface every driver of a call implements: the stand-in (scripted, tests and a developer's
-// hands) and, in part 2, ElevenLabs' (its React SDK's conversation: client tools, mode, messages, contextual updates).
+// them, the transcript (final lines, one tentative line a side), the write waiting for the owner's yes, the clock,
+// the consent line, the microphone's failures in words, and the interface every driver of a call implements: the
+// stand-in (scripted, tests and a developer's hands) and ElevenLabs' (voice-call-elevenlabs.ts over their browser SDK,
+// @elevenlabs/client: client tools, mode, messages, contextual updates; its mapping is elevenlabs-driver-core.ts).
 // See AGENTS.md "The voice call in the admin".
+
+import { allowHow, type SpeechEnv } from "../speech-input-core";
 
 /** What carries a call's sound and its agent (src/components/chief/voice-call-drivers.ts). */
 export type DriverStatus = "connecting" | "listening" | "thinking" | "speaking";
@@ -17,19 +20,30 @@ export type DriverEvents = {
   status(s: DriverStatus): void;
   transcript(line: SaidLine): void;
   tool(req: ToolRequest): Promise<string>;
-  /** the driver failed, in words (the microphone blocked, the service gone) */
-  error(words: string): void;
-  /** the other side ended it */
-  ended(): void;
+  /** the driver failed, in words (the microphone blocked, the connection dropped), and why as a code for the log */
+  error(words: string, why?: CallEndReason): void;
+  /** the other side ended it (the agent hung up, or its own time limit came: `expired`) */
+  ended(how?: "ended" | "expired", why?: CallEndReason): void;
 };
 
 /** What the page starts a call with (src/lib/voice/provider.ts VoiceSession, as the start route answers it). */
-export type CallSession = { kind: "stand-in" } | { kind: "elevenlabs"; conversationToken: string; agentId: string };
+export type CallSession =
+  | { kind: "stand-in" }
+  | { kind: "elevenlabs"; transport: "webrtc"; conversationToken: string }
+  | { kind: "elevenlabs"; transport: "websocket"; signedUrl: string };
+
+/**
+ * Why a call ended beside `how`, sent with the end (POST /api/voice/call/<id>/end {how, why}) for the server's log only:
+ * the connection dropped, the microphone failed, the start failed, the agent hung up, the agent's own time limit, the
+ * SDK refused.
+ */
+export const CALL_END_REASONS = ["connection_lost", "mic", "start_failed", "agent_ended", "max_duration", "sdk_error"] as const;
+export type CallEndReason = (typeof CALL_END_REASONS)[number];
 
 export type CallLang = "fr" | "en";
 
 /**
- * A call's driver: the stand-in now, ElevenLabs' in part 2 (startSession with the token and the client tools,
+ * A call's driver: the stand-in's, or ElevenLabs' (startSession with the token or signed URL and the client tools,
  * setMicMuted, sendContextualUpdate, endSession). `simulate` is the stand-in's only: what "you say", typed.
  */
 export interface CallDriver {
@@ -73,6 +87,8 @@ export type CallState = {
   lines: TranscriptLine[];
   /** the owner's words not final yet */
   tentative: string | null;
+  /** the agent's words not final yet (its reply as it streams in) */
+  tentativeAgent: string | null;
   pending: PendingWrite | null;
   /** when the call started on this page (ms), and ended */
   startedAt: number | null;
@@ -85,7 +101,7 @@ export type CallState = {
   busy: { id: number; startedAt: string } | null;
 };
 
-export const INITIAL_CALL: CallState = { phase: "idle", muted: false, lines: [], tentative: null, pending: null, startedAt: null, endedAt: null, lastSoundAt: null, writes: 0, error: null, busy: null };
+export const INITIAL_CALL: CallState = { phase: "idle", muted: false, lines: [], tentative: null, tentativeAgent: null, pending: null, startedAt: null, endedAt: null, lastSoundAt: null, writes: 0, error: null, busy: null };
 
 export type CallEvent =
   | { type: "consent" }
@@ -120,10 +136,11 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     case "said": {
       if (!isLive(s.phase)) return s;
       const text = e.line.text.trim();
-      if (!e.line.final) return e.line.role === "you" ? { ...s, tentative: text || null, lastSoundAt: e.at } : s;
-      if (!text) return { ...s, tentative: e.line.role === "you" ? null : s.tentative };
+      const you = e.line.role === "you";
+      if (!e.line.final) return you ? { ...s, tentative: text || null, lastSoundAt: e.at } : { ...s, tentativeAgent: text || null, lastSoundAt: e.at };
+      if (!text) return you ? { ...s, tentative: null } : { ...s, tentativeAgent: null };
       const lines = [...s.lines, { id: ++lineId, role: e.line.role, text }].slice(-TRANSCRIPT_MAX);
-      return { ...s, lines, tentative: e.line.role === "you" ? null : s.tentative, lastSoundAt: e.at };
+      return { ...s, lines, tentative: you ? null : s.tentative, tentativeAgent: you ? s.tentativeAgent : null, lastSoundAt: e.at };
     }
     case "pending":
       return { ...s, pending: e.pending };
@@ -133,9 +150,9 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
       return { ...s, muted: e.muted };
     case "ended":
       if (s.phase === "ended" || s.phase === "idle") return s;
-      return { ...s, phase: "ended", pending: null, tentative: null, endedAt: e.at };
+      return { ...s, phase: "ended", pending: null, tentative: null, tentativeAgent: null, endedAt: e.at };
     case "error":
-      return { ...s, phase: "error", pending: null, tentative: null, error: e.words, busy: e.busy ?? null, endedAt: s.startedAt ? e.at : null };
+      return { ...s, phase: "error", pending: null, tentative: null, tentativeAgent: null, error: e.words, busy: e.busy ?? null, endedAt: s.startedAt ? e.at : null };
     case "close":
       return INITIAL_CALL;
   }
@@ -245,11 +262,44 @@ export function pendingOf(tool: string, args: Record<string, unknown>, r: ToolRe
   };
 }
 
+// ─── The microphone ─────────────────────────────────────────────────────────
+
+/**
+ * Why the microphone can't be had for a call, in words, from getUserMedia's failure (its DOMException's name) and the
+ * permission's state where the browser tells it: blocked for the site (and where to allow it), the prompt declined,
+ * none found, held by another app, a plain http page. Nothing was started when this is said.
+ */
+export function micProblem(name: string | null, env: SpeechEnv, permission: "granted" | "denied" | "prompt" | null = null): { words: string; code: "blocked" | "declined" | "none" | "busy" | "insecure" | "other" } {
+  if (!env.secure || name === "insecure") return { code: "insecure", words: "A call needs the admin over https (or on localhost): browsers give no microphone to a plain http page. Nothing was started." };
+  switch (name) {
+    case "NotAllowedError":
+    case "PermissionDeniedError":
+      return permission === "prompt"
+        ? { code: "declined", words: "The browser's microphone question was closed or declined: press Call again and allow the microphone. Nothing was started." }
+        : { code: "blocked", words: `The microphone is blocked for this site. Allow it: ${allowHow(env)}; then press Call again. Nothing was started.` };
+    case "NotFoundError":
+    case "DevicesNotFoundError":
+    case "OverconstrainedError":
+      return { code: "none", words: "No microphone was found: plug one in or check the sound input in the system's settings, then press Call again. Nothing was started." };
+    case "NotReadableError":
+    case "TrackStartError":
+    case "AbortError":
+      return { code: "busy", words: "The microphone couldn't be opened: another app or tab may hold it. Close that, then press Call again. Nothing was started." };
+    case "SecurityError":
+      return { code: "insecure", words: "The browser refuses the microphone to this page (a security setting or the site's policy). Nothing was started." };
+    default:
+      return { code: "other", words: `The microphone couldn't be opened${name ? ` (the browser said ${name.slice(0, 40)})` : ""}: press Call again. Nothing was started.` };
+  }
+}
+
 // ─── Consent and words ──────────────────────────────────────────────────────
 
-/** Shown before the first call (and kept in the panel's foot). */
+/**
+ * Shown before the first call (and kept in the panel's foot). The agent's settings (voice/agent.ts): no recording kept
+ * (record_voice off), the transcript kept 1 day (retention_days 1).
+ */
 export const CONSENT_LINE =
-  "During a call your voice and what is read to you go to ElevenLabs and to Anthropic's Claude. ElevenLabs keeps the recording and transcript 1 day. The admin keeps the transcript's text only if you post it.";
+  "During a call your voice and what is read to you go to ElevenLabs and to Anthropic's Claude. ElevenLabs keeps no recording and keeps the transcript 1 day. The admin keeps the transcript's text only if you post it.";
 
 /** The stand-in's line instead: nothing leaves the browser. */
 export const STAND_IN_LINE = "Stand-in call (a test instance): no sound is used and nothing leaves this browser; a scripted agent runs the same tools on this server.";

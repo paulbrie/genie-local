@@ -310,8 +310,8 @@ export function unsupportedReason(env: SpeechEnv): string | null {
   return "This browser has no speech recognition for web pages: use Chrome, Edge or Safari, or your system's own dictation.";
 }
 
-/** Where the microphone is allowed again, by browser. */
-function allowHow(env: SpeechEnv): string {
+/** Where the microphone is allowed again, by browser (the voice call's words too: src/lib/voice/call-core.ts). */
+export function allowHow(env: SpeechEnv): string {
   if (env.ios) return "on iPhone or iPad, aA in the address bar → Website Settings → Microphone → Allow (or Settings → Apps → Safari → Microphone)";
   if (env.safari) return "Safari → Settings for This Website… → Microphone → Allow (and System Settings → Privacy & Security → Microphone for Safari)";
   if (env.firefox) return "the permissions icon at the left of the address bar → Microphone (and the system's microphone privacy setting)";
