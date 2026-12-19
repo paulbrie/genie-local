@@ -8,7 +8,9 @@
 //   … client list | client revoke <client id>
 //   … tokens [--all]                        the connections (token families), never a token
 //   … revoke <family> | revoke --all        end a connection, or all of them
-//   … audit [--limit 50]                    the last tool calls
+//   … audit [--limit 50]                    the last tool calls (the connector's and the voice calls')
+//   … closed [list] | closed add <project> | closed remove <project>
+//                                          the projects closed to voice and to the connector (their threads by number only)
 //
 // The database is MCP_DATABASE_URL, else DATABASE_URL in this folder's .env.local (read for that alone, never shown).
 
@@ -28,6 +30,7 @@ import {
   listAudit,
   listClients,
   listConnections,
+  listProjects,
   McpError,
   McpNotReady,
   revokeAll,
@@ -36,11 +39,14 @@ import {
   setOwner,
   type Db,
 } from "../src/lib/mcp/store";
+import { DEFAULT_CLOSED_PROJECTS, resolveProject } from "../src/lib/mcp/threads-core";
+import { addClosed, closedList, removeClosed, voiceReady, VoiceError, VoiceNotReady } from "../src/lib/voice/store";
 
 const USAGE = `usage: mcp owner set <email> | owner show
            | client create [--name "Claude"] | client list | client revoke <client id>
            | tokens [--all] | revoke <family> | revoke --all
-           | audit [--limit 50]`;
+           | audit [--limit 50]
+           | closed [list] | closed add <project> | closed remove <project>`;
 
 class Usage extends Error {}
 
@@ -140,10 +146,42 @@ async function run(db: Db, argv: string[]) {
     const list = await listAudit(db, limit);
     if (!list.length) return void console.log("No call yet.");
     for (const a of list.reverse()) {
-      console.log(`${at(a.at)}  ${a.outcome.padEnd(9)} ${(a.tool ?? a.method).padEnd(20)} ${a.arguments ?? ""}  from ${a.address ?? "?"}  ${a.ms ?? "-"} ms  token #${a.tokenId ?? "-"}`);
+      const who = a.callId ? `voice call #${a.callId}` : `token #${a.tokenId ?? "-"}`;
+      console.log(`${at(a.at)}  ${a.outcome.padEnd(9)} ${(a.tool ?? a.method).padEnd(20)} ${a.arguments ?? ""}  from ${a.address ?? "?"}  ${a.ms ?? "-"} ms  ${who}`);
       if (a.spoken) console.log(`    « ${a.spoken} »`);
     }
     return;
+  }
+
+  // the projects closed to voice and to the connector: their threads by number and state only, never written to
+  if (command === "closed") {
+    const ready = await voiceReady(db);
+    if (!sub || sub === "list") {
+      const list = await closedList(db);
+      const names = new Map((await listProjects(db)).map((p) => [p.slug, p.name] as const));
+      console.log(ready ? "Closed to voice and to the Claude connector (by folder name):" : `Closed to voice and to the Claude connector: the default list (migration 0053 hasn't run, so it can't be changed yet):`);
+      if (!list.length) console.log("  none: every project's threads can be read and answered by voice.");
+      for (const slug of list) console.log(`  ${slug}${names.get(slug) ? `  "${names.get(slug)}"` : names.has(slug) ? "" : "  (no project of that folder now: kept for threads tagged with it)"}`);
+      return;
+    }
+    if ((sub === "add" || sub === "remove") && rest.length === 1) {
+      if (!ready) throw new VoiceNotReady();
+      if (sub === "remove") {
+        if (!(await removeClosed(db, rest[0], by()))) throw new VoiceError(`${rest[0]} isn't in the list (npm run mcp -- closed list).`);
+        console.log(`${rest[0]} is open to voice again: its threads can be read and answered by voice and through the Claude connector.`);
+        if ((DEFAULT_CLOSED_PROJECTS as readonly string[]).includes(rest[0])) console.log("(It was in the default list: the payroll project and its old folder name.)");
+        return;
+      }
+      // a display name or a unique start means its folder; a folder that isn't there now (an old name) is kept as given
+      const m = resolveProject(rest[0], await listProjects(db));
+      const slug = m.kind === "one" ? m.project.slug : rest[0];
+      if (m.kind === "many") throw new VoiceError(`"${rest[0]}" matches several projects (${m.candidates.map((p) => p.slug).join(", ")}): give its folder name.`);
+      const added = await addClosed(db, slug, by());
+      console.log(added ? `${slug} is closed to voice and to the Claude connector: its threads are given by number and state only, never written to.` : `${slug} was already closed.`);
+      if (m.kind === "none") console.log(`(No project of that folder now: kept, for threads tagged with it. A renamed project: close its new folder name too.)`);
+      return;
+    }
+    throw new Usage("usage: mcp closed [list] | closed add <project> | closed remove <project>");
   }
 
   throw new Usage(USAGE);
@@ -156,7 +194,7 @@ try {
   if (e instanceof Usage) {
     console.error(e.message);
     process.exitCode = 2;
-  } else if (e instanceof McpError || e instanceof McpNotReady) {
+  } else if (e instanceof McpError || e instanceof McpNotReady || e instanceof VoiceError || e instanceof VoiceNotReady) {
     console.error(e.message);
     process.exitCode = 1;
   } else {

@@ -96,7 +96,7 @@ export function projectsSpoken(names: readonly (string | null)[]): string {
 export type ChiefState = "running" | "prompt" | "no_claude" | "none" | "unknown";
 
 /** An open thread as get_factory_status lists it (step 2): `T-12`, its short title, state, project, whether it waits for the owner. */
-export type FactoryThread = { id: string; shortTitle: string; state: "working" | "needs_you" | "done"; project: string | null; awaitingOwner: boolean };
+export type FactoryThread = { id: string; shortTitle: string; state: "working" | "needs_you" | "done"; project: string | null; awaitingOwner: boolean; closedProject?: boolean };
 
 export type FactoryFacts = {
   chief: ChiefState;
@@ -171,7 +171,61 @@ export const SPOKEN_ERRORS = {
   tooLong: "Ce message dépasse 4 000 caractères : je n'ai rien posté. Raccourcis-le.",
   empty: "Le message est vide : je n'ai rien posté.",
   shortTask: "Dis-moi ce qu'il faut faire, en une phrase au moins : je n'ai rien ouvert.",
+  // (the projects closed to voice: their threads are read on the page only)
+  closedProject: "Ce projet est fermé à la voix : je n'ai rien ouvert. Ouvre la tâche sur la page Chief of Staff.",
+  badArgs: "Je n'ai pas compris la demande : redis-la autrement.",
 } as const;
+
+/** What a voice call in the admin says of its own bounds and of the two steps of a write (src/lib/voice). */
+export const VOICE_SPOKEN = {
+  tooMany: "Dix envois en dix minutes, c'est le maximum pendant un appel : je n'ai rien posté. Réessaie dans un moment.",
+  tooLong: "Ce message dépasse 1 000 caractères, le maximum à la voix : je n'ai rien posté. Raccourcis-le.",
+  expired: "La confirmation a expiré : je n'ai rien posté. Redis-moi le message et je te le relis.",
+  mismatch: "Ce n'est pas ce que je t'ai relu : je n'ai rien posté. Je te relis la nouvelle version d'abord.",
+  cancelledReply: "D'accord, je n'ai rien posté.",
+  cancelledTask: "D'accord, je n'ai rien ouvert.",
+  callEnded: "L'appel est terminé : je ne peux plus rien faire d'ici.",
+  unknownTool: "Je ne connais pas cet outil.",
+  limited: "Trop de demandes en une minute. Réessaie dans un instant.",
+} as const;
+
+// ─── Projects closed to voice ───────────────────────────────────────────────
+
+/**
+ * read_thread on a thread of a closed project: nothing of it said but its number, that it is read on the page (shown
+ * there when a page of the owner's is open) and whether it waits for them.
+ */
+export function closedThreadSpoken(s: { ref: string; awaiting: boolean; pageOpen: boolean }): string {
+  const first = `Le fil ${s.ref} appartient à un projet fermé à la voix : il se lit sur la page Chief of Staff${s.pageOpen ? ", où il est affiché" : ""}.`;
+  return s.awaiting ? `${first} Il attend ta réponse.` : first;
+}
+
+/** reply_thread in a thread of a closed project: refused, nothing posted. */
+export const closedReplySpoken = (ref: string | null) =>
+  `${ref ? `Le fil ${ref}` : "Ce fil"} appartient à un projet fermé à la voix : je n'ai rien posté. Réponds-y sur la page Chief of Staff.`;
+
+// ─── A voice call's two steps for a write ───────────────────────────────────
+
+/**
+ * The read-back before a write in a voice call (nothing posted yet): where it goes and the owner's words, as many as fit
+ * (said, not the whole on a long one: the panel shows it whole), then "Je confirme ?". `audit`: the same without the
+ * words (the audit keeps none).
+ */
+export function confirmSpoken(w: { kind: "reply"; ref: string | null; text: string } | { kind: "task"; project: string; text: string }): { spoken: string; audit: string } {
+  const where = w.kind === "reply" ? (w.ref ? `dans le fil ${w.ref}` : "dans le chat principal") : null;
+  const p = w.kind === "task" ? (speakableName(w.project) ?? "ce projet") : "";
+  const lead = w.kind === "reply" ? `Je poste ${where}` : `J'ouvre une tâche pour ${p}`;
+  const bare = w.kind === "reply" ? `Je poste ton message ${where}, il est sur l'écran. Je confirme ?` : `J'ouvre une tâche pour ${p}, elle est sur l'écran. Je confirme ?`;
+  const audit = w.kind === "reply" ? `Relu avant de poster ${where}. Je confirme ?` : `Relu avant d'ouvrir une tâche pour ${p}. Je confirme ?`;
+  for (const words of [40, 30, 20, 12, 6]) {
+    const e = echoOf(w.text.replace(/[«»"]/g, " "), words);
+    if (!e.words) break;
+    // (cut: "en commençant par" says so; an ellipsis would end a third sentence)
+    const s = e.cut ? `${lead}, en commençant par : « ${e.words} ». Je confirme ?` : `${lead} : « ${e.words} ». Je confirme ?`;
+    if (s.length <= SPOKEN_LIMITS.chars && spokenRefusal(s) === null) return { spoken: s, audit };
+  }
+  return { spoken: spokenRefusal(bare) === null ? bare : "Je confirme ?", audit };
+}
 
 // ─── Step 2: the threads ────────────────────────────────────────────────────
 
@@ -370,17 +424,17 @@ function chiefWill(chief: ChiefState, what: "message" | "task"): string {
 
 /** The echo of what was posted: its first 12 words, speakable, no sentence's end in it. */
 export const ECHO_WORDS = 12;
-function echoOf(text: string): { words: string; cut: boolean } {
+function echoOf(text: string, max = ECHO_WORDS): { words: string; cut: boolean } {
   const all = speakable(text)
     .replace(/[.!?…;]+/g, ",")
     .split(/\s+/)
     .filter(Boolean);
   const words = all
-    .slice(0, ECHO_WORDS)
+    .slice(0, max)
     .join(" ")
     .replace(/,(?:\s*,)+/g, ",")
     .replace(/[\s,:'’-]+$/, "");
-  return { words, cut: all.length > ECHO_WORDS };
+  return { words, cut: all.length > max };
 }
 
 /**
@@ -422,6 +476,8 @@ export function showSpoken(s: { ref: string | null; title: string | null; pageOp
 export function projectChoiceSpoken(kind: "many" | "none", names: readonly (string | null)[]): string {
   if (kind === "none" && !names.length) return "Je n'ai rien ouvert : aucun projet n'est suivi sur ce serveur.";
   if (kind === "none") return `Je n'ai rien ouvert : je ne trouve pas ce projet. ${projectsSpoken(names)}`;
+  // (one left once the closed projects are set aside: asked by name)
+  if (names.length === 1) return speakableName(names[0]) ? `Je n'ai rien ouvert : veux-tu dire ${speakableName(names[0])} ?` : "Je n'ai rien ouvert : je ne sais pas de quel projet il s'agit.";
   const sayable = names.map(speakableName).filter((x): x is string => !!x);
   for (let k = Math.min(sayable.length, 4); k >= 1; k--) {
     const listed = k < names.length ? `dont ${spokenList(sayable.slice(0, k))}` : spokenList(sayable.slice(0, k));

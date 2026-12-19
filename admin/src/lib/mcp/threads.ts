@@ -5,15 +5,19 @@
 // through the connector, and the chief is told by the page's one fixed line; nothing is typed anywhere, no decision is
 // ever answered here. A task is a thread with the Chief of Staff (the design's option B) that starts nothing by
 // itself. The voice focus: each of them, and show_thread, makes the thread it acts on the owner's "voice focus" (voice-focus.ts),
-// which the owner's Chief of Staff page opens while they talk. See AGENTS.md "The Claude connector".
+// which the owner's Chief of Staff page opens while they talk. The projects closed to voice (threads-core.ts
+// closedProjects): a thread of one is given by number and state only, never written to. A voice call in the admin
+// (src/lib/voice) calls these same functions with its own caller (`via` voice_call), its own bounds, and `hold` for the
+// first of a write's two steps: everything checked, nothing posted, the read-back answered. See AGENTS.md "The Claude
+// connector" and "The voice call in the admin".
 
 import { CHAT_LIMITS, keptText, messageRef, projectTag, threadRef, threadView, type MessageVia } from "../chief/chat-core";
 import type { ChatMessage, ThreadFacts, Writer } from "../chief/chat-store";
 import { canWrite } from "./core";
-import { SPOKEN_ERRORS, type ChiefState, type Speaker } from "./spoken-core";
+import { closedReplySpoken, SPOKEN_ERRORS, type ChiefState, type Speaker } from "./spoken-core";
 import { McpNotReady } from "./store";
-import { awaitingOwner, callKeys, messageText, parseThreadArg, resolveProject, shortTitle, taskTitle, type AwaitingFacts } from "./threads-core";
-import { createTaskOutput, projectChoiceOutput, readThreadOutput, replyOutput, showOutput, type ThreadMessageOut, type WriteOutput } from "./tools-core";
+import { awaitingOwner, callKeys, closedProjects, DEFAULT_CLOSED_PROJECTS, messageText, parseThreadArg, resolveProject, shortTitle, taskTitle, type AwaitingFacts, type ClosedProjects } from "./threads-core";
+import { closedThreadOutput, confirmOutput, createTaskOutput, projectChoiceOutput, readThreadOutput, replyOutput, showOutput, type ThreadMessageOut, type WriteOutput } from "./tools-core";
 
 /** The owner's latest message and the chief's latest text message in a stream (the awaiting rule's facts). */
 export type LastWords = Pick<AwaitingFacts, "ownerLast" | "chiefLast">;
@@ -38,7 +42,7 @@ export type ConnectorChat = {
   byClientKeys(subject: string, keys: string[]): Promise<ChatMessage | null>;
   post(input: { threadId: number | null; body: string; clientKey: string | null; via: MessageVia }, w: Writer): Promise<{ message: ChatMessage; repeated: boolean; reopened: boolean }>;
   /** a thread with its first message and its mcp_tasks row, in one transaction; the same key again is the same thread */
-  openTask(input: { title: string; project: string; body: string; clientKey: string | null; via: MessageVia; tokenId: number; family: string }, w: Writer): Promise<{ thread: ThreadFacts; repeated: boolean }>;
+  openTask(input: { title: string; project: string; body: string; clientKey: string | null; via: MessageVia; tokenId: number | null; family: string }, w: Writer): Promise<{ thread: ThreadFacts; repeated: boolean }>;
   projects(): Promise<{ slug: string; name: string | null }[]>;
   /** the chief's terminal now (for "it will read it soon") */
   chief(): Promise<ChiefState>;
@@ -46,8 +50,11 @@ export type ConnectorChat = {
   posted(): void;
 };
 
-/** Who calls (tools.ts's Caller): the owner's email, the token's family and scopes, the JSON-RPC id. */
-export type ThreadCaller = { tokenId: number; email: string; family: string; scopes: readonly string[]; rpcId: string | null };
+/**
+ * Who calls (tools.ts's Caller): the owner's email, the token's family and scopes, the JSON-RPC id; a voice call: no
+ * token, its call as the family (`vc-<id>`), the tool call's id, `via` voice_call.
+ */
+export type ThreadCaller = { tokenId: number | null; email: string; family: string; scopes: readonly string[]; rpcId: string | null; via?: MessageVia };
 
 /**
  * The owner's page following (the voice focus, voice-focus.ts): this thread (null: the main chat) becomes the owner's focus;
@@ -55,12 +62,25 @@ export type ThreadCaller = { tokenId: number; email: string; family: string; sco
  */
 export type ShowPort = (thread: number | null) => { id: string; at: Date; expiresAt: Date; pageOpen: boolean; pageSeenAt: Date | null };
 
-export type ThreadCtx = { chat: ConnectorChat; caller: ThreadCaller; chiefPage: string | null; now: Date; show?: ShowPort };
+/**
+ * A voice call's own bounds on a write (src/lib/voice), on top of the page's: fewer characters, and its own count of
+ * writes in a window, each refused in its own words.
+ */
+export type WriteBounds = { maxText: number; tooLong: string; writesLeft(): Promise<boolean>; tooMany: string };
+
+/**
+ * `closed`: the projects closed to voice (absent: the default list); `hold`: a write stops before posting and answers
+ * its read-back (`needs_confirm`); `bounds`: a voice call's.
+ */
+export type ThreadCtx = { chat: ConnectorChat; caller: ThreadCaller; chiefPage: string | null; now: Date; show?: ShowPort; closed?: ClosedProjects; hold?: boolean; bounds?: WriteBounds };
 
 /** A tool's answer with its audit outcome; `isError` for what didn't happen. */
-export type ToolAnswer = WriteOutput & { outcome: "ok" | "refused" | "not_found" | "needs_input" | "limited"; isError?: boolean };
+export type ToolAnswer = WriteOutput & { outcome: "ok" | "refused" | "not_found" | "needs_input" | "limited" | "needs_confirm" | "closed_project"; isError?: boolean };
 
 const VIA: MessageVia = "claude_connector";
+const viaOf = (ctx: ThreadCtx): MessageVia => ctx.caller.via ?? VIA;
+const DEFAULT_CLOSED = closedProjects(DEFAULT_CLOSED_PROJECTS);
+const closedOf = (ctx: ThreadCtx) => ctx.closed ?? DEFAULT_CLOSED;
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 30;
 
@@ -85,6 +105,7 @@ export async function readThread(ctx: ThreadCtx, args: { thread: unknown; limit?
   const threadId = arg.kind === "thread" ? arg.id : null;
   const facts = threadId === null ? null : await ctx.chat.thread(threadId);
   if (threadId !== null && !facts) return notFound(threadId);
+  if (facts && closedOf(ctx).has(facts.project)) return closedRead(ctx, facts, owner);
   const [stream, words, decisions, projects] = await Promise.all([
     // (the page's own lines are left out: more asked, so `limit` messages remain)
     ctx.chat.stream(threadId, limit + 50),
@@ -148,6 +169,17 @@ export async function readThread(ctx: ThreadCtx, args: { thread: unknown; limit?
   return { ...out, outcome: "ok" };
 }
 
+/**
+ * read_thread on a thread of a closed project: its number, its state and whether it waits for the owner; shown on the
+ * owner's page (where it is read), nothing of its words, title or decisions said or given.
+ */
+async function closedRead(ctx: ThreadCtx, facts: ThreadFacts, owner: string): Promise<ToolAnswer> {
+  const words = await ctx.chat.lastWords(facts.id, owner);
+  const awaiting = awaitingOwner({ closed: !!facts.closedAt, waitingDecisions: facts.waitingDecisions, state: facts.state, stateAt: facts.stateAt, ownerLast: words.ownerLast, chiefLast: words.chiefLast });
+  const focus = ctx.show?.(facts.id) ?? null;
+  return { ...closedThreadOutput({ ref: threadRef(facts.id), view: threadView(facts), awaitingOwner: awaiting, link: linkTo(ctx.chiefPage, facts.id), shownOnPage: !!focus?.pageOpen }), outcome: "closed_project" };
+}
+
 /** The owner as the page's writer, checked now: an enabled admin of Settings → Users, else null (nothing is posted). */
 async function ownerWriter(ctx: ThreadCtx): Promise<Writer | null> {
   const u = await ctx.chat.user(ctx.caller.email);
@@ -155,11 +187,15 @@ async function ownerWriter(ctx: ThreadCtx): Promise<Writer | null> {
   return { subject: subjectOf(ctx.caller.email), userId: u.id, name: u.name || ctx.caller.email, admin: true };
 }
 
-/** What every write checks first: the token may write, the text is one, migration 0052 ran, the owner is still an admin. */
+/**
+ * What every write checks first: the token may write, the text is one (and within a call's bounds), migration 0052 ran,
+ * the owner is still an admin.
+ */
 async function writeGate(ctx: ThreadCtx, text: string, min = 1): Promise<{ ok: true; w: Writer } | { ok: false; answer: ToolAnswer }> {
   if (!canWrite(ctx.caller.scopes)) return { ok: false, answer: refused(SPOKEN_ERRORS.readOnly) };
   if (text.length < min) return { ok: false, answer: refused(min > 1 ? SPOKEN_ERRORS.shortTask : SPOKEN_ERRORS.empty) };
   if (text.length > CHAT_LIMITS.body) return { ok: false, answer: refused(SPOKEN_ERRORS.tooLong) };
+  if (ctx.bounds && text.length > ctx.bounds.maxText) return { ok: false, answer: refused(ctx.bounds.tooLong) };
   if (!(await ctx.chat.ready())) throw new McpNotReady("0052");
   const w = await ownerWriter(ctx);
   if (!w) return { ok: false, answer: refused(SPOKEN_ERRORS.notAdmin) };
@@ -167,6 +203,13 @@ async function writeGate(ctx: ThreadCtx, text: string, min = 1): Promise<{ ok: t
 }
 
 const chiefNow = (ctx: ThreadCtx) => ctx.chat.chief().catch((): ChiefState => "unknown");
+
+/** The page's limit for this person, then a call's own: null when a write may go on, else its refusal. */
+async function overLimits(ctx: ThreadCtx, subject: string): Promise<ToolAnswer | null> {
+  if ((await ctx.chat.sentRecently(subject)) >= CHAT_LIMITS.perWindow) return refused(SPOKEN_ERRORS.tooMany, "limited");
+  if (ctx.bounds && !(await ctx.bounds.writesLeft())) return refused(ctx.bounds.tooMany, "limited");
+  return null;
+}
 
 /**
  * reply_thread: the owner's words as their message in that thread (or the main chat), through the page's own path;
@@ -180,19 +223,26 @@ export async function replyThread(ctx: ThreadCtx, args: { thread: unknown; text:
   if (!gate.ok) return gate.answer;
   const w = gate.w;
   const threadId = arg.kind === "thread" ? arg.id : null;
-  if (threadId !== null && !(await ctx.chat.thread(threadId))) return notFound(threadId);
+  const facts = threadId === null ? null : await ctx.chat.thread(threadId);
+  if (threadId !== null && !facts) return notFound(threadId);
   const ref = threadId === null ? null : threadRef(threadId);
+  // (a thread of a closed project is answered on the page only)
+  if (facts && closedOf(ctx).has(facts.project)) return refused(closedReplySpoken(ref));
+  const via = viaOf(ctx);
   const keys = callKeys({ family: ctx.caller.family, rpcId: ctx.caller.rpcId, tool: "reply_thread", parts: [threadId ?? "main", text] }, ctx.now.getTime());
   const earlier = keys ? await ctx.chat.byClientKeys(w.subject, keys.keys) : null;
   if (earlier) {
     const shownOnPage = shownNow(ctx, threadId);
-    return { ...replyOutput({ ref, message: { id: earlier.id, at: earlier.createdAt }, repeated: true, reopened: false, text, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, threadId), shownOnPage }), outcome: "ok" };
+    return { ...replyOutput({ ref, message: { id: earlier.id, at: earlier.createdAt }, repeated: true, reopened: false, text, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, threadId), shownOnPage, via }), outcome: "ok" };
   }
-  if ((await ctx.chat.sentRecently(w.subject)) >= CHAT_LIMITS.perWindow) return refused(SPOKEN_ERRORS.tooMany, "limited");
-  const r = await ctx.chat.post({ threadId, body: text, clientKey: keys?.key ?? null, via: VIA }, w);
+  const over = await overLimits(ctx, w.subject);
+  if (over) return over;
+  // (a voice call's first step: all checked, nothing posted, the read-back)
+  if (ctx.hold) return { ...confirmOutput({ kind: "reply", ref, text, title: facts?.title ?? null }), outcome: "needs_confirm" };
+  const r = await ctx.chat.post({ threadId, body: text, clientKey: keys?.key ?? null, via }, w);
   if (!r.repeated) ctx.chat.posted();
   const shownOnPage = shownNow(ctx, threadId);
-  return { ...replyOutput({ ref, message: { id: r.message.id, at: r.message.createdAt }, repeated: r.repeated, reopened: r.reopened, text, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, threadId), shownOnPage }), outcome: "ok" };
+  return { ...replyOutput({ ref, message: { id: r.message.id, at: r.message.createdAt }, repeated: r.repeated, reopened: r.reopened, text, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, threadId), shownOnPage, via }), outcome: "ok" };
 }
 
 /**
@@ -205,22 +255,33 @@ export async function createTask(ctx: ThreadCtx, args: { project: string; descri
   if (!gate.ok) return gate.answer;
   const w = gate.w;
   const match = resolveProject(args.project ?? "", await ctx.chat.projects());
-  if (match.kind !== "one") return { ...projectChoiceOutput(match.kind, args.project ?? "", match.candidates), outcome: "needs_input", isError: true };
+  const closed = closedOf(ctx);
+  if (match.kind === "one" && closed.has(match.project.slug, match.project.name)) return refused(SPOKEN_ERRORS.closedProject);
+  if (match.kind !== "one") {
+    // (a closed project is never named back: left out of the candidates)
+    const open = match.candidates.filter((c) => !closed.has(c.slug, c.name));
+    if (match.kind === "many" && !open.length) return refused(SPOKEN_ERRORS.closedProject);
+    return { ...projectChoiceOutput(match.kind, args.project ?? "", open), outcome: "needs_input", isError: true };
+  }
   const p = match.project;
   const project = { slug: p.slug, name: p.name?.trim() || p.slug };
   const title = taskTitle(args.title, description);
   const keys = callKeys({ family: ctx.caller.family, rpcId: ctx.caller.rpcId, tool: "create_task", parts: [p.slug, args.title ?? "", description] }, ctx.now.getTime());
   const earlier = keys ? await ctx.chat.byClientKeys(w.subject, keys.keys) : null;
+  const via = viaOf(ctx);
   const again = earlier?.threadId ? await ctx.chat.thread(earlier.threadId) : null;
   if (again) {
     const shownOnPage = shownNow(ctx, again.id);
-    return { ...createTaskOutput({ ref: threadRef(again.id), title: again.title, project, repeated: true, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, again.id), shownOnPage }), outcome: "ok" };
+    return { ...createTaskOutput({ ref: threadRef(again.id), title: again.title, project, repeated: true, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, again.id), shownOnPage, via }), outcome: "ok" };
   }
-  if ((await ctx.chat.sentRecently(w.subject)) >= CHAT_LIMITS.perWindow) return refused(SPOKEN_ERRORS.tooMany, "limited");
-  const r = await ctx.chat.openTask({ title, project: p.slug, body: description, clientKey: keys?.key ?? null, via: VIA, tokenId: ctx.caller.tokenId, family: ctx.caller.family }, w);
+  const over = await overLimits(ctx, w.subject);
+  if (over) return over;
+  // (a voice call's first step: all checked, nothing opened, the read-back)
+  if (ctx.hold) return { ...confirmOutput({ kind: "task", project, title, text: description }), outcome: "needs_confirm" };
+  const r = await ctx.chat.openTask({ title, project: p.slug, body: description, clientKey: keys?.key ?? null, via, tokenId: ctx.caller.tokenId, family: ctx.caller.family }, w);
   if (!r.repeated) ctx.chat.posted();
   const shownOnPage = shownNow(ctx, r.thread.id);
-  return { ...createTaskOutput({ ref: threadRef(r.thread.id), title: r.thread.title, project, repeated: r.repeated, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, r.thread.id), shownOnPage }), outcome: "ok" };
+  return { ...createTaskOutput({ ref: threadRef(r.thread.id), title: r.thread.title, project, repeated: r.repeated, chief: await chiefNow(ctx), link: linkTo(ctx.chiefPage, r.thread.id), shownOnPage, via }), outcome: "ok" };
 }
 
 // ─── The voice focus: the owner's page follows ───────────────────────────────
@@ -250,6 +311,7 @@ export async function showThread(ctx: ThreadCtx, args: { thread: unknown }): Pro
     pageSeenAt: s.pageSeenAt,
     focus: { id: s.id, at: s.at, expiresAt: s.expiresAt },
     link: linkTo(ctx.chiefPage, threadId),
+    closedProject: !!facts && closedOf(ctx).has(facts.project),
   });
   return { ...out, outcome: "ok" };
 }

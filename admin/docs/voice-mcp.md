@@ -86,7 +86,33 @@ only get the chip. The focus is kept in the admin's memory: a restart or a deplo
 
 **What it never does:** answer a decision, run a command, push, deploy, send a mail, touch a key or a setting, or
 type anything into a terminal. A reply counts as yours (30 messages in 10 minutes, 4,000 characters each, as on the
-page) and is refused, saying so, if your account is no longer an enabled admin.
+page) and is refused, saying so, if your account is no longer an enabled admin. Nor does it read or write the threads
+of a project closed to voice (below).
+
+## Projects closed to voice (from migration 0053)
+
+Some projects' threads never leave the server through the connector, nor through the voice call in the admin
+(docs/voice-call.md): by default the payroll project, `evoplayground` (and its old folder name `omv-prototype`, for
+threads tagged with it). For a thread of such a project, Claude gets its number and its state, never its title, its
+messages or "where it stands":
+
+- « Quels projets sont suivis ? » leaves it out (the answer's details count it, without its name).
+- « Quel est l'état de l'usine ? » names it by number only (« …T-18 ; et T-17, Passerelle vocale »).
+- « Lis-moi le fil 18 » answers « Le fil T-18 appartient à un projet fermé à la voix : il se lit sur la page Chief of
+  Staff, où il est affiché. » and shows it on your page, where you read it.
+- « Réponds dans le fil 18 : … » and « Crée une tâche pour OMV payroll : … » are refused, saying so; nothing is posted
+  or opened. Answer and open those on the page.
+- « Où en sont mes tâches ? » gives such a task by number and state only.
+
+The list is the server's, kept in the database; change it on the server:
+
+```sh
+npm run -s mcp -- closed list            # the projects closed to voice, with their names
+npm run -s mcp -- closed add portal      # by folder name, display name or a unique start of one
+npm run -s mcp -- closed remove portal
+```
+
+Before migration 0053 the default list applies (it can't be changed then). A change takes effect within 15 seconds.
 
 ## See, revoke
 

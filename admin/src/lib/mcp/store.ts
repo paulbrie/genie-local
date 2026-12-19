@@ -351,16 +351,19 @@ export async function listConnections(db: Db, opts: { all?: boolean } = {}): Pro
 
 // ─── The audit ──────────────────────────────────────────────────────────────
 
-export type AuditRow = { tokenId: number | null; clientId: string | null; address: string | null; method: string; tool: string | null; arguments: string | null; outcome: string; spoken: string | null; ms: number | null };
+/** One call: by a token, or (`callId`, migration 0053) a voice call in the admin, method `voice/tool`. */
+export type AuditRow = { tokenId: number | null; clientId: string | null; address: string | null; method: string; tool: string | null; arguments: string | null; outcome: string; spoken: string | null; ms: number | null; callId?: number | null };
 export type AuditEntry = AuditRow & { id: number; at: Date };
 
 /** One row a call; those older than 180 days go (at most once an hour, on a write). */
 let prunedAt = 0;
 export async function writeAudit(db: Db, a: AuditRow, now = Date.now()): Promise<void> {
   await ready(async () => {
+    // (call_id is migration 0053's: named only for a voice call's row, which can't happen before it)
+    const call = a.callId != null;
     await db.execute(
-      sql`insert into mcp_audit (token_id, client_id, address, method, tool, arguments, outcome, spoken, ms)
-          values (${a.tokenId}, ${a.clientId}, ${a.address}, ${a.method}, ${a.tool}, ${a.arguments}, ${a.outcome}, ${a.spoken}, ${a.ms})`,
+      sql`insert into mcp_audit (token_id, client_id, address, method, tool, arguments, outcome, spoken, ms${call ? sql`, call_id` : sql``})
+          values (${a.tokenId}, ${a.clientId}, ${a.address}, ${a.method}, ${a.tool}, ${a.arguments}, ${a.outcome}, ${a.spoken}, ${a.ms}${call ? sql`, ${a.callId}` : sql``})`,
     );
     if (now - prunedAt > 3_600_000) {
       prunedAt = now;
@@ -371,11 +374,11 @@ export async function writeAudit(db: Db, a: AuditRow, now = Date.now()): Promise
 
 export async function listAudit(db: Db, limit = 50): Promise<AuditEntry[]> {
   return ready(async () => {
-    const list = await rows<{ id: string | number; at: Date; token_id: number | null; client_id: string | null; address: string | null; method: string; tool: string | null; arguments: string | null; outcome: string; spoken: string | null; ms: number | null }>(
+    const list = await rows<{ id: string | number; at: Date; token_id: number | null; client_id: string | null; address: string | null; method: string; tool: string | null; arguments: string | null; outcome: string; spoken: string | null; ms: number | null; call_id?: number | null }>(
       db,
       sql`select * from mcp_audit order by id desc limit ${Math.max(1, Math.min(500, limit))}`,
     );
-    return list.map((r) => ({ id: Number(r.id), at: date(r.at)!, tokenId: r.token_id, clientId: r.client_id, address: r.address, method: r.method, tool: r.tool, arguments: r.arguments, outcome: r.outcome, spoken: r.spoken, ms: r.ms }));
+    return list.map((r) => ({ id: Number(r.id), at: date(r.at)!, tokenId: r.token_id, clientId: r.client_id, address: r.address, method: r.method, tool: r.tool, arguments: r.arguments, outcome: r.outcome, spoken: r.spoken, ms: r.ms, callId: r.call_id ?? null }));
   });
 }
 
@@ -439,8 +442,8 @@ export async function waitingDecisions(db: Db, threadId: number): Promise<{ numb
   ).map((r) => ({ number: r.id, title: r.title }));
 }
 
-/** A task opened through the connector: its thread (in openThread's transaction). */
-export async function recordTask(db: Db, t: { threadId: number; project: string; tokenId: number; family: string }): Promise<void> {
+/** A task opened through the connector (or a voice call: no token, the call as its family): its thread (in openThread's transaction). */
+export async function recordTask(db: Db, t: { threadId: number; project: string; tokenId: number | null; family: string }): Promise<void> {
   await ready(() => db.execute(sql`insert into mcp_tasks (thread_id, project, token_id, family) values (${t.threadId}, ${t.project}, ${t.tokenId}, ${t.family}) on conflict (thread_id) do nothing`));
 }
 

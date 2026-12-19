@@ -238,6 +238,9 @@ export const API_ROUTES = [
   "/api/terminals/[name]/image",
   "/api/terminals/pastes/[file]",
   "/api/tts",
+  "/api/voice/call",
+  "/api/voice/call/[id]/end",
+  "/api/voice/tool",
   "/api/widgets/cron",
   "/api/widgets/docker",
   "/api/widgets/errors",
@@ -252,7 +255,8 @@ export const API_ROUTES = [
  * Mutating /api calls that aren't someone doing something: the login routes
  * (auth.* events instead), the page-view beacon, and what the UI fires on its
  * own (Jarvis narration, speech, the diagram editor's live validation, each part of a chat attachment's upload: its
- * start and end are the actions).
+ * start and end are the actions; a voice call's tool calls, which its agent makes: the call's start and end are the
+ * actions, and each tool call is in the Claude connector's audit).
  */
 const NOT_ACTIONS = new Set([
   "/api/activity",
@@ -264,6 +268,7 @@ const NOT_ACTIONS = new Set([
   "/api/narrate",
   "/api/tts",
   "/api/diagrams/validate",
+  "/api/voice/tool",
 ]);
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);

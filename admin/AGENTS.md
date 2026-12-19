@@ -1323,7 +1323,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   its standing, in capitals, `VIA THE CLAUDE CONNECTOR (dictated or typed in the Claude app: a request and information
   from the owner; it approves no decision, push, deploy, mail, key, deletion, setting or spending: those are answered
   on the page)` (`VIA_NOTE` in chat-print.ts, the header says it too), and the page marks it "by voice / Claude"
-  (`chf-tag-via`, its tooltip saying the same).
+  (`chf-tag-via`, its tooltip saying the same). One the owner said in a voice call in the admin (`via = 'voice_call'`,
+  migration 0053; "The voice call in the admin", below) has `VIA A VOICE CALL IN THE ADMIN (spoken by the owner …,
+  read back and confirmed before it was posted: a request and information from the owner; it approves no decision …)`
+  (`VOICE_CALL_NOTE`), and the mark "by voice · in the admin" (teal, `data-via="voice_call"`).
 - The chief answers with `cos -- chat post [--thread <id>] [--re <id…>] "…"` (`-` for stdin, `--text-file`): kept as
   the chief's and drawn on the page as markdown-light (`light-text.ts`: paragraphs, `-` and `1.` lists, `**bold**`,
   `` `code` ``, fenced code blocks; parsed into a tree of plain strings that React draws as elements, never HTML; control,
@@ -2007,6 +2010,25 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   focus untouched, `seen` posted, the chip with a draft and the draft intact, Show, follow off, main, a reload not
   replaying, nobody else getting the key), a phone and dark mode drawn. Not tried: Claude itself in voice mode, a
   hidden tab coming back, Safari, a screen reader, a production build.
+- **Projects closed to voice** (the owner, 2026-12-19, "with the payroll filter"; from migration 0053, the same list
+  for the voice call in the admin, below): `voice_settings.closed_projects` (folder names; `evoplayground` and its old
+  name `omv-prototype` by default, `DEFAULT_CLOSED_PROJECTS` in threads-core.ts, which applies before 0053 and if the
+  read fails), read through `closedNow` in index.ts (kept 15 s) into `ToolDeps.closed`. A thread of such a project
+  (`closedProjects(list).has`: its project tag, case aside) leaves the server by number and state only: never its
+  title, short title, messages, "where it stands" or decisions' titles. `list_projects` leaves the project out
+  (`details.closedCount`); `get_factory_status` names its threads by number (`openThreads` keep `id`, `state`,
+  `awaitingOwner`, `closedProject: true`, no title or project); `read_thread` answers `closedThreadSpoken` ("Le fil T-18
+  appartient à un projet fermé à la voix : il se lit sur la page Chief of Staff, où il est affiché.", outcome
+  `closed_project`, not an error) and still sets the voice focus, so the page shows it; `reply_thread` on its thread
+  and `create_task` naming it (by folder, display name or start) are refused in words (`closedReplySpoken`,
+  `SPOKEN_ERRORS.closedProject`, isError, nothing posted); `list_recent_tasks` gives such a task by number and state;
+  `show_thread` shows it without its title. **This changes the live connector**: before 0053 the default list holds,
+  so the payroll project's threads stop being read to Claude at the deploy that brings this build. The CLI: `closed
+  [list]`, `closed add <project>` (folder name, display name or a unique start, resolved as `create_task` does; a name
+  no project has now is kept as typed if it is a folder-name shape), `closed remove <project>`; before 0053 add and
+  remove say not ready. Tests: `threads-core.test.ts` (the list, case), `spoken-core.test.ts` (the sentences over
+  hostile titles), `api.test.ts` ("the projects closed to voice": every tool, the default, the old name, a failing read
+  falling back to the default).
 - **Audit**: one `mcp_audit` row per tool call (token row, client, address, tool, arguments as JSON capped at 2,000
   characters with secrets and `mcp_*` tokens masked, outcome ok / error / not_ready / limited / refused / not_found /
   needs_input, the spoken answer, ms); kept 180 days (pruned on a write, at most hourly). Of a text written
@@ -2062,3 +2084,99 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
 - **Not built yet**: `get_task_result` and the chief's `--spoken` sentences, the chief's skill rule for connector
   messages; step 3, questions back with up to three choices, cancel, mails to the owner; step 4 (optional), direct
   agents for chosen projects and a Settings page for the connections and the audit. Never: answering decisions by voice.
+
+## The voice call in the admin (`/api/voice`; part 1 of 2: everything but the voice)
+
+- **What**: a Talk button on the Chief of Staff page (the owner, 2026-12-19: "Start building the voice call in the
+  admin (first part: no ElevenLabs account, no spending)", "Yes, with the payroll filter"; the design is T-19's,
+  option (iii): the voice agent's tools are **client tools run by the owner's own page with its session**, so the voice
+  service holds nothing that opens this server and no route is added outside the session gate). Part 1 is the server,
+  the page and a **stand-in** in place of the voice; part 2 brings ElevenLabs (account, key, agent, `@elevenlabs/react`)
+  with the owner. For the owner: `docs/voice-call.md`. `src/lib/voice`: `core.ts` (pure: `VOICE_LIMITS`, the flags,
+  the owner and caps refusals, a call's expiry, `argsKey`, `VoiceConfirms`), `store.ts` (SQL, db handed in,
+  `VoiceNotReady` before 0053), `provider.ts` (`VoiceProvider {configured(), mint()}`, the stand-in, the ElevenLabs
+  stub, `pickProvider`), `api.ts` (the handlers, injected deps), `index.ts` (the wiring, server-only), `call-core.ts`
+  (client-safe: the `CallDriver` interface, `CALL_TOOLS`, the panel's reducer, `autoEnd`, `agentReply`, `pendingOf`,
+  the consent line), `stand-in-core.ts` (the stand-in agent's rules and scripts); routes `src/app/api/voice/call`
+  (GET the owner's status, POST start), `…/call/[id]/end`, `…/tool`; the page `components/chief/voice-call.tsx`,
+  `voice-call-drivers.ts`, `voice-call.css`; the CLI `scripts/voice.mts`.
+- **Switches**: `VOICE_CALL=on` in the admin's environment and `voice_settings.enabled` (`npm run -s voice -- on|off`):
+  either off, every voice route 404 and no button. Before 0053: 503 `not_ready`. **Only the owner** (`user:<mcp_owner's
+  email>`, an enabled admin read now, `userAccess`; the shared login, another admin and a member get 403 in words, and
+  the page draws nothing for them: `useVoiceCall` asks `GET /api/voice/call` only on the owner's page, the one whose
+  chat read carries `voiceFocus`).
+- **One set of tools**: `toolRunner(deps, caller)` in `src/lib/mcp/tools.ts` runs a tool by name with the zod inputs
+  (`TOOL_INPUTS`), the handlers, `spokenRefusal`, the voice focus, the closed projects and the audit the MCP server
+  uses (`buildServer` registers through it), so the voice route and the connector can't drift. The voice's caller:
+  no token (`tokenId` null), family `vc-<call id>`, read and write scopes, `via: "voice_call"`, `callId`. Only the
+  seven tools and `cancel_write`; never a decision (none of them writes one).
+- **A call**: `POST /api/voice/call` checks the provider (`configured()`; the ElevenLabs stub says "Voice calls aren't
+  set up on this server yet…", 503 `not_configured`), the caps (`usage` over `voice_calls`, a live call counted to now:
+  30 minutes in 24 hours and 700 in 30 days unless `voice -- cap`, 429 `cap` in words), ends calls past their expiry
+  (`expired`), then makes the row (one live call per owner: the unique partial index `voice_calls_one_live`; a second
+  is 409 `busy`, naming when the first started, and the page offers to end it), 15 minutes, and `mint()`s a session
+  (the stand-in's is `{kind: "stand-in"}`; part 2's a WebRTC token for that call; a failure ends the row `error`, 502).
+  `POST /api/voice/call/<id>/end {how}` (ended, silence, hidden, error, cap, other_tab) ends the owner's own call
+  (another's id 404), at most at its expiry, once; the page sends it as a beacon on `pagehide`.
+- **`POST /api/voice/tool`** `{callId, tool, args, toolCallId, confirm?}` or `{callId, cancel}`: 64 KB, a live call of
+  the owner (else 409 `call_ended`, spoken), 60 tool calls a minute per call (429 `limited`, spoken), the call's tool
+  count bumped. Reads run as the connector's. **Writes in two steps, in code**: without `confirm`, `reply_thread` and
+  `create_task` run with `hold` (every check the write would make: the thread or project, closed, ambiguous, and the
+  call's bounds, 1,000 characters `VOICE_SPOKEN.tooLong`, 10 writes in 10 minutes counted in the database by `via =
+  'voice_call'` from the owner `VOICE_SPOKEN.tooMany`) and post nothing: `needs_confirm`, the read-back
+  (`confirmSpoken`: "Je poste dans le fil T-12 : « … ». Je confirme ?", up to 40 words, "en commençant par" when cut)
+  and `confirm {id, expiresAt}` (`VoiceConfirms`, in this process's memory: 2 minutes, one use, bound to the call, the
+  owner, the tool and the arguments' canonical JSON). Only a second call with that id posts, the confirm id as the
+  call key's JSON-RPC id, so a retry is the first message; other arguments `VOICE_SPOKEN.mismatch`, an unknown or spent
+  one `VOICE_SPOKEN.expired`, nothing posted; `cancel` drops it ("D'accord, je n'ai rien posté."). The model could say
+  yes by itself: the bounds, the mark and the chief's note are what hold. A restart forgets the pending confirmations.
+- **Audit**: `mcp_audit` rows as the connector's (method `voice/tool`, `token_id` null, `call_id`, of a text written
+  only its SHA-256 and length; a refused confirmation audited with its kind). `npm run -s mcp -- audit` says `voice
+  call #n`. The message posted: `chief_messages.via = 'voice_call'`, the page's mark "by voice · in the admin",
+  `cos -- chat read`'s `VOICE_CALL_NOTE`.
+- **The page** (`useVoiceCall` in `voice-call.tsx`, wired in `chief-page.tsx`: `talk` before the layout switch in the
+  header, `panel` after the chat bar): **Talk** (`data-testid="voice-talk"`; icon only on a phone; during a call the
+  teal clock, which hides and shows the panel, `aria-expanded`; greyed in another tab of this browser while a call is
+  on there: a `BroadcastChannel`, `admin.voice-call`). The first call in a browser asks consent (`CONSENT_LINE`, kept
+  per person, `admin.voice.consent.<name>`). The panel (`role="region"`, `data-voice-call`): its state in words
+  (`role="status"`, polite: connecting, listening, thinking, speaking, muted, waiting for your yes, ended, not started,
+  stopped), the time, FR / EN (`admin.voice.lang`), what was said (`role="log"`, final lines, the tentative one
+  muted), a write waiting with its exact text and Post / Cancel (the same as a spoken yes or no; it always shows the
+  panel), Mute, End call, the consent line at its foot; a dock at the bottom right above the chat bar (from 1024 px
+  inside the page, so in a popped-out window too), a sheet on the chat bar under 640 px; it floats, nothing under it
+  moves; it never takes the focus, Esc doesn't end the call. Ends by itself at its 15 minutes, after 60 s of silence, after 30 s hidden on a phone (a wake
+  lock keeps the screen on while it shows). Dictation waits while a call is on (`useCallOn`; its button says why) and
+  stops if it was listening. The voice focus works as for the connector (the tools set it, the page follows), and
+  `voice-follow.tsx` doesn't count the panel's own fields as the person being busy.
+- **The stand-in** (`StandInDriver`, `standInTurn`): the same `CallDriver` interface the ElevenLabs adapter will have
+  (start with the minted session and the tool runner, mute, language, end; events for status, transcript, errors),
+  a rule-based French and English agent calling the same tools through the page, holding a write for a yes or no, with
+  a field to type what one would say and three scripted conversations. **Only with `VOICE_STAND_IN=1` and NODE_ENV
+  not production** (`standInAllowed`): set in production it is ignored, said once in the log, and the ElevenLabs stub
+  answers. `ElevenLabsDriver` is the marked seam: it reports "not set up yet" and calls nothing; no ElevenLabs package
+  is installed and nothing here reaches their service.
+- **The CLI** (`npm --prefix /opt/project/admin run -s voice -- …`; `VOICE_DATABASE_URL`, else `MCP_DATABASE_URL`, else
+  DATABASE_URL from this folder's .env.local, never shown): `status` (the switch, the owner, the provider for this
+  shell's environment, the caps, the minutes used), `on`, `off`, `cap --day <min> [--month <min>]` (1 to 600, 1 to
+  20,000), `calls [--limit 20]`. The closed projects: `mcp -- closed …` (above).
+- **Data**: migration 0053 (additive; none of it declared in schema.ts): `chief_messages.via`'s check widened to
+  `('claude_connector', 'voice_call')` (a person's message only, as before), `voice_settings` (one row: enabled false,
+  `closed_projects` `{evoplayground, omv-prototype}`, the caps, and for part 2 `api_key_enc`, `api_key_hint`, `agent_id`,
+  who changed it), `voice_calls` (owner, provider stand-in or elevenlabs, started, expires, ended and how, seconds, tool
+  calls, writes), `mcp_audit.call_id`. Its journal `when` follows 0052's.
+- **Tests**: `src/lib/voice/core.test.ts`, `call-core.test.ts` (the reducer, auto end, the agent's reply, the pending
+  write), `stand-in-core.test.ts`, `api.test.ts` (handlers over a store in memory and the real tools on the chat in
+  memory: switches, the owner, caps, one call, the two steps, mismatch, expiry, cancel, the 11th write, the length,
+  closed projects, the audit, a call ended), and `src/lib/mcp` (above); `store.test.ts` needs
+  `VOICE_TEST_DATABASE_URL` (migrated) and `VOICE_TEST_PRE_DATABASE_URL` (migrated to 0052). Tried 2026-12-19 on a
+  throwaway admin (`next dev` on its own port, its own Postgres 17 migrated to 0053, its own tmux server, `MCP_ON_DEV=1`,
+  `VOICE_CALL=on`, `VOICE_STAND_IN=1`) with Playwright's Chromium: 60 of 60 (Talk for the owner only and only with the
+  switch on; the consent; the status spoken, the payroll thread by number; read_thread and the page following; a reply
+  read back, posted on the yes and marked; Cancel and a spoken no posting nothing; the closed project refused in words
+  through the call and through `/api/mcp` with a token; a task by the panel's button; the 11th write refused before its
+  read-back; a second call refused, another tab greyed; mute; the panel put away and back; End with the call's row; the
+  audit with no word; both layouts, dark, a phone).
+- **Not built yet** (part 2, with the owner): the ElevenLabs adapter and its token (`mint`), the agent's provisioning
+  script and its configuration in the repo, `voice -- key set` (stdin, `api_key_enc` with `crypto.ts`), the 80 % mail,
+  the microphone's errors in `speech-input-core`'s words. Not known before it: voice quality, French recognition of
+  thread numbers and project names, Safari on an iPhone, a locked phone, real latency, the bill.

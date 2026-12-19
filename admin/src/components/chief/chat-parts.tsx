@@ -179,6 +179,10 @@ export function PointerCard({ t, at, onOpen }: { t: CardIn; at: string; onOpen: 
 const VIA_TITLE =
   "Posted through the Claude connector: dictated or typed in the Claude app by this server's owner. The chief reads it as a request and information from the owner; it approves no decision: those are answered on this page.";
 
+/** What the "by voice · in the admin" mark means (a voice call on this page). */
+const VOICE_CALL_TITLE =
+  "Spoken by this server's owner in a voice call on this page, read back to them and confirmed before it was posted. The chief reads it as a request and information from the owner; it approves no decision: those are answered on this page.";
+
 type ItemProps = {
   m: MessageView;
   chiefProblem: string | null;
@@ -260,6 +264,11 @@ export const MessageItem = memo(function MessageItem({ m, chiefProblem, onOpenTh
           {m.via === "claude_connector" && (
             <span className="chf-tag chf-tag-via" data-testid="via-connector" title={VIA_TITLE}>
               by voice / Claude
+            </span>
+          )}
+          {m.via === "voice_call" && (
+            <span className="chf-tag chf-tag-via" data-via="voice_call" data-testid="via-voice-call" title={VOICE_CALL_TITLE}>
+              by voice · in the admin
             </span>
           )}
           {!follows && <time title={`M-${m.id} · ${formatDateTime(m.at)}`}>{clock(m.at)}</time>}

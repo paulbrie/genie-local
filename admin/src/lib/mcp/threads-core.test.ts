@@ -2,7 +2,25 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { threadTitleRefusal } from "../chief/chat-core";
-import { asksSomething, AWAITING_RULE, awaitingOwner, CALL_WINDOW_MS, callKeys, cutAtSentence, cutAtWord, fingerprint, messageText, parseThreadArg, projectKey, resolveProject, shortTitle, taskTitle, type AwaitingFacts } from "./threads-core";
+import {
+  asksSomething,
+  AWAITING_RULE,
+  awaitingOwner,
+  CALL_WINDOW_MS,
+  callKeys,
+  closedProjects,
+  cutAtSentence,
+  cutAtWord,
+  DEFAULT_CLOSED_PROJECTS,
+  fingerprint,
+  messageText,
+  parseThreadArg,
+  projectKey,
+  resolveProject,
+  shortTitle,
+  taskTitle,
+  type AwaitingFacts,
+} from "./threads-core";
 
 // The thread tools' pure parts: references, the awaiting rule, titles, projects, a message for a screen, call keys.
 
@@ -147,5 +165,17 @@ describe("a call made again", () => {
     assert.deepEqual(Object.keys(f), ["sha256", "length"]);
     assert.match(f.sha256, /^[0-9a-f]{64}$/);
     assert.equal(f.length, 10);
+  });
+});
+
+describe("the projects closed to voice", () => {
+  it("by folder name or display name, case, accents and separators aside; the payroll project and its old name by default", () => {
+    assert.deepEqual([...DEFAULT_CLOSED_PROJECTS], ["evoplayground", "omv-prototype"]);
+    const c = closedProjects(DEFAULT_CLOSED_PROJECTS);
+    for (const slug of ["evoplayground", "EvoPlayground", "evo-playground", "évoplayground", "omv-prototype", "OMV prototype", "omv_prototype"]) assert.equal(c.has(slug), true, slug);
+    assert.equal(c.has("portal", "Evo playground"), true, "its display name");
+    for (const slug of ["portal", "evoplayground2", "omv", "", null, undefined]) assert.equal(c.has(slug), false, String(slug));
+    assert.equal(closedProjects([]).has("evoplayground"), false);
+    assert.deepEqual([...closedProjects(["Portal", "portal"]).list], ["Portal", "portal"]);
   });
 });

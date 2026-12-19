@@ -132,6 +132,31 @@ export function resolveProject<P extends ProjectRow>(asked: string, projects: re
   return { kind: "none", candidates: byName };
 }
 
+// ─── Projects closed to voice ───────────────────────────────────────────────
+
+/**
+ * The projects whose threads never leave the server through a voice call or the Claude connector (their words would go
+ * to ElevenLabs and Anthropic): by default the payroll project, `evoplayground`, and its folder's name before it was
+ * renamed (`omv-prototype`: threads tagged then keep it). `voice_settings.closed_projects` (migration 0053) holds the
+ * list; `npm run mcp -- closed add|remove` changes it.
+ */
+export const DEFAULT_CLOSED_PROJECTS: readonly string[] = ["evoplayground", "omv-prototype"];
+
+/** A set of closed projects: a thread's project tag (a folder name), or a project by folder or display name. */
+export type ClosedProjects = { has(slug: string | null | undefined, name?: string | null): boolean; readonly list: readonly string[] };
+
+/**
+ * The closed set of a list of folder names, compared as projectKey compares names (case, accents and separators aside:
+ * "OMV-Prototype" is "omv-prototype"); a project is closed when its folder name or its display name is in it.
+ */
+export function closedProjects(list: readonly string[]): ClosedProjects {
+  const keys = new Set(list.map(projectKey).filter(Boolean));
+  return {
+    has: (slug, name) => (!!slug && keys.has(projectKey(slug))) || (!!name && keys.has(projectKey(name))),
+    list: [...list],
+  };
+}
+
 // ─── A message for a screen ─────────────────────────────────────────────────
 
 /** A message's text in `details`, in characters at most. */

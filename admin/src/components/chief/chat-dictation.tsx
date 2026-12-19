@@ -31,6 +31,10 @@ export function useChatDictation(box: RefObject<HTMLTextAreaElement | null>, ena
     keepInterimOnEnd: true,
     idleStopMs: IDLE_STOP_MS,
   });
+  // (turned off while on, a voice call starting: the two never listen at once) it stops
+  useEffect(() => {
+    if (!enabled && speech.listening) speech.stop();
+  }, [enabled, speech]);
   /** where the caret is in the box (its selection survives a blur: the words go there even after a tap elsewhere) */
   const track = useCallback((el: HTMLTextAreaElement) => setSel({ start: el.selectionStart, end: el.selectionEnd }), []);
 
@@ -122,7 +126,7 @@ export function InterimGhost({ box, text, sel, interim }: { box: RefObject<HTMLT
 }
 
 /** The microphone: a real button, pressed or not; where dictation can't work, still focusable and saying why. */
-export function DictateButton({ speech, disabled, onPress }: { speech: SpeechInput; disabled: boolean; onPress: () => void }) {
+export function DictateButton({ speech, disabled, why, onPress }: { speech: SpeechInput; disabled: boolean; why?: string | null; onPress: () => void }) {
   const on = speech.listening;
   const off = !!speech.unsupported || disabled;
   const name = speech.lang ? speechLangName(speech.lang) : "";
@@ -138,6 +142,7 @@ export function DictateButton({ speech, disabled, onPress }: { speech: SpeechInp
       aria-label={on ? "Stop dictating" : "Dictate"}
       aria-keyshortcuts={DICTATE_ARIA_KEYS}
       title={
+        why ??
         speech.unsupported ??
         (on ? `Listening in ${name} (${speech.lang}): press again, Esc or ${DICTATE_KEYS} to stop. Nothing is sent until you send it.` : `Dictate into the message (${DICTATE_KEYS}); press again or Esc to stop. ${DICTATION_PRIVACY}`)
       }

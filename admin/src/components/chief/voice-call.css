@@ -1,0 +1,215 @@
+/*
+ * The voice call in the admin (voice-call.tsx): the Talk button in the Chief of Staff header and the call's panel, a
+ * dock at the bottom right of the page above the chat bar on a computer, a sheet over the chat bar on a phone. A
+ * stylesheet of its own, as chief.css says why. The panel floats over the chat: nothing under it moves.
+ */
+@reference "../../app/globals.css";
+
+.chf {
+  @apply relative;
+}
+
+.chf-talk[data-on] {
+  @apply bg-teal-600 text-white tabular-nums hover:bg-teal-700 dark:bg-teal-500 dark:text-teal-950 dark:hover:bg-teal-400;
+}
+
+/* ─── The panel ─────────────────────────────────────────────────────────── */
+
+.chf-vc {
+  @apply fixed right-4 z-30 flex w-[22rem] flex-col gap-2 rounded-xl border bg-popover p-3 text-sm text-popover-foreground shadow-lg outline-none;
+  bottom: calc(var(--chf-bar-h) + 0.75rem);
+  max-height: min(34rem, calc(100dvh - var(--chf-bar-h) - 8rem));
+}
+
+/* a computer: the page is the content area's height, the chat bar at its foot; the dock sits above it, in the page
+   (so in a popped-out window too) */
+@media (min-width: 1024px) {
+  .chf-vc {
+    @apply absolute;
+    max-height: min(34rem, calc(100% - var(--chf-bar-h) - 5rem));
+  }
+}
+
+/* a phone: a sheet the screen's width, on the chat bar's top */
+@media (max-width: 639px) {
+  .chf-vc {
+    @apply right-2 left-2 w-auto rounded-b-none;
+    bottom: var(--chf-bar-h);
+    max-height: min(70dvh, calc(100dvh - var(--chf-bar-h) - 4rem));
+  }
+}
+
+.chf-vc:focus-visible {
+  @apply ring-2 ring-ring;
+}
+
+/* put away while the call goes on (the header's clock brings it back) */
+.chf-vc[hidden] {
+  display: none;
+}
+
+.chf-vc-fold {
+  @apply -mr-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground;
+}
+
+.chf-vc-fold svg {
+  @apply size-4;
+}
+
+.chf-vc-head {
+  @apply flex flex-wrap items-center gap-x-2 gap-y-1;
+}
+
+.chf-vc-title {
+  @apply text-sm font-semibold;
+}
+
+.chf-vc-state {
+  @apply text-xs text-muted-foreground;
+}
+
+.chf-vc[data-state="confirming"] .chf-vc-state {
+  @apply font-medium text-amber-700 dark:text-amber-300;
+}
+
+.chf-vc[data-state="error"] .chf-vc-state {
+  @apply font-medium text-red-700 dark:text-red-300;
+}
+
+.chf-vc-time {
+  @apply ml-auto font-mono text-xs text-muted-foreground tabular-nums;
+}
+
+.chf-vc-lang {
+  @apply inline-flex overflow-hidden rounded-md border text-[11px] font-medium;
+}
+
+/* (no clock yet: the language goes to the right) */
+.chf-vc-state + .chf-vc-lang {
+  @apply ml-auto;
+}
+
+.chf-vc-lang button {
+  @apply px-1.5 py-0.5 text-muted-foreground hover:bg-muted;
+}
+
+.chf-vc-lang button[aria-pressed="true"] {
+  @apply bg-muted text-foreground;
+}
+
+/* the state's dot: listening teal, thinking and connecting pulsing slate, speaking indigo, muted and waiting amber */
+.chf-vc-dot {
+  @apply size-2.5 shrink-0 rounded-full bg-slate-400;
+}
+
+.chf-vc-dot[data-state="listening"] {
+  @apply bg-teal-500;
+}
+
+.chf-vc-dot[data-state="speaking"] {
+  @apply bg-indigo-500;
+}
+
+.chf-vc-dot[data-state="muted"],
+.chf-vc-dot[data-state="confirming"] {
+  @apply bg-amber-500;
+}
+
+.chf-vc-dot[data-state="error"] {
+  @apply bg-red-500;
+}
+
+.chf-vc-dot[data-state="ended"] {
+  @apply bg-transparent ring-1 ring-slate-400 ring-inset;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chf-vc-dot[data-state="connecting"],
+  .chf-vc-dot[data-state="thinking"],
+  .chf-vc-dot[data-state="starting"],
+  .chf-vc-dot[data-state="speaking"] {
+    animation: chf-vc-pulse 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes chf-vc-pulse {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+
+/* the transcript: the latest at the foot */
+.chf-vc-log {
+  @apply flex min-h-16 flex-1 flex-col gap-1.5 overflow-y-auto rounded-md bg-muted/40 px-2.5 py-2 text-[13px] leading-snug;
+}
+
+.chf-vc-line {
+  @apply break-words;
+}
+
+.chf-vc-who {
+  @apply mr-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase;
+}
+
+.chf-vc-line[data-role="agent"] .chf-vc-who {
+  @apply text-teal-700 dark:text-teal-300;
+}
+
+.chf-vc-tentative {
+  @apply text-muted-foreground italic;
+}
+
+.chf-vc-muted {
+  @apply text-xs text-muted-foreground;
+}
+
+/* a write read back, waiting for the yes */
+.chf-vc-confirm {
+  @apply flex flex-col gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 dark:border-amber-400/40 dark:bg-amber-950/40;
+}
+
+.chf-vc-confirm-head {
+  @apply text-[13px];
+}
+
+.chf-vc-quote {
+  @apply max-h-28 overflow-y-auto border-l-2 border-amber-400 pl-2 text-[13px] break-words whitespace-pre-wrap;
+}
+
+.chf-vc-actions {
+  @apply flex flex-wrap items-center gap-2;
+}
+
+.chf-vc-end {
+  @apply flex flex-col gap-1.5 text-[13px];
+}
+
+.chf-vc-end[role="alert"] p {
+  @apply text-red-700 dark:text-red-300;
+}
+
+.chf-vc-consent-ask {
+  @apply flex flex-col gap-2 text-[13px];
+}
+
+.chf-vc-foot {
+  @apply flex items-center justify-between gap-2;
+}
+
+.chf-vc-consent {
+  @apply text-[11px] leading-snug text-muted-foreground;
+}
+
+/* the stand-in's controls (a test instance only) */
+.chf-vc-sim {
+  @apply flex flex-wrap items-center gap-1.5 rounded-md border border-dashed px-2 py-1.5;
+}
+
+.chf-vc-sim-input {
+  @apply h-7 min-w-[9rem] flex-1 rounded-md border bg-background px-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.chf-vc-sim-script {
+  @apply h-7 max-w-[7.5rem] rounded-md border bg-background px-1 text-xs;
+}

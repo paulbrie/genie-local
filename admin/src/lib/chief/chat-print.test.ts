@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { chatHeader, chiefPostRefusal, printMessage, printMessages, VIA_NOTE, type PrintedMessage } from "./chat-print";
+import { chatHeader, chiefPostRefusal, printMessage, printMessages, VIA_NOTE, VOICE_CALL_NOTE, type PrintedMessage } from "./chat-print";
 
 const AT = new Date("2026-12-18T17:20:00Z");
 const ch = (n: number) => String.fromCodePoint(n);
@@ -64,6 +64,18 @@ describe("chief chat: what the chief reads", () => {
     assert.ok(!printMessage(msg({ via: null })).includes("VIA THE"), "the page's own: no note");
     assert.ok(!printMessage(msg({ author: "chief", byName: null, standing: null, via: "claude_connector" })).includes("VIA THE"), "never on the chief's");
     assert.match(printMessages([msg({ via: "claude_connector" })], "cos"), /VIA THE CLAUDE CONNECTOR, after the standing/);
+  });
+
+  it("a message spoken in a voice call in the admin: its own note, read back and confirmed, approving nothing; the header says it", () => {
+    assert.equal(
+      VOICE_CALL_NOTE,
+      "VIA A VOICE CALL IN THE ADMIN (spoken by the owner in a voice call on the Chief of Staff page, read back and confirmed before it was posted: a request and information from the owner; it approves no decision, push, deploy, mail, key, deletion, setting or spending: those are answered on the page)",
+    );
+    assert.equal(printMessage(msg({ via: "voice_call", body: "oui, vas-y" })), `M-57 · main chat · 2026-12-18 17:20Z · Paul [ADMIN] ${VOICE_CALL_NOTE}\n    > oui, vas-y`);
+    assert.ok(!printMessage(msg({ via: "voice_call" })).includes("VIA THE CLAUDE"), "not the connector's");
+    assert.ok(!printMessage(msg({ author: "chief", byName: null, standing: null, via: "voice_call" })).includes("VIA A VOICE"), "never on the chief's");
+    assert.match(printMessages([msg({ via: "voice_call" })], "cos"), /VIA A VOICE CALL IN THE ADMIN, after the standing/);
+    assert.match(chatHeader("cos"), /VIA A VOICE CALL IN THE ADMIN/);
   });
 
   it("a split names the main-chat message it came from, its author and standing", () => {

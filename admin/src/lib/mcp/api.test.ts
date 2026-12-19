@@ -1,16 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { CHAT_LIMITS, threadView, type MessageVia } from "../chief/chat-core";
-import { ChatError, type ChatMessage, type ThreadFacts, type Writer } from "../chief/chat-store";
+import { CHAT_LIMITS } from "../chief/chat-core";
 import { RateLimiter } from "../portal/core";
 import { mcpApi, type McpApiStore, type McpEnv } from "./api";
 import { CLAUDE_CALLBACK, newClientId, s256, sha256Hex, type ConsentViewer, type TokenRow } from "./core";
-import type { ChiefState, FactoryFacts } from "./spoken-core";
 import type { AuditRow, AuthRequest, McpClient } from "./store";
-import { awaitingOwner, shortTitle } from "./threads-core";
-import type { ConnectorChat } from "./threads";
-import { voiceTaskLine, type VoiceTask } from "./tools-core";
+import { ChatMemory, chatReads, OWNER, PROJECTS } from "./testing";
+import type { VoiceTask } from "./tools-core";
 import { focusForSubject, VoiceFocusStore } from "./voice-focus";
 
 // The connector's handlers on a store in memory and the real SDK: OAuth from /authorize to the token endpoint, the
@@ -20,7 +17,6 @@ import { focusForSubject, VoiceFocusStore } from "./voice-focus";
 const ORIGIN = "https://box.example.com";
 const RESOURCE = `${ORIGIN}/admin/api/mcp`;
 const ISSUER = `${ORIGIN}/admin/api/oauth`;
-const OWNER = "paul@example.com";
 const CLAUDE_IP = "160.79.105.17";
 const VERIFIER = "the-verifier-is-long-enough-to-pass-the-rfc-7636-rules-0123456789";
 
@@ -105,159 +101,7 @@ class Memory implements McpApiStore {
   }
 }
 
-const FACTS: FactoryFacts = { chief: "running", threadsWorking: 2, threadsNeedYou: 1, decisionsWaiting: 1, staffActive: 3, ticketsInProgress: 4 };
-
-const PROJECTS = [
-  { slug: "portal", name: "Portail" },
-  { slug: "armata", name: "Armata" },
-];
-
-/** The Chief of Staff's chat in memory, as chat-store.ts keeps it (a message per row, a thread with its facts). */
-class ChatMemory implements ConnectorChat {
-  isReady = true;
-  chiefState: ChiefState = "running";
-  users = new Map<string, { id: number; name: string; enabled: boolean; role: "admin" | "member" }>([[OWNER, { id: 3, name: "Paul", enabled: true, role: "admin" }]]);
-  threads = new Map<number, ThreadFacts>();
-  messages: (ChatMessage & { clientKey: string | null })[] = [];
-  decisions = new Map<number, { number: number; title: string }[]>();
-  files = new Map<number, { label: string; kind: string }[]>();
-  tasks: { threadId: number; project: string; tokenId: number; family: string; at: Date }[] = [];
-  projectList = [...PROJECTS, { slug: "armata-clone", name: "Armata clone" }];
-  kicks = 0;
-  private nextMessage = 100;
-  private nextThread = 6;
-  constructor(private readonly clock: () => number) {}
-
-  addThread(t: Partial<ThreadFacts> = {}): ThreadFacts {
-    const at = new Date(this.clock());
-    const id = t.id ?? this.nextThread++;
-    const f: ThreadFacts = {
-      id,
-      title: "Passerelle vocale",
-      project: "portal",
-      ticket: null,
-      summary: "Le build est vert ; la page attend.",
-      summaryAt: at,
-      state: "working",
-      stateAt: at,
-      origin: "chief",
-      fromMessageId: null,
-      createdBySubject: null,
-      createdByName: null,
-      createdAt: at,
-      changedAt: at,
-      closedAt: null,
-      closedHow: null,
-      closedByName: null,
-      openDecisions: 0,
-      waitingDecisions: 0,
-      answeredDecisions: 0,
-      liveWorkers: 0,
-      runningWorkers: 0,
-      startedLive: null,
-      unanswered: 0,
-      messages: 0,
-      lastOutcomeAt: null,
-      lastOutcome: null,
-      lastActivityAt: null,
-      lastChangeAt: at,
-      ...t,
-    };
-    this.threads.set(id, f);
-    return f;
-  }
-  say(threadId: number | null, author: "chief" | "user" | "system", body: string, by: Partial<ChatMessage & { clientKey: string | null }> = {}): ChatMessage {
-    const m = {
-      id: this.nextMessage++,
-      threadId,
-      author,
-      kind: author === "system" ? ("event" as const) : ("text" as const),
-      body,
-      bySubject: null,
-      byUserId: null,
-      byName: null,
-      byAdmin: null,
-      refThreadId: null,
-      refMessageId: null,
-      toldAt: null,
-      readAt: null,
-      answeredAt: null,
-      answeredBy: null,
-      createdAt: new Date(this.clock()),
-      via: null,
-      clientKey: null,
-      ...by,
-    };
-    this.messages.push(m);
-    return m;
-  }
-  async ready() {
-    return this.isReady;
-  }
-  async user(email: string) {
-    return this.users.get(email) ?? null;
-  }
-  async thread(id: number) {
-    const t = this.threads.get(id);
-    return t ? { ...t } : null;
-  }
-  async stream(threadId: number | null, limit: number) {
-    const all = this.messages.filter((m) => m.threadId === threadId);
-    return { messages: all.slice(-limit), hasMore: all.length > limit };
-  }
-  async attachments(ids: number[]) {
-    return new Map(ids.filter((id) => this.files.has(id)).map((id) => [id, this.files.get(id)!] as const));
-  }
-  async waitingDecisions(threadId: number) {
-    return this.decisions.get(threadId) ?? [];
-  }
-  async lastWords(threadId: number | null, subject: string) {
-    const s = this.messages.filter((m) => m.threadId === threadId);
-    const o = s.filter((m) => m.author === "user" && m.bySubject === subject).at(-1);
-    const c = s.filter((m) => m.author === "chief" && m.kind === "text").at(-1);
-    return { ownerLast: o ? { id: o.id, at: o.createdAt } : null, chiefLast: c ? { id: c.id, body: c.body } : null };
-  }
-  async sentRecently(subject: string) {
-    return this.messages.filter((m) => m.author === "user" && m.bySubject === subject && m.createdAt.getTime() > this.clock() - CHAT_LIMITS.windowMs).length;
-  }
-  async byClientKeys(subject: string, keys: string[]) {
-    return this.messages.find((m) => m.bySubject === subject && m.clientKey !== null && keys.includes(m.clientKey)) ?? null;
-  }
-  async post(input: { threadId: number | null; body: string; clientKey: string | null; via: MessageVia }, w: Writer) {
-    if (input.threadId !== null && !this.threads.has(input.threadId)) throw new ChatError(`There's no thread T-${input.threadId}.`, 404);
-    const first = input.clientKey ? this.messages.find((m) => m.bySubject === w.subject && m.clientKey === input.clientKey) : undefined;
-    if (first) return { message: first, repeated: true, reopened: false };
-    const message = this.say(input.threadId, "user", input.body, { bySubject: w.subject, byUserId: w.userId, byName: w.name, byAdmin: w.admin, via: input.via, clientKey: input.clientKey });
-    const t = input.threadId === null ? undefined : this.threads.get(input.threadId);
-    const reopened = !!t?.closedAt;
-    if (t) Object.assign(t, { closedAt: null, closedHow: null, closedByName: null, lastChangeAt: message.createdAt });
-    return { message, repeated: false, reopened };
-  }
-  async openTask(input: { title: string; project: string; body: string; clientKey: string | null; via: MessageVia; tokenId: number; family: string }, w: Writer) {
-    const first = input.clientKey ? this.messages.find((m) => m.bySubject === w.subject && m.clientKey === input.clientKey) : undefined;
-    if (first) return { thread: (await this.thread(first.threadId!))!, repeated: true };
-    const t = this.addThread({ title: input.title, project: input.project, origin: "user", createdBySubject: w.subject, createdByName: w.name, summary: null });
-    this.say(t.id, "user", input.body, { bySubject: w.subject, byUserId: w.userId, byName: w.name, byAdmin: w.admin, via: input.via, clientKey: input.clientKey });
-    this.tasks.unshift({ threadId: t.id, project: input.project, tokenId: input.tokenId, family: input.family, at: new Date(this.clock()) });
-    return { thread: t, repeated: false };
-  }
-  async projects() {
-    return this.projectList;
-  }
-  async chief() {
-    return this.chiefState;
-  }
-  posted() {
-    this.kicks++;
-  }
-  /** what get_factory_status and list_recent_tasks read, as index.ts computes it */
-  async awaiting(f: ThreadFacts, owner: string) {
-    const w = await this.lastWords(f.id, `user:${owner}`);
-    return awaitingOwner({ closed: !!f.closedAt, waitingDecisions: f.waitingDecisions, state: f.state, stateAt: f.stateAt, ...w });
-  }
-}
-
-function setup(over: { env?: McpEnv; viewer?: ConsentViewer | null; failProjects?: boolean; noChat?: boolean } = {}) {
+function setup(over: { env?: McpEnv; viewer?: ConsentViewer | null; failProjects?: boolean; noChat?: boolean; projects?: { slug: string; name: string }[]; closed?: string[] | "fails" } = {}) {
   const store = new Memory();
   const client = store.addClient();
   const logs: string[] = [];
@@ -267,32 +111,21 @@ function setup(over: { env?: McpEnv; viewer?: ConsentViewer | null; failProjects
   const voice = new VoiceFocusStore(() => store.now);
   const api = mcpApi({
     store,
-    reads: {
-      projects: async () => {
-        if (over.failProjects) throw new Error("db down");
-        return PROJECTS;
-      },
-      factory: async (owner) => {
-        if (!owner || !chat.threads.size) return FACTS;
-        const open = [...chat.threads.values()].filter((t) => !t.closedAt);
-        const threads = await Promise.all(
-          open.map(async (t) => ({ id: `T-${t.id}`, shortTitle: shortTitle(t.title), state: threadView(t) as "working" | "needs_you" | "done", project: t.project, awaitingOwner: await chat.awaiting(t, owner) })),
-        );
-        return { ...FACTS, threads: threads.sort((a, b) => Number(b.awaitingOwner) - Number(a.awaitingOwner)) };
-      },
-      voiceTasks: async (waitingOnly, owner) => {
-        const list: VoiceTask[] = [];
-        for (const k of chat.tasks) {
-          const f = chat.threads.get(k.threadId)!;
-          const awaiting = owner ? await chat.awaiting(f, owner) : false;
-          const state = threadView(f);
-          list.push({ ref: `T-${f.id}`, project: f.project, state, spoken: voiceTaskLine({ ref: `T-${f.id}`, title: f.title, state, awaitingOwner: awaiting }), title: f.title, shortTitle: shortTitle(f.title), awaitingOwner: awaiting, createdAt: k.at.toISOString() });
-        }
-        return (waitingOnly ? list.filter((t) => t.awaitingOwner) : list).slice(0, 5);
-      },
-    },
+    reads: chatReads(chat, async () => {
+      if (over.failProjects) throw new Error("db down");
+      return over.projects ?? PROJECTS;
+    }),
     ...(over.noChat ? {} : { chat }),
     voice,
+    // (the projects closed to voice: absent, the default list)
+    ...(over.closed
+      ? {
+          closed: async () => {
+            if (over.closed === "fails") throw new Error("db down");
+            return over.closed as string[];
+          },
+        }
+      : {}),
     limiters: { calls: new RateLimiter(), badBearer: new RateLimiter(), token: new RateLimiter(), authorize: new RateLimiter() },
     basePath: "/admin",
     env: over.env ?? { MCP_ON_DEV: "1", MCP_PUBLIC_ORIGIN: ORIGIN },
@@ -1226,6 +1059,95 @@ describe("the voice focus: the owner's page follows (show_thread, the voice focu
     assert.equal(s.voice.focusOf("ana@example.com"), null);
     s.store.now += 10 * 60_000;
     assert.equal(focusForSubject(s.voice, `user:${OWNER}`, OWNER), null);
+  });
+});
+
+describe("the projects closed to voice: by number and state only, never written to, through the connector too", () => {
+  const PAYROLL = { slug: "evoplayground", name: "OMV payroll" };
+  const SECRET = /OMV|payroll|paie|salaire|Popescu|4 200|evoplayground/i;
+
+  /** A server with the payroll project (closed by default), a thread of it waiting for the owner, and an open one. */
+  async function payroll(over: Parameters<typeof setup>[0] = {}) {
+    const s = setup({ projects: [...PROJECTS, PAYROLL], ...over });
+    s.chat.projectList = [...s.chat.projectList, PAYROLL];
+    const closed = s.chat.addThread({ title: "Bulletins de paie OMV : vérifier les salaires de mars", project: "evoplayground", state: "needs_you", summary: "Le salaire de Ioana Popescu est de 4 200 lei." });
+    s.chat.say(closed.id, "chief", "Le salaire de Ioana Popescu est de 4 200 lei, d'accord ?");
+    const open = s.chat.addThread({ title: "Passerelle vocale", project: "portal" });
+    const t = await connect(s, WRITE);
+    return { s, t, closed, open };
+  }
+
+  it("list_projects leaves it out, saying only how many are closed; get_factory_status gives its thread by number and state", async () => {
+    const { s, t, closed } = await payroll();
+    const p = await tool(s, t.access_token, "list_projects");
+    assert.deepEqual(
+      p.out.details!.projects.map((x: { slug: string }) => x.slug),
+      ["portal", "armata"],
+    );
+    assert.equal(p.out.details!.closedCount, 1);
+    assert.match(p.out.details!.closedNote, /closed to voice/);
+    const f = await tool(s, t.access_token, "get_factory_status");
+    const row = f.out.details!.openThreads.find((x: { id: string }) => x.id === `T-${closed.id}`);
+    assert.deepEqual(row, { id: `T-${closed.id}`, shortTitle: "", state: "needs_you", project: null, awaitingOwner: true, closedProject: true });
+    assert.match(f.out.spoken, new RegExp(`Le fil T-${closed.id} attend ta réponse\.$`));
+    for (const x of [p.out, f.out]) assert.ok(!SECRET.test(JSON.stringify(x)), JSON.stringify(x));
+  });
+
+  it("read_thread: its number, that it waits, read on the page (shown there); not a word of it", async () => {
+    const { s, t, closed } = await payroll();
+    s.voice.polled(`user:${OWNER}`);
+    const r = await tool(s, t.access_token, "read_thread", { thread: `T-${closed.id}` });
+    assert.equal(r.isError, false);
+    assert.equal(r.out.spoken, `Le fil T-${closed.id} appartient à un projet fermé à la voix : il se lit sur la page Chief of Staff, où il est affiché. Il attend ta réponse.`);
+    assert.deepEqual([r.out.details!.closedProject, r.out.details!.messages, r.out.details!.title, r.out.details!.project, r.out.details!.shownOnPage], [true, [], null, null, true]);
+    assert.equal(s.voice.focusOf(OWNER)?.thread, closed.id, "shown on the owner's page");
+    assert.ok(!SECRET.test(JSON.stringify(r.out)));
+    assert.equal(s.store.audits.at(-1)!.outcome, "closed_project");
+    assert.ok(!SECRET.test(JSON.stringify(s.store.audits)));
+  });
+
+  it("reply_thread and create_task refuse it in words, nothing posted or opened; the other projects as before", async () => {
+    const { s, t, closed, open } = await payroll();
+    const n = s.chat.messages.length;
+    const r = await tool(s, t.access_token, "reply_thread", { thread: closed.id, text: "Oui, valide les salaires." });
+    assert.deepEqual([r.isError, r.out.spoken], [true, `Le fil T-${closed.id} appartient à un projet fermé à la voix : je n'ai rien posté. Réponds-y sur la page Chief of Staff.`]);
+    for (const project of ["evoplayground", "OMV payroll", "omv", "Evo Playground"]) {
+      const c = await tool(s, t.access_token, "create_task", { project, description: "Recalcule les salaires de mars." });
+      assert.deepEqual([c.isError, c.out.spoken], [true, "Ce projet est fermé à la voix : je n'ai rien ouvert. Ouvre la tâche sur la page Chief of Staff."], project);
+    }
+    assert.equal(s.chat.messages.length, n);
+    assert.equal(s.chat.threads.size, 2);
+    assert.equal(s.chat.kicks, 0);
+    // a project nobody names: the candidates said never include it
+    const none = await tool(s, t.access_token, "create_task", { project: "mecharena", description: "Ajoute un export CSV." });
+    assert.equal(none.out.details!.candidates.length, 3);
+    assert.ok(!SECRET.test(JSON.stringify(none.out)));
+    assert.equal((await tool(s, t.access_token, "reply_thread", { thread: open.id, text: "Oui." })).isError, false);
+  });
+
+  it("list_recent_tasks and show_thread: its number and state, never its title", async () => {
+    const { s, t, closed } = await payroll();
+    s.chat.tasks.unshift({ threadId: closed.id, project: "evoplayground", tokenId: null, family: "f", at: new Date(s.store.now) });
+    const l = await tool(s, t.access_token, "list_recent_tasks", { waiting_only: false });
+    assert.deepEqual(
+      l.out.details!.tasks.map((x: Record<string, unknown>) => [x.ref, "title" in x, "shortTitle" in x, x.project, x.closedProject]),
+      [[`T-${closed.id}`, false, false, null, true]],
+    );
+    const sh = await tool(s, t.access_token, "show_thread", { thread: closed.id });
+    assert.equal(sh.isError, false);
+    assert.deepEqual([sh.out.details!.title, sh.out.details!.shortTitle, sh.out.details!.closedProject], [null, null, true]);
+    for (const x of [l.out, sh.out]) assert.ok(!SECRET.test(JSON.stringify(x)), JSON.stringify(x));
+  });
+
+  it("the list is the settings': empty, the project is open; unreadable, the default list (its old folder name too)", async () => {
+    const opened = await payroll({ closed: [] });
+    const r = await tool(opened.s, opened.t.access_token, "read_thread", { thread: opened.closed.id });
+    assert.match(r.out.spoken, /Bulletins de paie/);
+    const failing = await payroll({ closed: "fails" });
+    assert.equal((await tool(failing.s, failing.t.access_token, "read_thread", { thread: failing.closed.id })).out.details!.closedProject, true);
+    // a thread tagged with the project's folder name of before its rename
+    const old = failing.s.chat.addThread({ title: "Ancien fil OMV", project: "omv-prototype" });
+    assert.equal((await tool(failing.s, failing.t.access_token, "read_thread", { thread: old.id })).out.details!.closedProject, true);
   });
 });
 

@@ -15,7 +15,8 @@
     "session": "tsx scripts/session.mts",
     "peer": "tsx scripts/peer.mts",
     "cos": "tsx scripts/cos.mts",
-    "mcp": "tsx scripts/mcp.mts"
+    "mcp": "tsx scripts/mcp.mts",
+    "voice": "tsx scripts/voice.mts"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

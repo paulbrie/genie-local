@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  closedReplySpoken,
+  closedThreadSpoken,
+  confirmSpoken,
   ECHO_WORDS,
   factorySpoken,
   lastWordsSpoken,
@@ -24,8 +27,10 @@ import {
   type ChiefState,
   type FactoryFacts,
   type Speaker,
+  VOICE_SPOKEN,
 } from "./spoken-core";
-import { createTaskOutput, factoryOutput, projectChoiceOutput, projectsOutput, readThreadOutput, recentTasksOutput, replyOutput, showOutput, toolResult } from "./tools-core";
+import { closedProjects } from "./threads-core";
+import { closedThreadOutput, confirmOutput, createTaskOutput, factoryOutput, projectChoiceOutput, projectsOutput, readThreadOutput, recentTasksOutput, replyOutput, showOutput, toolResult } from "./tools-core";
 
 const passes = (s: string, label = s) => {
   const why = spokenRefusal(s);
@@ -379,8 +384,85 @@ describe("the voice focus: show_thread's sentence", () => {
       ]),
       threadSpoken({ ref: "T-6", title: "Passerelle", view: "working", awaiting: false, decisions: [], last: { speaker: { kind: "chief" }, at: NOW, text: "Oui.", attachments: 0 }, now: NOW }),
       ...Object.values(SPOKEN_ERRORS),
+      // (a voice call's and the closed projects')
+      ...Object.values(VOICE_SPOKEN),
+      closedThreadSpoken({ ref: "T-6", awaiting: true, pageOpen: true }),
+      closedReplySpoken("T-6"),
+      confirmSpoken({ kind: "reply", ref: "T-6", text: "Oui." }).spoken,
+      confirmSpoken({ kind: "task", project: "Portail", text: "Ajoute un export." }).spoken,
     ];
     for (const s of said) assert.ok(!/\bchef\b/i.test(s), s);
     assert.ok(said.some((s) => s.includes("Le Chief of Staff")));
+  });
+});
+
+describe("the projects closed to voice: their sentences", () => {
+  it("read_thread: the number, read on the page (shown there or not), whether it waits; reply refused; all speakable", () => {
+    assert.equal(closedThreadSpoken({ ref: "T-6", awaiting: false, pageOpen: false }), "Le fil T-6 appartient à un projet fermé à la voix : il se lit sur la page Chief of Staff.");
+    assert.equal(closedThreadSpoken({ ref: "T-6", awaiting: true, pageOpen: true }), "Le fil T-6 appartient à un projet fermé à la voix : il se lit sur la page Chief of Staff, où il est affiché. Il attend ta réponse.");
+    for (const awaiting of [true, false]) for (const pageOpen of [true, false]) passes(closedThreadSpoken({ ref: "T-123456", awaiting, pageOpen }));
+    passes(closedReplySpoken("T-123456"));
+    passes(closedReplySpoken(null));
+    passes(SPOKEN_ERRORS.closedProject);
+    for (const v of Object.values(VOICE_SPOKEN)) passes(v);
+  });
+
+  it("the outputs never carry a closed project's title or name", () => {
+    const closed = closedProjects(["evoplayground"]);
+    const p = projectsOutput(
+      [
+        { slug: "portal", name: "Portail" },
+        { slug: "evoplayground", name: "OMV payroll" },
+      ],
+      closed,
+    );
+    assert.ok(!/OMV|evoplayground/.test(JSON.stringify(p)));
+    assert.equal((p.details as { closedCount: number }).closedCount, 1);
+    for (const h of HOSTILE) {
+      const f = factoryOutput(
+        { chief: "running", threadsWorking: 1, threadsNeedYou: 1, decisionsWaiting: 0, staffActive: 0, ticketsInProgress: 0, threads: [{ id: "T-6", shortTitle: h, state: "needs_you", project: "evoplayground", awaitingOwner: true }] },
+        null,
+        closed,
+      );
+      passes(f.spoken);
+      if (h.length > 3) assert.ok(!f.spoken.includes(h.slice(0, 12)), h.slice(0, 30));
+      const r = recentTasksOutput([{ ref: "T-6", project: "evoplayground", state: "working", spoken: h, title: h, shortTitle: h, awaitingOwner: false }], false, closed);
+      passes(r.spoken);
+      if (h.length > 3) assert.ok(!JSON.stringify(r).includes(JSON.stringify(h).slice(1, 13)), h.slice(0, 30));
+    }
+    const out = closedThreadOutput({ ref: "T-6", view: "needs_you", awaitingOwner: true, link: "/admin/chief?thread=6", shownOnPage: false });
+    passes(out.spoken);
+    assert.deepEqual([out.details!.title, out.details!.messages, out.details!.closedProject], [null, [], true]);
+  });
+});
+
+describe("a voice call's write read back before it's posted", () => {
+  it("the target and the words, as many as fit, ending with the question; the audit without the words", () => {
+    const short = confirmSpoken({ kind: "reply", ref: "T-12", text: "Oui, vas-y, on livre vendredi." });
+    assert.equal(short.spoken, "Je poste dans le fil T-12 : « Oui, vas-y, on livre vendredi ». Je confirme ?");
+    assert.ok(!short.audit.includes("vendredi"));
+    const main = confirmSpoken({ kind: "reply", ref: null, text: "Bonjour." });
+    assert.equal(main.spoken, "Je poste dans le chat principal : « Bonjour ». Je confirme ?");
+    const task = confirmSpoken({ kind: "task", project: "Portail", text: "Ajoute un export CSV des factures." });
+    assert.equal(task.spoken, "J'ouvre une tâche pour Portail : « Ajoute un export CSV des factures ». Je confirme ?");
+    const long = confirmSpoken({ kind: "reply", ref: "T-12", text: "Un mot ".repeat(200) });
+    assert.match(long.spoken, /^Je poste dans le fil T-12, en commençant par : « Un mot( Un mot)+ »\. Je confirme \?$/);
+    assert.match(long.spoken, /Je confirme \?$/);
+    for (const h of HOSTILE)
+      for (const w of [confirmSpoken({ kind: "reply", ref: "T-123456", text: h }), confirmSpoken({ kind: "task", project: speakableName(h) || "Portail", text: h })]) {
+        passes(w.spoken, `«${h.slice(0, 30)}»`);
+        passes(w.audit);
+        assert.match(w.spoken, /Je confirme \?$/);
+      }
+  });
+
+  it("confirmOutput: nothing posted, the exact text and target for the panel, the note saying how to confirm", () => {
+    const o = confirmOutput({ kind: "reply", ref: "T-12", text: "Oui.", title: "Passerelle" });
+    passes(o.spoken);
+    const d = o.details as { pending: Record<string, unknown>; note: string };
+    assert.deepEqual(d.pending, { tool: "reply_thread", thread: "T-12", threadTitle: "Passerelle", text: "Oui." });
+    assert.match(d.note, /Nothing is posted yet/);
+    const t = confirmOutput({ kind: "task", project: { slug: "portal", name: "Portail" }, title: "Export CSV", text: "Ajoute un export CSV." });
+    assert.deepEqual((t.details as { pending: Record<string, unknown> }).pending, { tool: "create_task", project: { slug: "portal", name: "Portail" }, title: "Export CSV", text: "Ajoute un export CSV." });
   });
 });

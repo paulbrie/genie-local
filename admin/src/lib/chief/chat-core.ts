@@ -231,11 +231,12 @@ export const MESSAGE_KINDS = ["text", "pointer", "split", "event"] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 
 /**
- * Where a person's message came from: the page (null), or the Claude connector (`claude_connector`: dictated or typed
- * in the Claude app, posted as its owner; migration 0052's `chief_messages.via`). The page marks it; `chat read` says
- * it after the standing (chat-print.ts VIA_NOTE).
+ * Where a person's message came from: the page (null), the Claude connector (`claude_connector`: dictated or typed in
+ * the Claude app, posted as its owner; migration 0052's `chief_messages.via`), or a voice call in the admin
+ * (`voice_call`: spoken by the owner in a call on the Chief of Staff page, read back and confirmed; migration 0053).
+ * The page marks each its own way; `chat read` says it after the standing (chat-print.ts VIA_NOTE, VOICE_CALL_NOTE).
  */
-export const MESSAGE_VIAS = ["claude_connector"] as const;
+export const MESSAGE_VIAS = ["claude_connector", "voice_call"] as const;
 export type MessageVia = (typeof MESSAGE_VIAS)[number];
 export const viaOf = (v: unknown): MessageVia | null => ((MESSAGE_VIAS as readonly unknown[]).includes(v) ? (v as MessageVia) : null);
 

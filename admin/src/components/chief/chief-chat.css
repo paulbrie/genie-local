@@ -608,6 +608,11 @@
   @apply border-indigo-300 text-indigo-700 dark:border-indigo-400/50 dark:text-indigo-300;
 }
 
+/* a message spoken in a voice call on this page (the voice call in the admin): its own colour, not the connector's */
+.chf-tag-via[data-via="voice_call"] {
+  @apply border-teal-300 text-teal-700 dark:border-teal-400/50 dark:text-teal-300;
+}
+
 .chf-msg-body {
   @apply min-w-0 text-sm leading-relaxed break-words;
 }

@@ -5,7 +5,10 @@
 // (threads.ts does their reading and writing); then show_thread (the owner's page follows: the voice focus). See AGENTS.md "The
 // Claude connector".
 
+import type { MessageVia } from "../chief/chat-core";
 import {
+  closedThreadSpoken,
+  confirmSpoken,
   factorySpoken,
   projectChoiceSpoken,
   projectsSpoken,
@@ -23,7 +26,7 @@ import {
   type FactoryFacts,
   type ThreadSpokenFacts,
 } from "./spoken-core";
-import { AWAITING_RULE, type TaskState } from "./threads-core";
+import { AWAITING_RULE, type ClosedProjects, type TaskState } from "./threads-core";
 
 export type NeedsInput = { question: string; choices: string[] };
 export type ToolOutput = { spoken: string; details?: Record<string, unknown>; needs_input?: NeedsInput };
@@ -83,15 +86,32 @@ function checked(spoken: string, fallback: string = SPOKEN_ERRORS.failed): strin
   return spokenRefusal(spoken) === null ? spoken : fallback;
 }
 
-export function projectsOutput(list: readonly { slug: string; name: string | null }[]): ToolOutput {
+/** What `details.closedNote` says where a closed project was left out or named by number only. */
+export const CLOSED_NOTE =
+  "Projects closed to voice (the owner's choice: their threads never leave this server by voice or through this connector) are left out of the lists; their threads are given by number and state only, read on the Chief of Staff page.";
+
+/** list_projects: the projects not archived, those closed to voice left out (counted only). */
+export function projectsOutput(all: readonly { slug: string; name: string | null }[], closed?: ClosedProjects): ToolOutput {
+  const list = closed ? all.filter((p) => !closed.has(p.slug, p.name)) : all;
+  const left = all.length - list.length;
   const names = list.map((p) => p.name?.trim() || p.slug);
   return {
     spoken: checked(projectsSpoken(names)),
-    details: { count: list.length, projects: list.map((p) => ({ slug: p.slug, name: p.name?.trim() || p.slug, spoken: speakableName(p.name?.trim() || p.slug) })) },
+    details: {
+      count: list.length,
+      projects: list.map((p) => ({ slug: p.slug, name: p.name?.trim() || p.slug, spoken: speakableName(p.name?.trim() || p.slug) })),
+      ...(left ? { closedCount: left, closedNote: CLOSED_NOTE } : {}),
+    },
   };
 }
 
-export function factoryOutput(f: FactoryFacts, chiefPage: string | null): ToolOutput {
+/**
+ * get_factory_status. A thread of a closed project is listed by number and state only: no title (said or shown), no
+ * project.
+ */
+export function factoryOutput(facts: FactoryFacts, chiefPage: string | null, closed?: ClosedProjects): ToolOutput {
+  const f: FactoryFacts =
+    closed && facts.threads ? { ...facts, threads: facts.threads.map((t) => (closed.has(t.project) ? { ...t, shortTitle: "", project: null, closedProject: true } : t)) } : facts;
   return {
     spoken: checked(factorySpoken(f)),
     details: {
@@ -114,9 +134,17 @@ export const OPEN_THREADS_LISTED = 30;
  * A task as list_recent_tasks shows it: a thread with the Chief of Staff opened through this connector (create_task).
  * `title`, `shortTitle`, `awaitingOwner` and `createdAt` are step 2's (additive).
  */
-export type VoiceTask = { ref: string; project: string | null; state: string; spoken: string; title?: string; shortTitle?: string; awaitingOwner?: boolean; createdAt?: string };
+export type VoiceTask = { ref: string; project: string | null; state: string; spoken: string; title?: string; shortTitle?: string; awaitingOwner?: boolean; createdAt?: string; closedProject?: boolean };
 
-export function recentTasksOutput(tasks: readonly VoiceTask[], waitingOnly: boolean): ToolOutput {
+export function recentTasksOutput(all: readonly VoiceTask[], waitingOnly: boolean, closed?: ClosedProjects): ToolOutput {
+  // (a task of a closed project: its number and state only)
+  const tasks = closed
+    ? all.map((t): VoiceTask => {
+        if (!closed.has(t.project)) return t;
+        const awaiting = !!t.awaitingOwner;
+        return { ref: t.ref, project: null, state: t.state, spoken: voiceTaskLine({ ref: t.ref, title: "", state: t.state as TaskState, awaitingOwner: awaiting }), awaitingOwner: awaiting, ...(t.createdAt ? { createdAt: t.createdAt } : {}), closedProject: true };
+      })
+    : all;
   const facts = tasks.map((t) => ({ ref: t.ref, title: t.shortTitle ?? t.title ?? "", view: t.state as TaskState, awaiting: !!t.awaitingOwner }));
   return {
     spoken: checked(tasks.length ? tasksSpoken(facts, waitingOnly) : recentTasksSpoken(0, waitingOnly)),
@@ -141,8 +169,8 @@ export type ThreadMessageOut = {
   name: string;
   /** a person who wasn't an admin when they wrote */
   member: boolean;
-  /** sent through this connector */
-  via: "claude_connector" | null;
+  /** sent through this connector, or in a voice call in the admin */
+  via: MessageVia | null;
   at: string;
   /** plain text as the page shows it (threads-core messageText) */
   text: string;
@@ -202,11 +230,16 @@ export function readThreadOutput(r: ThreadRead): WriteOutput {
 
 /** What the chief is told of a message or a task, in `details`. */
 export const TOLD_NOTE = "Kept as the owner's message, marked as sent through the Claude connector. The chief is told by one fixed line that a message waits (never its words) and reads it with its CLI; nothing is typed anywhere.";
+/** The same for a voice call in the admin. */
+export const VOICE_TOLD_NOTE =
+  "Kept as the owner's message, marked as spoken in a voice call in the admin (read back and confirmed). The chief is told by one fixed line that a message waits (never its words) and reads it with its CLI; nothing is typed anywhere.";
+const toldOf = (via: MessageVia) => (via === "voice_call" ? VOICE_TOLD_NOTE : TOLD_NOTE);
 
 /** A write tool's answer: the tool's output, and the spoken answer the audit keeps (without the words posted). */
 export type WriteOutput = ToolOutput & { auditSpoken?: string };
 
-export function replyOutput(r: { ref: string | null; message: { id: number; at: Date }; repeated: boolean; reopened: boolean; text: string; chief: ChiefState; link: string | null; shownOnPage?: boolean }): WriteOutput {
+export function replyOutput(r: { ref: string | null; message: { id: number; at: Date }; repeated: boolean; reopened: boolean; text: string; chief: ChiefState; link: string | null; shownOnPage?: boolean; via?: MessageVia }): WriteOutput {
+  const via = r.via ?? "claude_connector";
   const said = replySpoken({ ref: r.ref, text: r.text, reopened: r.reopened, chief: r.chief });
   const plain = `C'est posté${r.ref ? ` dans le fil ${r.ref}` : " dans le chat principal"}.`;
   return {
@@ -218,8 +251,8 @@ export function replyOutput(r: { ref: string | null; message: { id: number; at: 
       at: r.message.at.toISOString(),
       repeated: r.repeated,
       reopened: r.reopened,
-      via: "claude_connector",
-      told: TOLD_NOTE,
+      via,
+      told: toldOf(via),
       decisionsNote: DECISIONS_NOTE,
       ...(r.link ? { link: r.link } : {}),
       ...(r.shownOnPage !== undefined ? { shownOnPage: r.shownOnPage } : {}),
@@ -231,7 +264,8 @@ export function replyOutput(r: { ref: string | null; message: { id: number; at: 
 export const TASK_NOTE =
   "A task is a thread with the Chief of Staff: it starts nothing by itself (no agent, no ticket, no command). The Chief of Staff decides how to carry it out; anything needing the owner's approval comes back as a decision on the Chief of Staff page.";
 
-export function createTaskOutput(t: { ref: string; title: string; project: { slug: string; name: string }; repeated: boolean; chief: ChiefState; link: string | null; shownOnPage?: boolean }): WriteOutput {
+export function createTaskOutput(t: { ref: string; title: string; project: { slug: string; name: string }; repeated: boolean; chief: ChiefState; link: string | null; shownOnPage?: boolean; via?: MessageVia }): WriteOutput {
+  const via = t.via ?? "claude_connector";
   const spoken = checked(taskSpoken({ ref: t.ref, project: t.project.name, chief: t.chief }), `C'est noté : j'ai ouvert le fil ${t.ref}.`);
   return {
     spoken,
@@ -241,9 +275,9 @@ export function createTaskOutput(t: { ref: string; title: string; project: { slu
       title: t.title,
       project: t.project,
       repeated: t.repeated,
-      via: "claude_connector",
+      via,
       note: TASK_NOTE,
-      told: TOLD_NOTE,
+      told: toldOf(via),
       ...(t.link ? { link: t.link } : {}),
       ...(t.shownOnPage !== undefined ? { shownOnPage: t.shownOnPage } : {}),
     },
@@ -279,24 +313,84 @@ export function showOutput(s: {
   pageSeenAt: Date | null;
   focus: { id: string; at: Date; expiresAt: Date };
   link: string | null;
+  /** a thread of a closed project: shown on the page, its title never said */
+  closedProject?: boolean;
 }): WriteOutput {
-  const spoken = checked(showSpoken({ ref: s.ref, title: s.title, pageOpen: s.pageOpen }), s.ref ? `Le fil ${s.ref} est affiché.` : "Le chat principal est affiché.");
+  const spoken = checked(showSpoken({ ref: s.ref, title: s.closedProject ? null : s.title, pageOpen: s.pageOpen }), s.ref ? `Le fil ${s.ref} est affiché.` : "Le chat principal est affiché.");
   return {
     spoken,
     auditSpoken: spoken,
     details: {
       thread: s.ref ?? "main",
-      title: s.title,
-      shortTitle: s.shortTitle,
+      title: s.closedProject ? null : s.title,
+      shortTitle: s.closedProject ? null : s.shortTitle,
       state: s.view,
       pageOpen: s.pageOpen,
       pageSeenAt: s.pageSeenAt ? s.pageSeenAt.toISOString() : null,
       focus: { id: s.focus.id, at: s.focus.at.toISOString(), expiresAt: s.focus.expiresAt.toISOString() },
       note: SHOW_NOTE,
       ...(s.link ? { link: s.link } : {}),
+      ...(s.closedProject ? { closedProject: true, closedNote: CLOSED_NOTE } : {}),
     },
   };
 }
 
 /** A tool that couldn't answer: its sentence, as an error result. */
 export const errorOutput = (spoken: string): ToolOutput => ({ spoken: checked(spoken) });
+
+// ─── Projects closed to voice ───────────────────────────────────────────────
+
+/**
+ * read_thread on a thread of a closed project: its number, state and whether it waits for the owner, nothing else (no
+ * title, no message, no "where it stands", no decision's title); `details` keep read_thread's fields, empty.
+ */
+export function closedThreadOutput(r: { ref: string; view: TaskState | null; awaitingOwner: boolean; link: string | null; shownOnPage: boolean }): WriteOutput {
+  const spoken = checked(closedThreadSpoken({ ref: r.ref, awaiting: r.awaitingOwner, pageOpen: r.shownOnPage }), SPOKEN_ERRORS.threadFailed);
+  return {
+    spoken,
+    auditSpoken: spoken,
+    details: {
+      thread: r.ref,
+      title: null,
+      shortTitle: null,
+      project: null,
+      state: r.view,
+      whereItStands: null,
+      awaitingOwner: r.awaitingOwner,
+      awaitingRule: AWAITING_RULE,
+      decisionsWaiting: [],
+      decisionsNote: DECISIONS_NOTE,
+      messages: [],
+      more: false,
+      ...(r.link ? { link: r.link } : {}),
+      shownOnPage: r.shownOnPage,
+      closedProject: true,
+      closedNote: CLOSED_NOTE,
+    },
+  };
+}
+
+// ─── A voice call's two steps for a write ───────────────────────────────────
+
+/** What `details.note` says of a write held for the owner's yes. */
+export const CONFIRM_NOTE =
+  "Nothing is posted yet. Read `spoken` to the owner and wait for a clear yes; then call the same tool again with the same arguments and `confirm` set to the id given (2 minutes, once). A no, or anything else: nothing is posted.";
+
+/**
+ * A write held in a voice call: what would be posted, where (the exact text and its target, for the panel) and the
+ * read-back sentence; nothing posted.
+ */
+export function confirmOutput(w: { kind: "reply"; ref: string | null; text: string; title: string | null } | { kind: "task"; project: { slug: string; name: string }; title: string; text: string }): WriteOutput {
+  const said = w.kind === "reply" ? confirmSpoken({ kind: "reply", ref: w.ref, text: w.text }) : confirmSpoken({ kind: "task", project: w.project.name, text: w.text });
+  return {
+    spoken: checked(said.spoken, "Je confirme ?"),
+    auditSpoken: checked(said.audit, "Je confirme ?"),
+    details: {
+      pending:
+        w.kind === "reply"
+          ? { tool: "reply_thread", thread: w.ref ?? "main", threadTitle: w.title, text: w.text }
+          : { tool: "create_task", project: w.project, title: w.title, text: w.text },
+      note: CONFIRM_NOTE,
+    },
+  };
+}

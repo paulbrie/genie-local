@@ -17,9 +17,10 @@ import type { ChiefState, FactoryFacts, FactoryThread } from "./spoken-core";
 import * as store from "./store";
 import { awaitingOwner, shortTitle } from "./threads-core";
 import type { ConnectorChat } from "./threads";
-import type { ToolReads } from "./tools";
+import type { ToolDeps, ToolReads } from "./tools";
 import { voiceTaskLine, type VoiceTask } from "./tools-core";
 import { voiceFocusStore } from "./voice-focus";
+import { closedList } from "../voice/store";
 
 // The Claude connector in the app: the handlers on the app's database, its limiters (one set per process), who a
 // session is (the Chief of Staff page's viewer), what the tools read (the projects, and the factory's state from the
@@ -164,6 +165,31 @@ const connectorChat: ConnectorChat = {
   posted: kickChiefSweeper,
 };
 
+/** The projects closed to voice and to the connector (voice_settings), read at most every 15 s; the default list before 0053. */
+let closedAt: { at: number; list: Promise<string[]> } | null = null;
+function closedNow(): Promise<string[]> {
+  if (closedAt && Date.now() - closedAt.at < 15_000) return closedAt.list;
+  const list = closedList(db);
+  closedAt = { at: Date.now(), list };
+  list.catch(() => (closedAt = null));
+  return list;
+}
+
+/**
+ * What the connector's tools need, on the app's database (a voice call in the admin runs the same tools with these:
+ * src/lib/voice/index.ts). `chiefPage`: the Chief of Staff page, for `details.link`.
+ */
+export function connectorToolDeps(chiefPage: string | null): ToolDeps {
+  return {
+    reads,
+    chat: connectorChat,
+    voice: { show: (email, thread) => voiceFocusStore().show(email, thread) },
+    closed: closedNow,
+    audit: (row) => store.writeAudit(db, row),
+    chiefPage,
+  };
+}
+
 /** The handlers of /api/mcp, /api/oauth and the consent page, one per process (the SDK's handler is kept in it). */
 export function mcpRoutes(): McpApi {
   return (g.__mcpApi ??= mcpApi({
@@ -186,6 +212,8 @@ export function mcpRoutes(): McpApi {
     chat: connectorChat,
     // (the voice focus: the owner's page follows; the chief's chat route reads the same store, src/lib/mcp/voice.ts)
     voice: { show: (email, thread) => voiceFocusStore().show(email, thread) },
+    // (the projects closed to voice and to the connector)
+    closed: closedNow,
     limiters: limiters(),
     basePath: process.env.APP_BASE_PATH ?? "/admin",
     env: {

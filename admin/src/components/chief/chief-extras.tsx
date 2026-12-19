@@ -21,6 +21,7 @@ import { useAttachDraft } from "./attachments";
 import { deliveryWords } from "./chat-parts";
 import { call, sendMessage } from "./chat-client";
 import { DictateButton, DictationLine, InterimGhost, useChatDictation } from "./chat-dictation";
+import { useCallOn } from "./voice-call";
 import { agoText } from "./decision-card";
 import "./chief.css";
 import "./chief-chat.css";
@@ -511,7 +512,9 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
   const box = useRef<HTMLTextAreaElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const draft = useAttachDraft(box);
-  const dict = useChatDictation(box, !!chat);
+  // (a voice call on: dictation waits, the two never listen at once)
+  const callOn = useCallOn();
+  const dict = useChatDictation(box, !!chat && !callOn);
   const { speech } = dict;
   // its height, for what sticks above it on a phone (a decision's buttons: chief.css' .chf-answer)
   useEffect(() => {
@@ -619,7 +622,7 @@ export function ChatBar({ chat, threadId, chief, problem, onScreen, reload, onOp
           />
           {speech.interim && <InterimGhost box={box} text={text} sel={dict.sel} interim={speech.interim} />}
         </div>
-        <DictateButton speech={speech} disabled={!chat} onPress={dict.press} />
+        <DictateButton speech={speech} disabled={!chat || callOn} why={callOn ? "Dictation waits while a voice call is on: end the call to dictate." : null} onPress={dict.press} />
         <Button className="chf-bar-send" disabled={busy || draft.busy || !(text.trim() || speech.interim || draft.ids.length) || !chat} onClick={() => void send()} aria-label="Send">
           <Send /> <span className="chf-hide-phone">{busy ? "Sending…" : "Send"}</span>
         </Button>

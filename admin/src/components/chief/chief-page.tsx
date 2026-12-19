@@ -16,6 +16,7 @@ import { openTerminal } from "@/store/terminals";
 import { ChatView } from "./chat-view";
 import { ChatBar, TeamButton, TeamPanel, useTeam } from "./chief-extras";
 import { DecisionsView } from "./decisions-view";
+import { useVoiceCall } from "./voice-call";
 import { useVoiceFollow } from "./voice-follow";
 import "./chief.css";
 import "./chief-chat.css";
@@ -172,6 +173,8 @@ export function ChiefPage() {
   }, []);
   // (the Claude connector's voice focus: its thread opened as a click would, or a chip; voice-follow.tsx)
   const voice = useVoiceFollow({ chat: chatReady, threadId, onDecisions: shownTab === "decide", open: onThread });
+  // (a voice call: the Talk button and its panel, only for the Claude connector's owner with voice calls on; voice-call.tsx)
+  const call = useVoiceCall(chatReady && "voiceFocus" in chatReady ? chatReady.me.name : null);
 
   if (!page && !chat) return <main className="chf">{error ? <p className="chf-banner m-4" data-tone="warn">{error}</p> : <p className="chf-loading">Reading…</p>}</main>;
 
@@ -217,6 +220,7 @@ export function ChiefPage() {
           ))}
         </div>
         <span className="chf-head-actions">
+          {call.talk}
           <Button size="sm" variant="outline" disabled={!chiefName} onClick={() => chiefName && openTerminal(chiefName)} title={chiefName ? `Open "${chiefName}" in the terminal dock` : "No Chief of Staff terminal"}>
             <SquareTerminal /> <span className="chf-hide-phone">Open terminal</span>
           </Button>
@@ -288,6 +292,7 @@ export function ChiefPage() {
           setTab("chat");
         }}
       />
+      {call.panel}
     </main>
   );
 }

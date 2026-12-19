@@ -89,6 +89,8 @@ export type McpApiDeps = {
   chat?: ConnectorChat;
   /** the owner's voice focus (voice-focus.ts), which their Chief of Staff page follows; absent: none */
   voice?: ToolDeps["voice"];
+  /** the projects closed to voice and to this connector (voice_settings; the default list before migration 0053) */
+  closed?: ToolDeps["closed"];
   /** in memory, per process (the portal's RateLimiter), one per window */
   limiters: { calls: RateLimiter; badBearer: RateLimiter; token: RateLimiter; authorize: RateLimiter };
   /** the admin's basePath (/admin, /admin-dev) */
@@ -176,7 +178,7 @@ export function mcpApi(d: McpApiDeps) {
   // (`initialize` first) is served below, per request too.
   let modern: McpHttpHandler | null = null;
   const reads = d.reads;
-  const toolDeps = (chiefPage: string | null) => ({ reads, chat: d.chat, voice: d.voice, audit: (row: AuditRow) => d.store.audit(row), chiefPage, log, logger: sdkLogger, now: () => now().getTime() });
+  const toolDeps = (chiefPage: string | null): ToolDeps => ({ reads, chat: d.chat, voice: d.voice, closed: d.closed, audit: (row: AuditRow) => d.store.audit(row), chiefPage, log, logger: sdkLogger, now: () => now().getTime() });
   const modernHandler = () =>
     (modern ??= createMcpHandler(
       (ctx) => {

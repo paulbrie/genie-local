@@ -22,7 +22,8 @@ const FIELD = 'input:not([type="checkbox"]):not([type="radio"]):not([type="butto
 /** What, open, means the person is busy with something else: a modal dialog (the app's, the pictures' lightbox), a menu, a list being chosen from. */
 const MODAL = 'dialog[open], [role="alertdialog"], [aria-modal="true"], [data-slot="dialog-content"], [role="menu"], [role="listbox"]';
 
-const isField = (t: EventTarget | null): boolean => t instanceof Element && t.matches(FIELD);
+/** (a voice call's own panel is not "something else": what is typed there is the call, which the page follows) */
+const isField = (t: EventTarget | null): boolean => t instanceof Element && t.matches(FIELD) && !t.closest("[data-voice-call]");
 const shown = (el: Element) => el.getClientRects().length > 0;
 
 /**
