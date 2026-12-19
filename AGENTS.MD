@@ -154,8 +154,12 @@ filter; the work comes back as a patch, nothing applied. See its README.
 **`muse`** (`/opt/project/tools/muse`) talks to Muse, the owner's model on a
 RunPod pod: `muse probe` (what the pod serves and Muse can do), `muse ask`,
 `muse qualify` (twelve scored tasks; a Claude baseline by
-`--export-prompts` / `--score-answers`, no API call). Step 1 only: Muse has no
-hands. Everything goes through its gate (`muse-gate.py`), the only code that
+`--export-prompts` / `--score-answers`, no API call), and `muse run` (step 2:
+Codex in codex-box's box with Muse as its model, the gate the box's only way
+out, a patch back, nothing applied). Give Muse only short, verifiable tasks on
+an allowed project, each with a check you run on the patch in a temp copy;
+never auth, migrations, deploys, money, long multi-file work or evoplayground
+(its README's routing rule). Everything goes through its gate (`muse-gate.py`), the only code that
 holds the key (`~/.config/muse/key`, mode 600): it refuses requests holding
 secrets, `.env*`/key files or the closed projects (evoplayground,
 omv-prototype), enforces budgets, and logs hashes, never content. Send a

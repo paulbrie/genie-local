@@ -87,7 +87,8 @@ DEFAULTS = {
     "limits": {
         "max_request_bytes": 8 << 20,
         "max_response_bytes": 16 << 20,
-        "max_output_tokens": 4096,
+        "max_output_tokens": 16000,
+        "min_output_tokens": 16000,
         "max_images": 4,
         "max_image_bytes": 5 << 20,
         "max_image_side": 1568,
@@ -123,7 +124,11 @@ retry_waits = [1, 3]
 [limits]
 max_request_bytes = 8388608
 max_response_bytes = 16777216
-max_output_tokens = 4096
+# the answer's cap when a request names none
+max_output_tokens = 16000
+# the least room muse's own requests (probe, qualify) and that default leave an
+# answer: a reasoning model can think for thousands of tokens before it answers
+min_output_tokens = 16000
 max_images = 4
 max_image_bytes = 5242880
 max_image_side = 1568
@@ -832,12 +837,15 @@ class Result:
 class Gate:
     """One configured endpoint, its key, budgets and log. All of muse's model calls go through here."""
 
-    def __init__(self, cfg=None):
+    def __init__(self, cfg=None, context=None):
         self.cfg = cfg or load_config()
         self.scheme, self.host, self.port, self.base_path = parse_base(self.cfg["endpoint"]["base_url"])
         self._key = None
         self.ledger = Ledger(self.cfg)
         self.usage_in_stream = True
+        # the model's context in tokens, when known (the proxy learns it from /v1/models):
+        # an answer's cap is then also kept within what the request leaves of it
+        self.context = context
 
     def __repr__(self):
         return f"<muse gate to {self.host}>"
@@ -900,13 +908,18 @@ class Gate:
         room_out = min(job_left - need, day_left - need)
         if room_out < 16:
             raise GateError("budget", "not enough of the job's or the day's budget left for an answer")
-        # the answer's cap: what the client asked (or the default), never past the budgets
+        # the answer's cap: what the client asked (or the default, never under the
+        # floor a reasoning model needs), never past the budgets nor past what the
+        # request leaves of the model's context (when known; the estimate is padded)
+        if self.context:
+            room_out = min(room_out, max(1024, int(self.context - need * 1.1) - 512))
         names = ("max_output_tokens",) if endpoint == "responses" else ("max_tokens", "max_completion_tokens")
         asked = [n for n in names if isinstance(body.get(n), int) and not isinstance(body.get(n), bool) and body[n] > 0]
         for name in asked:
             body[name] = min(body[name], room_out)
         if not asked:
-            body[names[0]] = min(self.cfg["limits"]["max_output_tokens"], room_out)
+            limits = self.cfg["limits"]
+            body[names[0]] = min(max(limits["max_output_tokens"], limits["min_output_tokens"]), room_out)
         found = scan_body(body, self.key(), self.cfg["privacy"]["deny"])
         if found:
             error = GateError("refused", refusal(found))
@@ -930,7 +943,7 @@ class Gate:
         method = ENDPOINTS[endpoint]
         started = time.monotonic()
         entry = {"job": job, "call": f"{method} /{endpoint}", "auth": bool(auth)}
-        data, images = b"", 0
+        data, images, cap = b"", 0, None
         try:
             if method == "POST":
                 room = self.ledger.room(job)
@@ -942,7 +955,9 @@ class Gate:
                     if error.kind == "refused":
                         entry["refused"] = getattr(error, "found", ["refused"])
                     raise
+                cap = next((body[n] for n in ("max_output_tokens", "max_tokens", "max_completion_tokens") if isinstance(body.get(n), int)), None)
                 entry["request"] = digest(data)
+                entry["cap"] = cap
                 limit = min(timeout or self.cfg["timeouts"]["request"], room[2])
             else:
                 if auth:
@@ -967,6 +982,7 @@ class Gate:
         else:
             tokens_in, tokens_out, estimated = 0, 0, False
         result.tokens_in, result.tokens_out, result.estimated, result.seconds = tokens_in, tokens_out, estimated, seconds
+        result.cap = cap
         entry.update({
             "outcome": "ok", "status": result.status, "tokens_in": tokens_in, "tokens_out": tokens_out, "estimated": estimated,
             "first_byte_ms": int(result.first_byte * 1000), "ms": int(seconds * 1000), "response": digest(result.raw),
@@ -1196,7 +1212,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         cap = self.server.gate.cfg["limits"]["max_request_bytes"]
         if size < 0 or size > cap:
             log_call({"job": self.server.job, "call": f"POST /{endpoint}", "outcome": "refused", "refused": ["oversize"], "request": {"bytes": size}})
-            return self.refuse(413, "refused_by_gate", f"refused by the gate, nothing was sent: the request is {size} bytes, over max_request_bytes ({cap})")
+            message = f"refused by the gate, nothing was sent: the request is {size} bytes, over max_request_bytes ({cap})"
+            if "refused" in self.server.stop_on and not self.server.stopped:
+                self.server.stopped = message
+                self.server.event("stop", {"kind": "refused", "exit": EXIT["refused"], "message": message})
+            return self.refuse(413, "refused_by_gate", message)
         raw = self.rfile.read(size)
         try:
             body = json.loads(raw)
@@ -1213,6 +1233,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def forward(self, endpoint, body, streamed):
         gate = self.server.gate
+        if self.server.stopped:
+            return self.refuse(403, "job_stopped", f"the gate stopped this job: {self.server.stopped}")
         if not self.server.slots.acquire(blocking=False):
             return self.refuse(503, "busy", "the gate has too many requests at once")
         started = [False]
@@ -1235,6 +1257,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         try:
             result = gate.call(endpoint, body, self.server.job, sink=sink if streamed else None)
+            if method_of(endpoint) == "POST":
+                self.server.event("call", {"endpoint": endpoint, "tokens_in": result.tokens_in, "tokens_out": result.tokens_out,
+                                           "estimated": result.estimated, "seconds": round(result.seconds, 2)})
             if streamed:
                 if not started[0]:
                     start()
@@ -1244,6 +1269,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.answer(200, result.data)
         except GateError as error:
             message = str(error)
+            if error.kind in self.server.stop_on and not self.server.stopped:
+                # a job's gate: a refusal (or its budget, or the key) ends the job, not just this request
+                self.server.stopped = message
+                self.server.event("stop", {"kind": error.kind, "exit": error.exit_code, "message": message})
+            elif not self.server.stopped:
+                self.server.event("failed", {"kind": error.kind, "message": message})  # the client may retry
             if started[0]:
                 event = json.dumps({"error": {"type": "muse_gate", "code": error.kind, "message": message}})
                 payload = f"data: {event}\n\n".encode()
@@ -1251,11 +1282,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.close_connection = True
             else:
                 code = "refused_by_gate" if error.kind == "refused" else error.kind
-                self.refuse(HTTP_STATUS.get(error.kind, 502), code, message)
+                status = HTTP_STATUS.get(error.kind, 502)
+                if error.kind == "failed" and error.status and 400 <= error.status < 500:
+                    status = error.status  # the pod's own refusal (a context too long, a bad field): not worth retrying
+                self.refuse(status, code, message)
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
         finally:
             self.server.slots.release()
+
+
+def method_of(endpoint):
+    return ENDPOINTS.get(endpoint)
 
 
 class TCPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -1267,12 +1305,57 @@ class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
 
-def serve(job, port=None, socket_path=None, ready=None):
-    """The gate as a local proxy for one job, until SIGTERM or SIGINT."""
+def emit(kind, obj):
+    """One event line on stdout for the launcher (muse run): `KIND {json}`. Never content, never the key."""
+    with _emit_lock:
+        print(f"{kind} {json.dumps(obj, sort_keys=True)}", flush=True)
+
+
+_emit_lock = threading.Lock()
+STOP_KINDS = ("refused", "budget", "auth", "config")
+
+
+def health_report(gate, job):
+    """GET /v1/models for a job about to start: (ok, what to tell the launcher)."""
+    try:
+        result = gate.call("models", job=job, timeout=max(gate.cfg["timeouts"]["health"], 10))
+    except GateError as error:
+        return False, {"ok": False, "kind": error.kind, "exit": error.exit_code, "message": str(error)}
+    model = gate.cfg["endpoint"]["model"]
+    cards = [m for m in (result.data or {}).get("data") or [] if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    ids = [m["id"] for m in cards]
+    if not model:
+        return False, {"ok": False, "kind": "config", "exit": EXIT["config"], "message": f"no model set in {config_path()} (the pod serves {', '.join(ids[:5]) or 'none'})"}
+    if model not in ids:
+        return False, {"ok": False, "kind": "config", "exit": EXIT["config"], "message": f"the pod doesn't serve {model} (it serves {', '.join(ids[:5]) or 'none'})"}
+    length = next((m.get("max_model_len") for m in cards if m["id"] == model), None)
+    return True, {"ok": True, "model": model, "max_model_len": length if isinstance(length, int) and length > 0 else None}
+
+
+def serve(job, port=None, socket_path=None, ready=None, health=False, stop_on=(), job_tokens=None, job_seconds=None, context=None):
+    """The gate as a local proxy for one job, until SIGTERM or SIGINT.
+
+    For a box's job (muse run): HEALTH checks the pod and the model first and says
+    so on stdout ("health {...}"), before listening; the context it reports bounds
+    every answer's cap. STOP_ON: the kinds of error that end the job: after one,
+    every request is refused and "stop {...}" is printed. JOB_TOKENS and
+    JOB_SECONDS replace the settings' budget for this job."""
     if not JOB_RE.match(job or ""):
         raise GateError("usage", "--job: lower-case letters, digits and . _ - (up to 64)")
-    gate = Gate()
+    cfg = load_config()
+    if job_tokens is not None:
+        cfg["budget"]["job_tokens"] = job_tokens
+    if job_seconds is not None:
+        cfg["budget"]["job_seconds"] = job_seconds
+    gate = Gate(cfg, context=context)
     gate.key()  # refuse to start without a safe key
+    if health:
+        ok, report = health_report(gate, job)
+        emit("health", report)
+        if not ok:
+            return report["exit"]
+        if report["max_model_len"] and not gate.context:
+            gate.context = report["max_model_len"]
     if socket_path:
         old = os.umask(0o111)
         try:
@@ -1285,6 +1368,8 @@ def serve(job, port=None, socket_path=None, ready=None):
         server = TCPServer(("127.0.0.1", port or 0), Handler)
         where = f"127.0.0.1:{server.server_address[1]}"
     server.gate, server.job, server.slots = gate, job, threading.BoundedSemaphore(8)
+    server.stop_on, server.stopped = tuple(stop_on), None
+    server.event = (lambda kind, obj: emit(kind, obj)) if (health or stop_on) else (lambda kind, obj: None)
     stop = threading.Event()
 
     def stopping(*_):
@@ -1317,12 +1402,23 @@ def main(argv=None):
     where = p.add_mutually_exclusive_group(required=True)
     where.add_argument("--port", type=int, help="on 127.0.0.1 (0: a free port, printed)")
     where.add_argument("--socket", help="on a unix socket (the box's way out, step 2)")
+    p.add_argument("--health", action="store_true", help="check the pod and the model first; print `health {...}` (muse run)")
+    p.add_argument("--stop-on-refusal", action="store_true", help="a refusal, the budget or the key ends the job: every request after it is refused")
+    p.add_argument("--job-tokens", type=int, help="this job's token budget (instead of config.toml's)")
+    p.add_argument("--job-seconds", type=int, help="this job's time budget in seconds (instead of config.toml's)")
+    p.add_argument("--context", type=int, help="the model's context in tokens (default: from /v1/models with --health)")
     args = parser.parse_args(argv)
     if os.getuid() == 0:
         print("muse-gate: run it as the owner's user, not root", file=sys.stderr)
         return 2
+    for value in (args.job_tokens, args.job_seconds, args.context):
+        if value is not None and value <= 0:
+            print("muse-gate: budgets and the context must be above 0", file=sys.stderr)
+            return 2
     try:
-        return serve(args.job, port=args.port, socket_path=args.socket, ready=True)
+        return serve(args.job, port=args.port, socket_path=args.socket, ready=True, health=args.health,
+                     stop_on=STOP_KINDS if args.stop_on_refusal else (), job_tokens=args.job_tokens,
+                     job_seconds=args.job_seconds, context=args.context)
     except GateError as error:
         print(f"muse-gate: {error}", file=sys.stderr)
         return error.exit_code

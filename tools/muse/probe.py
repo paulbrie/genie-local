@@ -30,7 +30,7 @@ GROUPS = {
 }
 ORDER = [name for names in GROUPS.values() for name in names]
 GROUP_OF = {name: group for group, names in GROUPS.items() for name in names}
-SMALL = 400  # tokens for a short answer: room for a model that reasons before it answers
+SMALL = 400  # tokens for a short answer, raised to [limits] min_output_tokens: a reasoning model thinks first
 
 CITY_TOOL = {
     "name": "get_code",
@@ -149,6 +149,9 @@ class Probe:
         self.seen = {}
         self.results = {}
         self.rng = rng_for(args.seed, "nonces")
+        # the cap of every short answer: a reasoning model (Muse is one) may think for
+        # thousands of tokens before it writes three words; 400 cut it off mid-thought
+        self.small = max(SMALL, cfg["limits"]["min_output_tokens"])
 
     def body(self, body):
         if not self.cfg["endpoint"]["model"] and self.model:
@@ -156,7 +159,30 @@ class Probe:
         return body
 
     def chat(self, body, **kw):
-        return self.gate.call("chat/completions", self.body(body), self.job, **kw)
+        try:
+            return self.gate.call("chat/completions", self.body(body), self.job, **kw)
+        except G.GateError as error:
+            m = re.search(r"maximum context length is ([0-9]+)", str(error))
+            if not m or self.gate.context:
+                raise
+            # the cap asked for more than the whole context (a small model under the reasoning
+            # floor): the server said its context; ask again within it
+            self.seen["context_error"] = int(m.group(1))
+            self.know_context(int(m.group(1)))
+            return self.gate.call("chat/completions", self.body(body), self.job, **kw)
+
+    def cut(self, name, result, endpoint="chat/completions"):
+        """A check saying the answer was cut by its cap before the model finished (it was
+        still reasoning, or writing), if it was: that is not a wrong answer."""
+        if not mc.truncated(endpoint, result):
+            return None
+        return Check(name, "truncated", f"truncated by the cap ({result.cap} tokens, {result.tokens_out} used): the model had not finished; "
+                     "not a wrong answer ([limits] min_output_tokens)", {"truncated": True, "cap": result.cap, "tokens_out": result.tokens_out})
+
+    def know_context(self, tokens):
+        """Once the context is known, the gate keeps every answer's cap within what a request leaves of it."""
+        if isinstance(tokens, int) and tokens > 0:
+            self.gate.context = tokens
 
     def passed(self, name):
         r = self.results.get(name)
@@ -210,11 +236,13 @@ class Probe:
         if configured:
             if configured in ids:
                 self.seen["declared"] = lengths.get(configured)
+                self.know_context(lengths.get(configured))
                 return Check("models", "pass", f"{configured} is served" + (f" (max_model_len {lengths[configured]})" if configured in lengths else ""), info)
             return Check("models", "fail", f"{configured} is not among the served models: {short(', '.join(ids), 200) or 'none'}", info)
         if len(ids) == 1:
             self.model = ids[0]
             self.seen["declared"] = lengths.get(ids[0])
+            self.know_context(lengths.get(ids[0]))
             return Check("models", "pass", f"one model served: {short(ids[0])}; set model = \"{short(ids[0])}\" in config.toml", info)
         return Check("models", "fail", f"no model set in config.toml, and the pod serves {len(ids)}: {short(', '.join(ids), 200)}", info)
 
@@ -224,7 +252,7 @@ class Probe:
             raise Unknown("no model to ask")
         word = f"PONG-{nonce(self.rng)}"
         try:
-            result = self.chat({"messages": [{"role": "user", "content": f"Reply with exactly: {word}"}], "max_tokens": SMALL})
+            result = self.chat({"messages": [{"role": "user", "content": f"Reply with exactly: {word}"}], "max_tokens": self.small})
         except G.GateError as error:
             self.seen["chat_error"] = error
             return Check("chat", "fail", f"{error.kind}: {error}")
@@ -234,7 +262,7 @@ class Probe:
         data = {"reasoning_content": reasoning}
         if word in text:
             return Check("chat", "pass", f"POST /v1/chat/completions answered {short(text, 60)!s}" + ("; a reasoning model (reasoning_content seen)" if reasoning else ""), data)
-        return Check("chat", "fail", f"asked for {word}, got {short(text, 80) or '(nothing)'}", data)
+        return self.cut("chat", result) or Check("chat", "fail", f"asked for {word}, got {short(text, 80) or '(nothing)'}", data)
 
     def p_streaming(self):
         result = self.seen.get("chat")
@@ -257,14 +285,14 @@ class Probe:
             raise Unknown("no model to ask")
         word = f"PONG-{nonce(self.rng)}"
         try:
-            result = self.gate.call("responses", self.body({"input": f"Reply with exactly: {word}", "max_output_tokens": SMALL}), self.job)
+            result = self.gate.call("responses", self.body({"input": f"Reply with exactly: {word}", "max_output_tokens": self.small}), self.job)
         except G.GateError as error:
             hint = " (Codex speaks only the Responses API: step 2's option A is out; opencode uses chat-completions)" if error.status == 404 else ""
             return Check("responses", "fail", f"{error.kind}: {error}{hint}")
         text, _ = mc.answer_of("responses", result.data)
         if word in text:
             return Check("responses", "pass", f"POST /v1/responses answered {short(text, 60)}")
-        return Check("responses", "fail", f"asked for {word}, got {short(text, 80) or '(nothing)'}")
+        return self.cut("responses", result, "responses") or Check("responses", "fail", f"asked for {word}, got {short(text, 80) or '(nothing)'}")
 
     # tools
     def tool_answer(self, name, body, want):
@@ -279,6 +307,9 @@ class Probe:
             return Check(name, "fail", f"{error.kind}: {error}{hint}"), None
         text, calls = mc.answer_of("chat/completions", result.data)
         if not calls:
+            cut = self.cut(name, result)
+            if cut:
+                return cut, None
             if re.search(r"(?i)<tool_call>|\"name\"\s*:\s*\"get_code\"|get_code\(", text or ""):
                 return Check(name, "fail", "the call came back as text, not as a tool call: the server parses no tool calls (vLLM: --enable-auto-tool-choice --tool-call-parser <p>)"), None
             return Check(name, "fail", f"no tool call; the answer: {short(text, 80) or '(nothing)'}"), None
@@ -301,17 +332,17 @@ class Probe:
 
     def p_tools_forced(self):
         body = {"messages": [{"role": "user", "content": "What is the code for Rome? Use the tool."}], "tools": [{"type": "function", "function": CITY_TOOL}],
-                "tool_choice": {"type": "function", "function": {"name": "get_code"}}, "max_tokens": SMALL}
+                "tool_choice": {"type": "function", "function": {"name": "get_code"}}, "max_tokens": self.small}
         return self.tool_answer("tools-forced", body, ["Rome"])[0]
 
     def p_tools_auto(self):
         body = {"messages": [{"role": "user", "content": "What is the code for Oslo? Use the get_code tool."}], "tools": [{"type": "function", "function": CITY_TOOL}],
-                "tool_choice": "auto", "max_tokens": SMALL}
+                "tool_choice": "auto", "max_tokens": self.small}
         return self.tool_answer("tools-auto", body, ["Oslo"])[0]
 
     def p_tools_parallel(self):
         body = {"messages": [{"role": "user", "content": "Get the codes for Paris and Oslo: call get_code once for each city, both in this turn."}],
-                "tools": [{"type": "function", "function": CITY_TOOL}], "tool_choice": "auto", "parallel_tool_calls": True, "max_tokens": SMALL}
+                "tools": [{"type": "function", "function": CITY_TOOL}], "tool_choice": "auto", "parallel_tool_calls": True, "max_tokens": self.small}
         check, calls = self.tool_answer("tools-parallel", body, ["Oslo", "Paris"])
         if check.status == "fail" and calls is not None and len(calls) == 1:
             check.evidence = "one call per turn, not two: " + check.evidence
@@ -325,7 +356,7 @@ class Probe:
             {"role": "user", "content": "What is the code for Paris? Use the tool, then tell me the code."},
             {"role": "assistant", "content": None, "tool_calls": [call]},
             {"role": "tool", "tool_call_id": "call_1", "content": code},
-        ], "tools": [{"type": "function", "function": CITY_TOOL}], "max_tokens": SMALL}
+        ], "tools": [{"type": "function", "function": CITY_TOOL}], "max_tokens": self.small}
         try:
             result = self.chat(body)
         except G.GateError as error:
@@ -333,12 +364,12 @@ class Probe:
         text, calls = mc.answer_of("chat/completions", result.data)
         if code in text:
             return Check("tools-roundtrip", "pass", f"the tool's result came back in the answer: {short(text, 60)}")
-        return Check("tools-roundtrip", "fail", f"the answer doesn't give the tool's result {code}: {short(text, 80) or ('another call' if calls else '(nothing)')}")
+        return self.cut("tools-roundtrip", result) or Check("tools-roundtrip", "fail", f"the answer doesn't give the tool's result {code}: {short(text, 80) or ('another call' if calls else '(nothing)')}")
 
     def p_responses_tools(self):
         self.need("responses")
         tool = {"type": "function", **CITY_TOOL}
-        body = {"input": "What is the code for Rome? Use the tool.", "tools": [tool], "tool_choice": {"type": "function", "name": "get_code"}, "max_output_tokens": SMALL}
+        body = {"input": "What is the code for Rome? Use the tool.", "tools": [tool], "tool_choice": {"type": "function", "name": "get_code"}, "max_output_tokens": self.small}
         try:
             result = self.gate.call("responses", self.body(body), self.job)
         except G.GateError as error:
@@ -350,21 +381,21 @@ class Probe:
                     return Check("responses-tools", "pass", "a function_call item get_code(Rome) (what Codex needs)")
             except (ValueError, AttributeError):
                 return Check("responses-tools", "fail", f"arguments not JSON: {short(str(arguments), 60)}")
-        return Check("responses-tools", "fail", f"no function call; the answer: {short(text, 80) or '(nothing)'}")
+        return self.cut("responses-tools", result, "responses") or Check("responses-tools", "fail", f"no function call; the answer: {short(text, 80) or '(nothing)'}")
 
     # structured output
     def p_json_schema(self):
         self.need("chat")
         word, count = nonce(self.rng), rng_for(self.args.seed, "json").randint(2, 99)
         schema = {"type": "object", "properties": {"word": {"type": "string"}, "count": {"type": "integer"}}, "required": ["word", "count"], "additionalProperties": False}
-        body = {"messages": [{"role": "user", "content": f'Return a JSON object with "word" set to "{word}" and "count" set to {count}.'}], "max_tokens": SMALL,
+        body = {"messages": [{"role": "user", "content": f'Return a JSON object with "word" set to "{word}" and "count" set to {count}.'}], "max_tokens": self.small,
                 "response_format": {"type": "json_schema", "json_schema": {"name": "probe", "schema": schema, "strict": True}}}
         return self.json_check("json-schema", body, schema, {"word": word, "count": count}, bare=True)
 
     def p_json_object(self):
         self.need("chat")
         word = nonce(self.rng)
-        body = {"messages": [{"role": "user", "content": f'Return a JSON object with "word" set to "{word}". JSON only.'}], "max_tokens": SMALL, "response_format": {"type": "json_object"}}
+        body = {"messages": [{"role": "user", "content": f'Return a JSON object with "word" set to "{word}". JSON only.'}], "max_tokens": self.small, "response_format": {"type": "json_object"}}
         return self.json_check("json-object", body, {"type": "object", "required": ["word"]}, {"word": word}, bare=False)
 
     def json_check(self, name, body, schema, want, bare):
@@ -376,7 +407,7 @@ class Probe:
         try:
             value = json.loads(text) if bare else mc.json_in(text)
         except ValueError:
-            return Check(name, "fail", f"not {'bare ' if bare else ''}JSON: {short(text, 80)}")
+            return self.cut(name, result) or Check(name, "fail", f"not {'bare ' if bare else ''}JSON: {short(text, 80)}")
         errors = mc.schema_errors(schema, value)
         if errors:
             return Check(name, "fail", "JSON, but off its schema: " + "; ".join(errors[:3]))
@@ -395,7 +426,7 @@ class Probe:
     def one_picture(self, name, question, pictures, expected, check):
         if not self.model:
             return Check(name, "unknown", "no model to ask")
-        _, body = mc.request_body("chat", None, question, [("image/png", p) for p in pictures], SMALL)
+        _, body = mc.request_body("chat", None, question, [("image/png", p) for p in pictures], self.small)
         try:
             result = self.chat(body)
         except G.GateError as error:
@@ -404,7 +435,7 @@ class Probe:
         data = {"expected": expected, "tokens_in": result.tokens_in}
         if check(text):
             return Check(name, "pass", f"expected {expected}, got {short(text, 60)}", data)
-        return Check(name, "fail", f"expected {expected}, got {short(text, 60) or '(nothing)'}", data)
+        return self.cut(name, result) or Check(name, "fail", f"expected {expected}, got {short(text, 60) or '(nothing)'}", data)
 
     # context
     def p_context_declared(self):
@@ -412,13 +443,17 @@ class Probe:
         if declared:
             self.seen["context"] = declared
             return Check("context-declared", "pass", f"{declared} tokens (max_model_len in /v1/models)", {"tokens": declared, "source": "models"})
+        if self.seen.get("context_error"):
+            tokens = self.seen["context"] = self.seen["context_error"]
+            return Check("context-declared", "pass", f"{tokens} tokens (the server's own error for an answer too long)", {"tokens": tokens, "source": "error"})
         self.need("chat")
         try:
-            result = self.chat({"messages": [{"role": "user", "content": "Reply with exactly: OK"}], "max_tokens": 100_000_000})
+            result = self.gate.call("chat/completions", self.body({"messages": [{"role": "user", "content": "Reply with exactly: OK"}], "max_tokens": 100_000_000}), self.job)
         except G.GateError as error:
             m = re.search(r"maximum context length is ([0-9]+)", str(error))
             if m:
                 self.seen["context"] = int(m.group(1))
+                self.know_context(int(m.group(1)))
                 return Check("context-declared", "pass", f"{m.group(1)} tokens (the server's own error for an answer too long)", {"tokens": int(m.group(1)), "source": "error"})
             return Check("context-declared", "unknown", f"the server didn't say: {error.kind}: {short(str(error), 120)}")
         return Check("context-declared", "unknown", f"an answer of {result.tokens_out} tokens; the server named no limit")
@@ -427,18 +462,20 @@ class Probe:
         self.need("chat")
         bound = self.args.context_max
         declared = self.seen.get("context")
+        room = self.small
         if declared:
-            bound = min(bound, declared - SMALL - 256)
+            room = min(self.small, declared // 4)  # the answer's room, out of the context
+            bound = min(bound, declared - room - 256)
         steps = [n for n in (4096, 8192, 16384, 32768, 65536, 131072) if n < bound] + [bound]
         steps = sorted(set(s for s in steps if s >= 1024))
         rng = rng_for(self.args.seed, "context")
-        passed, failed, counted = 0, None, {}
+        passed, failed, counted, truncated = 0, None, {}, False
         for target in steps:
             first, last = f"MARK-{nonce(rng)}", f"MARK-{nonce(rng)}"
             text = filler(first, last, target)
             question = "What are the two markers (MARK- and 8 hex digits) in this text, the first and the last? Reply with both, separated by a space, nothing else."
             try:
-                result = self.chat({"messages": [{"role": "user", "content": text + "\n\n" + question}], "max_tokens": SMALL})
+                result = self.chat({"messages": [{"role": "user", "content": text + "\n\n" + question}], "max_tokens": room})
             except G.GateError as error:
                 failed = (target, f"{error.kind}: {short(str(error), 100)}")
                 break
@@ -446,10 +483,16 @@ class Probe:
             counted[target] = result.tokens_in
             if first in answer and last in answer:
                 passed = result.tokens_in
+            elif mc.truncated("chat/completions", result):
+                failed = (target, f"truncated by the cap ({result.cap} tokens, {result.tokens_out} used) before the answer")
+                truncated = True
+                break
             else:
                 failed = (target, f"the markers not both given back: {short(answer, 60)}")
                 break
         data = {"bound": bound, "steps": steps, "recalled_at": passed, "prompt_tokens": counted}
+        if truncated:
+            return Check("context-recall", "truncated", f"both markers recalled up to {passed} tokens; at about {failed[0]}: {failed[1]}: not a wrong answer", {**data, "truncated": True})
         if failed and (not declared or failed[0] < declared - 2048):
             return Check("context-recall", "fail", f"both markers recalled up to {passed} tokens; at about {failed[0]}: {failed[1]}", data)
         if failed:
@@ -459,7 +502,7 @@ class Probe:
 
     # speed
     def throughput_once(self, upto=300):
-        result = self.chat({"messages": [{"role": "user", "content": f"Count from 1 to {upto}, the numbers separated by spaces, nothing else."}], "max_tokens": upto * 4})
+        result = self.chat({"messages": [{"role": "user", "content": f"Count from 1 to {upto}, the numbers separated by spaces, nothing else."}], "max_tokens": max(upto * 4, self.small)})
         first = result.first_token if result.first_token is not None else result.first_byte
         gen = max(0.001, result.seconds - first)
         return result, first, result.tokens_out / gen
@@ -580,6 +623,9 @@ def recommendations(results):
         out.append("No Responses API: Codex can't drive Muse (step 2's option A); try opencode (chat-completions) instead.")
     if any(failed(n) for n in ("tools-forced", "tools-auto", "tools-parallel")):
         out.append("Tool calling is missing or broken: vLLM needs --enable-auto-tool-choice --tool-call-parser <the model's parser>; without it, only text tasks.")
+    cut = [c.name for c in results if c.status == "truncated"]
+    if cut:
+        out.append(f"{len(cut)} probe(s) cut by the answer's cap before Muse finished ({', '.join(cut)}): it reasons first; raise [limits] min_output_tokens in config.toml.")
     if failed("usage"):
         out.append("No usage in the stream: the budgets count estimated tokens.")
     if failed("streaming"):
@@ -596,7 +642,7 @@ def run(args):
     probe = Probe(args, gate, cfg)
     started = G.now_utc()
     results = probe.run()
-    counts = {s: sum(1 for c in results if c.status == s) for s in ("pass", "fail", "unknown")}
+    counts = {s: sum(1 for c in results if c.status == s) for s in ("pass", "fail", "unknown", "truncated")}
     report = {
         "tool": "muse probe", "version": 1, "time": started, "model": probe.model, "wire_api": cfg["endpoint"]["wire_api"],
         "seed": args.seed, "results": [c.json() for c in results], "summary": counts, "recommendations": recommendations(results),
@@ -629,7 +675,7 @@ def print_report(report, path):
         print(f"{c['status'].upper():8} {c['name'].ljust(width)}  {c['evidence']}")
     s = report["summary"]
     print("")
-    print(f"{s['pass']} passed, {s['fail']} failed, {s['unknown']} unknown")
+    print(f"{s['pass']} passed, {s['fail']} failed, {s['unknown']} unknown" + (f", {s['truncated']} truncated by the cap" if s.get("truncated") else ""))
     for line in report["recommendations"]:
         print(f"- {line}")
     print(f"report: {path}")

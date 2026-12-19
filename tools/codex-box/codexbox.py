@@ -638,15 +638,17 @@ SECRET_NAMES = re.compile(
 )
 
 
-def make_copy(repo, sha, dest, home):
-    """A standalone repository holding one commit and its history: no remote, no other
-    branches or tags, no hooks, no link back to the repo (its objects are copied)."""
+def make_copy(repo, sha, dest, home, depth=None, branch="codex-box"):
+    """A standalone repository holding one commit and its history (DEPTH 1: the commit
+    alone, as muse run takes it): no remote, no other branches or tags, no hooks, no
+    link back to the repo (its objects are copied)."""
     old = os.umask(0o022)  # readable by the box's user through the read-only mounts
+    shallow = ["--depth", str(int(depth))] if depth else []
     try:
         for argv in (
             ["init", "--quiet", "--template=", "--", dest],
-            ["-C", dest, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", repo, sha],
-            ["-C", dest, "checkout", "--quiet", "-b", "codex-box", sha],
+            ["-C", dest, "fetch", "--quiet", *shallow, "--no-tags", "--no-write-fetch-head", "--", repo, sha],
+            ["-C", dest, "checkout", "--quiet", "-b", branch, sha],
         ):
             result = run([GIT, *GIT_SAFE, *argv], env=git_env(home), capture_output=True, timeout=600)
             if result.returncode != 0:
@@ -836,6 +838,10 @@ class Job:
     def start(self, also_allow=()):
         self.reaper = watchdog(self.id, self.deadline)
         self.proxy = Proxy(self.folder, self.path("egress.log"), also_allow)
+        self.start_volume()
+
+    def start_volume(self):
+        """The job's tmpfs volume and the container that holds it between the steps."""
         volume_create(self.volume, self.disk)
         holder = box_args("hold", self.id, self.deadline, memory="64m", cpus="0.25", pids=16, tmp="1m",
                           mounts=[f"type=volume,src={self.volume},dst=/box,volume-nocopy"])
@@ -846,8 +852,8 @@ class Job:
             raise Refused(f"the job's volume holder did not start: {shown(result.stderr, 300)}")
         self.holder = result.stdout.decode().strip()
 
-    def seed(self, src, auth=None):
-        argv = box_args("seed", self.id, self.deadline, memory="1024m", cpus="1", pids=64, interactive=auth is not None,
+    def seed(self, src, auth=None, env=None):
+        argv = box_args("seed", self.id, self.deadline, memory="1024m", cpus="1", pids=64, interactive=auth is not None, env=env,
                         mounts=[f"type=volume,src={self.volume},dst=/box,volume-nocopy", f"type=bind,src={src},dst=/seed,readonly"])
         argv += ["seed"] + (["--auth"] if auth is not None else [])
         if auth is not None:

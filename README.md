@@ -1161,8 +1161,8 @@ See [`agents/README.md`](agents/README.md) for the full format reference.
 - **Other model families.** `tools/codex-box` runs the Codex CLI in a
   locked-down container (a patch comes back); `tools/muse` talks to Muse, the
   owner's model on a RunPod pod, through a gate that holds its key and refuses
-  secrets and closed projects (`muse probe`, `muse ask`, `muse qualify`). See
-  their READMEs.
+  secrets and closed projects (`muse probe`, `muse ask`, `muse qualify`,
+  `muse run`: Codex in the box with Muse as its model). See their READMEs.
 
 ---
 

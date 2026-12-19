@@ -27,6 +27,11 @@ of the gate's and the probe's answers to a pod can be shown:
   --fail CODE:N             the first N POSTs get HTTP CODE (429, 500, 503, 524)
   --echo-auth               error messages repeat the Authorization header
                             (the gate must keep its key out of what it shows)
+  --agent FILE              a scripted agent for muse run's tests (Responses
+                            with tools): JSON {"steps": [...]}, each step
+                            {"call": NAME, "arguments": {...}} or {"text": ...};
+                            the step is the number of tool outputs in the input
+                            so far; {"repeat": true} on a step keeps it for ever
 
 GET /_mock/requests lists what it received (headers' names and the
 Authorization's presence, bodies), for the tests; POST /_mock/reset empties it.
@@ -168,10 +173,20 @@ class Pod:
         if args.script:
             with open(args.script, encoding="utf-8") as f:
                 self.script = json.load(f)
+        self.agent = None
+        if args.agent:
+            with open(args.agent, encoding="utf-8") as f:
+                self.agent = json.load(f)["steps"]
         self.fails = 0
         self.local = threading.local()
         self.lock = threading.Lock()
         self.requests = []
+        self.ids = 0
+
+    def next_id(self):
+        with self.lock:
+            self.ids += 1
+            return self.ids
 
     def failing(self):
         if not self.args.fail:
@@ -207,6 +222,14 @@ class Pod:
         if a.context and prompt_tokens + int(max_out) > a.context:
             return {"error": (400, f"This model's maximum context length is {a.context} tokens. However, you requested {prompt_tokens + int(max_out)} tokens ({prompt_tokens} in the messages, {max_out} in the completion). Please reduce the length of the messages or completion.")}
         self.local.prompt_tokens = prompt_tokens
+        if self.agent is not None and api == "responses" and tools:
+            done = sum(1 for item in body.get("input") or [] if isinstance(item, dict) and item.get("type") == "function_call_output")
+            step = self.agent[min(done, len(self.agent) - 1)] if self.agent else {"text": "done"}
+            if done >= len(self.agent) and not step.get("repeat"):
+                return {"text": "done"}
+            if "call" in step:
+                return {"calls": [(step["call"], json.dumps(step.get("arguments") or {}))]}
+            return {"text": step.get("text", "done")}
         if tools:
             if a.tools == "absent":
                 return {"error": (400, '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set')}
@@ -332,6 +355,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.error(*decided["error"])
         stream = body.get("stream") is True
         pieces = self.pieces(decided)
+        thinking = 0
+        if pod.args.think and "calls" not in decided:
+            # a reasoning model: --think hidden tokens before the answer, all counted against the cap
+            thinking = pod.args.think
+            cap = next((body[n] for n in ("max_tokens", "max_completion_tokens", "max_output_tokens") if isinstance(body.get(n), int)), None)
+            if cap is not None and cap < thinking + len(pieces):
+                kept = pieces[: max(0, cap - thinking)]
+                decided = {**decided, "text": "".join(kept), "cut": True}
+                pieces, thinking = kept or [""], min(thinking, cap)
         duration = pod.args.slow or (len(pieces) / pod.args.tps if pod.args.tps else 0)
         delay = pod.args.first_byte
         if not stream and delay + duration > pod.args.cut or stream and delay > pod.args.cut:
@@ -344,7 +376,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         time.sleep(delay)
-        usage_in, usage_out = getattr(pod.local, "prompt_tokens", 10), len(pieces)
+        usage_in, usage_out = getattr(pod.local, "prompt_tokens", 10), len(pieces) + thinking
         if not stream:
             time.sleep(duration)
             return self.send_json(200, self.whole(api, body, decided, usage_in, usage_out))
@@ -391,17 +423,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if "calls" in decided:
                 message["tool_calls"] = [{"id": f"call_{i}", "type": "function", "function": {"name": n, "arguments": a}} for i, (n, a) in enumerate(decided["calls"])]
             return {"id": "chatcmpl-mock", "object": "chat.completion", "created": int(time.time()), "model": model,
-                    "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if "calls" in decided else "stop"}],
+                    "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if "calls" in decided else "length" if decided.get("cut") else "stop"}],
                     "usage": {"prompt_tokens": usage_in, "completion_tokens": usage_out, "total_tokens": usage_in + usage_out}}
         return self.response_object(decided, usage_in, usage_out)
 
     def response_object(self, decided, usage_in, usage_out):
+        uid = decided.setdefault("uid", self.server.pod.next_id())
         if "calls" in decided:
-            output = [{"type": "function_call", "id": f"fc_{i}", "call_id": f"call_{i}", "name": n, "arguments": a, "status": "completed"} for i, (n, a) in enumerate(decided["calls"])]
+            output = [{"type": "function_call", "id": f"fc_{uid}_{i}", "call_id": f"call_{uid}_{i}", "name": n, "arguments": a, "status": "completed"}
+                      for i, (n, a) in enumerate(decided["calls"])]
         else:
-            output = [{"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+            output = [{"type": "message", "id": f"msg_{uid}", "role": "assistant", "status": "completed",
                        "content": [{"type": "output_text", "text": decided["text"], "annotations": []}]}]
-        return {"id": "resp_mock", "object": "response", "status": "completed", "model": self.server.pod.args.model, "output": output,
+        cut = {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}} if decided.get("cut") else {"status": "completed"}
+        return {"id": f"resp_{uid}", "object": "response", **cut, "model": self.server.pod.args.model, "output": output,
                 "usage": {"input_tokens": usage_in, "output_tokens": usage_out, "total_tokens": usage_in + usage_out}}
 
     def chat_events(self, body, decided, pieces, usage_in, usage_out):
@@ -421,7 +456,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             for piece in pieces:
                 yield chunk({"content": piece}), True
-            yield chunk({}, "stop"), False
+            yield chunk({}, "length" if decided.get("cut") else "stop"), False
         options = body.get("stream_options") or {}
         if self.server.pod.args.usage == "on" and isinstance(options, dict) and options.get("include_usage"):
             yield "data: " + json.dumps({**base, "choices": [], "usage": {"prompt_tokens": usage_in, "completion_tokens": usage_out, "total_tokens": usage_in + usage_out}}) + "\n\n", False
@@ -433,16 +468,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         final = self.response_object(decided, usage_in, usage_out)
         yield event("response.created", {"response": {**final, "status": "in_progress", "output": [], "usage": None}}), False
-        if "calls" in decided:
-            for i, (name, args) in enumerate(decided["calls"]):
+        # each output item is announced, streamed and closed, as OpenAI's and vLLM's servers do (Codex reads the closed items)
+        for index, item in enumerate(final["output"]):
+            opened = {**item, "status": "in_progress"}
+            if item["type"] == "function_call":
+                opened["arguments"] = ""
+            else:
+                opened["content"] = []
+            yield event("response.output_item.added", {"output_index": index, "item": opened}), False
+            if item["type"] == "function_call":
+                args = item["arguments"]
                 for j in range(0, len(args), 8):
-                    yield event("response.function_call_arguments.delta", {"item_id": f"fc_{i}", "output_index": i, "delta": args[j : j + 8]}), True
-        else:
-            for piece in pieces:
-                yield event("response.output_text.delta", {"item_id": "msg_1", "output_index": 0, "content_index": 0, "delta": piece}), True
+                    yield event("response.function_call_arguments.delta", {"item_id": item["id"], "output_index": index, "delta": args[j : j + 8]}), True
+                yield event("response.function_call_arguments.done", {"item_id": item["id"], "output_index": index, "arguments": args}), False
+            else:
+                for piece in pieces:
+                    yield event("response.output_text.delta", {"item_id": item["id"], "output_index": index, "content_index": 0, "delta": piece}), True
+                yield event("response.output_text.done", {"item_id": item["id"], "output_index": index, "content_index": 0, "text": decided["text"]}), False
+            yield event("response.output_item.done", {"output_index": index, "item": item}), False
         if self.server.pod.args.usage != "on":
             final = {**final, "usage": None}
-        yield event("response.completed", {"response": final}), False
+        yield event("response.incomplete" if decided.get("cut") else "response.completed", {"response": final}), False
 
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -461,6 +507,7 @@ def main(argv=None):
     p.add_argument("--vision", choices=("on", "off"), default="on")
     p.add_argument("--script")
     p.add_argument("--usage", choices=("on", "off"), default="on")
+    p.add_argument("--think", type=int, default=0, help="a reasoning model: hidden tokens before each answer, counted against its cap")
     p.add_argument("--reject-stream-options", action="store_true")
     p.add_argument("--context", type=int, default=0)
     p.add_argument("--max-model-len", type=int, default=0, help="what /v1/models says (default: --context; -1: nothing)")
@@ -471,6 +518,7 @@ def main(argv=None):
     p.add_argument("--drop-after", type=int)
     p.add_argument("--fail")
     p.add_argument("--echo-auth", action="store_true")
+    p.add_argument("--agent", help="a scripted agent (JSON steps) for muse run's tests")
     args = p.parse_args(argv)
     server = Server(("127.0.0.1", args.port), Handler)
     server.pod = Pod(args)

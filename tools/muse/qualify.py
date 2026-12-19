@@ -718,9 +718,19 @@ class MuseTarget:
         ok, detail = self.gate.health()
         if not ok:
             raise detail
+        # the model's context, if the pod says it: every answer's cap stays within what the prompt leaves of it
+        cards = [m for m in (detail.data or {}).get("data") or [] if isinstance(m, dict)]
+        length = next((m.get("max_model_len") for m in cards if m.get("id") == self.cfg["endpoint"]["model"]), None)
+        if isinstance(length, int) and length > 0:
+            self.gate.context = length
+
+    def cap(self, prompt):
+        """The answer's cap: the task's own, never under [limits] min_output_tokens (a reasoning
+        model may think for thousands of tokens before it writes the answer)."""
+        return max(prompt.max_tokens, self.cfg["limits"]["min_output_tokens"])
 
     def answer(self, task, prompt, run):
-        endpoint, body = mc.request_body(self.wire, prompt.system, prompt.user, [("image/png", data) for _, data in prompt.images], prompt.max_tokens)
+        endpoint, body = mc.request_body(self.wire, prompt.system, prompt.user, [("image/png", data) for _, data in prompt.images], self.cap(prompt))
         try:
             result = self.gate.call(endpoint, body, self.job)
         except G.GateError as error:
@@ -728,8 +738,14 @@ class MuseTarget:
                 raise
             return {"answer": "", "tokens_in": 0, "tokens_out": 0, "seconds": 0.0, "error": f"{error.kind}: {error}"}
         text, calls = mc.answer_of(endpoint, result.data)
+        cut = mc.truncated(endpoint, result)
+        error = None
+        if cut and not text.strip():
+            error = f"truncated by the cap ({result.cap} tokens) before any answer: not scored as a wrong answer"
+        elif calls and not text:
+            error = "a tool call instead of an answer"
         return {"answer": text, "tokens_in": result.tokens_in, "tokens_out": result.tokens_out, "estimated": result.estimated,
-                "seconds": round(result.seconds, 2), "first_token": result.first_token, "error": None if text or not calls else "a tool call instead of an answer"}
+                "seconds": round(result.seconds, 2), "first_token": result.first_token, "truncated": cut, "cap": result.cap, "error": error}
 
 
 # ---------------------------------------------------------------- export, score, run
@@ -839,8 +855,12 @@ def score_folder(chosen, folder):
 
 
 def run_record(run, score, passed, notes, usage, error=None):
-    return {"run": run, "score": score, "passed": passed, "notes": notes, "tokens_in": usage.get("tokens_in"), "tokens_out": usage.get("tokens_out"),
-            "seconds": usage.get("seconds"), "error": error}
+    record = {"run": run, "score": score, "passed": passed, "notes": notes, "tokens_in": usage.get("tokens_in"), "tokens_out": usage.get("tokens_out"),
+              "seconds": usage.get("seconds"), "error": error}
+    if usage.get("truncated"):
+        record["truncated"] = True
+        record["cap"] = usage.get("cap")
+    return record
 
 
 def task_record(task, runs):
@@ -862,6 +882,8 @@ def run_target(chosen, target, runs, progress=True):
                 records.append(run_record(i, 0.0, False, [cb.shown(got["error"], 300)], got, error=got["error"]))
                 continue
             score, passed, notes = score_answer(task, got["answer"])
+            if got.get("truncated"):
+                notes = [f"truncated by the cap ({got.get('cap')} tokens): the answer may be cut short"] + notes
             records.append(run_record(i, score, passed, notes, got))
         results.append(task_record(task, records))
     return results

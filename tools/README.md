@@ -10,7 +10,8 @@ one app. Persistent (survives reboots), unlike anything left in `/tmp`.
   turns it on. See its README.
 - `codex-box/`: the Codex CLI in a locked-down container. See its README.
 - `muse/`: talk to Muse (the owner's model on a RunPod pod), probe it, qualify
-  it; its gate holds the key. See its README.
+  it, and `muse run` (Codex in codex-box's box with Muse as its model); its
+  gate holds the key. See its README.
 
 ## Headless browser (Playwright + Chromium)
 

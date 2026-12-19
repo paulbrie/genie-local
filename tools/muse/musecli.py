@@ -2,8 +2,10 @@
 
 Step 1: `muse config`, `muse ask`, `muse probe`, `muse qualify`. Every model call
 goes through the gate (muse-gate.py), which alone reads the key, checks what
-leaves and keeps the budgets. Muse gets no tools and no access to this server:
-it sees only what a command sends, and answers in text.
+leaves and keeps the budgets. Here Muse gets no tools and no access to this
+server: it sees only what a command sends, and answers in text. Step 2, `muse
+run` (run.py), gives it hands only inside codex-box's box, the gate its only
+way out.
 """
 
 import argparse
@@ -133,10 +135,18 @@ def check_image(path, cfg):
 
 
 def read_text_file(path, cfg, what):
+    """A prompt, system prompt or schema: from anywhere but a closed path, and from the projects
+    folder only out of a project allowed for Muse (as a picture)."""
     reason = deny_reason(path, cfg)
     if reason:
         raise GateError("refused", f"refused: {what} {cb.shown(path, 200)} is {reason}, never sent to Muse")
-    data = open_checked(path, os.path.realpath(path), TEXT_CAP, what)
+    real = os.path.realpath(path)
+    root = os.path.realpath(G.projects_root())
+    if real.startswith(root + "/"):
+        project = real[len(root) + 1 :].split("/", 1)[0]
+        if project not in cfg["privacy"]["projects"]:
+            raise GateError("refused", f"refused: {what} {cb.shown(path, 200)} is in {cb.shown(project, 40)}, a project not allowed for Muse")
+    data = open_checked(path, real, TEXT_CAP, what)
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError:
@@ -197,6 +207,28 @@ def answer_of(endpoint, data):
         fn = (call or {}).get("function") or {}
         calls.append((fn.get("name"), fn.get("arguments")))
     return message.get("content") or "", calls
+
+
+def finish_of(endpoint, data):
+    """Why an answer ended: "stop", "length" (its cap), "tool_calls", ... or None if it doesn't say."""
+    if not isinstance(data, dict):
+        return None
+    if endpoint == "responses":
+        if data.get("status") == "incomplete":
+            reason = (data.get("incomplete_details") or {}).get("reason")
+            return "length" if reason in (None, "max_output_tokens", "max_tokens", "length") else reason
+        return "stop" if data.get("status") == "completed" else data.get("status")
+    choices = data.get("choices") or [{}]
+    return (choices[0] or {}).get("finish_reason")
+
+
+def truncated(endpoint, result):
+    """Whether an answer was cut by its cap (the model was still reasoning or writing), not
+    finished: the server's own finish reason, or every token of the cap used."""
+    if finish_of(endpoint, result.data) == "length":
+        return True
+    cap = getattr(result, "cap", None)
+    return bool(cap) and not result.estimated and result.tokens_out >= cap
 
 
 def json_in(text):
@@ -268,9 +300,14 @@ def usage_line(result, job):
 def cmd_ask(args):
     cfg = G.load_config()
     wire = args.wire or cfg["endpoint"]["wire_api"]
-    prompt = sys.stdin.read(TEXT_CAP + 1) if args.prompt == "-" else args.prompt
+    if (args.prompt is None) == (args.prompt_file is None):
+        raise GateError("usage", "the prompt: as an argument (\"-\": from stdin) or --prompt-file FILE, one of them")
+    if args.prompt_file is not None:
+        prompt = read_text_file(args.prompt_file, cfg, "--prompt-file")
+    else:
+        prompt = sys.stdin.read(TEXT_CAP + 1) if args.prompt == "-" else args.prompt
     if not prompt or not prompt.strip() or len(prompt) > TEXT_CAP:
-        raise GateError("usage", "the prompt: some text, up to 256 KB (\"-\" reads it from stdin)")
+        raise GateError("usage", "the prompt: some text, up to 256 KB (\"-\" reads it from stdin, --prompt-file from a file)")
     if len(args.image) > cfg["limits"]["max_images"]:
         raise GateError("refused", f"refused: at most {cfg['limits']['max_images']} pictures")
     system = read_text_file(args.system, cfg, "--system") if args.system else None
@@ -307,6 +344,9 @@ def cmd_ask(args):
     sys.stdout.write(answer + ("" if answer.endswith("\n") else "\n"))
     sys.stdout.flush()
     say(usage_line(result, job))
+    if truncated(endpoint, result):
+        say(f"the answer was cut by its cap ({result.cap} tokens): the model had not finished (--max-tokens, or [limits] in config.toml)")
+        return 1
     return 0
 
 
@@ -406,7 +446,8 @@ def main(argv=None):
     p.add_argument("--json", action="store_true")
 
     p = sub.add_parser("ask", help="one question to Muse; the answer on stdout, usage on stderr")
-    p.add_argument("prompt", help='the question ("-": from stdin)')
+    p.add_argument("prompt", nargs="?", help='the question ("-": from stdin)')
+    p.add_argument("--prompt-file", help="the question from a file (a long prompt: up to 256 KB)")
     p.add_argument("--system", help="a file with the system prompt")
     p.add_argument("--file", action="append", default=[], help="a file of an allowed project, sent with the question (repeatable)")
     p.add_argument("--image", action="append", default=[], help="a PNG or JPEG (repeatable, up to 4)")
@@ -435,11 +476,27 @@ def main(argv=None):
     p.add_argument("--label", help="the name of what answered (e.g. sonnet), in the results")
     p.add_argument("--json", action="store_true", help="the results as JSON on stdout")
 
-    p = sub.add_parser("gate", help="the gate as a local proxy for one job (step 2)")
+    p = sub.add_parser("gate", help="the gate as a local proxy for one job (muse run starts its own)")
     p.add_argument("--job", required=True)
     where = p.add_mutually_exclusive_group(required=True)
     where.add_argument("--port", type=int)
     where.add_argument("--socket")
+
+    p = sub.add_parser("run", help="Muse with hands: Codex in codex-box's box on a copy of one commit, its only way out the gate")
+    p.add_argument("--project", required=True, help="a project of config.toml's [privacy] projects")
+    p.add_argument("--commit", required=True)
+    p.add_argument("--prompt", required=True, help="a text file with the task")
+    p.add_argument("--time", default="40m")
+    p.add_argument("--memory", default="8g")
+    p.add_argument("--cpus", default="2")
+    p.add_argument("--disk", default="2g", help="the work copy's room (a tmpfs, counted in memory)")
+    p.add_argument("--agent", choices=("codex", "opencode"), default="codex")
+    p.add_argument("--tokens", type=int, help="the job's token budget (default: config.toml's job_tokens)")
+    p.add_argument("--effort", choices=("low", "medium", "high"), default="medium", help="the reasoning effort Codex asks for")
+
+    p = sub.add_parser("_reap")
+    p.add_argument("--job", required=True)
+    p.add_argument("--at", type=int, required=True)
 
     args = parser.parse_args(argv)
     if os.getuid() == 0:
@@ -454,6 +511,10 @@ def main(argv=None):
             import qualify
 
             return qualify.run(args)
+        if args.command in ("run", "_reap"):
+            import run
+
+            return run.cmd_run(args) if args.command == "run" else run.cmd_reap(args)
         return {"config": cmd_config, "ask": cmd_ask, "gate": cmd_gate}[args.command](args)
     except GateError as error:
         say(str(error))

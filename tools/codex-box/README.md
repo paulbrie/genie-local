@@ -18,6 +18,10 @@ $ codex-box status | clean [--all] [--jobs [--older-than DAYS]] [--image]
 library only). One job or login runs at a time (they share the login, and two
 renewals of one login would break each other).
 
+The same image and lockdown also run Codex with the owner's own model, Muse, as
+its model: `muse run` (`tools/muse/README.md`, "Step 2"). There the box's only
+way out is the muse gate in place of this filter, and the box has no login.
+
 ## What a job does
 
 1. Checks the project is in `projects.toml`, the commit exists, the prompt is a

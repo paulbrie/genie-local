@@ -3,7 +3,9 @@
 Muse is a model the owner hosts on a RunPod pod, behind an OpenAI-compatible
 server. `muse` talks to it from this server, measures what it can do, and
 scores it on a small qualification suite, so the Chief of Staff can decide
-which work could go to it. Everything goes through one gate (`muse-gate.py`),
+which work could go to it, and gives it hands: Codex working on a copy of a
+project in codex-box's locked-down box, with Muse as its model (`muse run`,
+step 2). Everything goes through one gate (`muse-gate.py`),
 the only code that holds the pod's key and the only one that sends anything
 to the pod; it refuses requests that hold secrets or anything of a closed
 project.
@@ -13,26 +15,28 @@ $ muse config init                    # once: the settings, without a key (~/.co
 $ muse config key < keyfile           # once: the key, into its own file (mode 600); on a terminal it asks
 $ muse config show [--json]           # everything but the key: "key: set (mode 600)" or why it's refused
 $ muse probe [--json] [--only GROUPS] [--skip GROUPS] [--context-max N] [--long] [--parallel N]
-$ muse ask [--system FILE] [--file PATH...] [--image PATH...] [--max-tokens N] [--json-schema FILE] [--job NAME] [--wire chat|responses] "prompt"
+$ muse ask [--system FILE] [--file PATH...] [--image PATH...] [--max-tokens N] [--json-schema FILE] [--job NAME] [--wire chat|responses] ("prompt" | - | --prompt-file FILE)
 $ muse qualify [--target muse|mock] [--runs 3] [--only TASKS] [--label NAME] [--json]
 $ muse qualify --export-prompts DIR [--runs 3]       # the prompts, for another model to answer (no call)
 $ muse qualify --score-answers DIR --label sonnet    # score those answers exactly as Muse's
-$ muse gate --job NAME (--port N | --socket PATH)    # the gate as a local proxy (for step 2)
+$ muse gate --job NAME (--port N | --socket PATH)    # the gate as a local proxy
+$ muse run --project NAME --commit SHA --prompt FILE [--time 40m] [--memory 8g] [--cpus 2] [--tokens N] [--effort low|medium|high] [--agent codex]
 ```
 
 `muse` is `/opt/project/tools/muse/muse` (Python 3, standard library only; it
 reuses `tools/codex-box`'s helpers and egress filter's address checks). It
 refuses to run as root.
 
-## Step 1, and what it is not
+## Step 1 and step 2
 
-Step 1 is talking to Muse, probing it, and the qualification suite. Muse has
-no hands: it gets a prompt, at most some files and pictures the command line
-names, and gives back text. It runs nothing, reads nothing, writes nothing;
-diffs it writes in the suite are applied only to temp copies of synthetic
-fixtures, in a sandbox. No job is given to it yet. Until the owner provides
-the pod's address and key, nothing is sent anywhere: `muse` makes no call but
-to the configured base URL.
+Step 1 is talking to Muse, probing it, and the qualification suite: Muse gets
+a prompt, at most some files and pictures the command line names, and gives
+back text; diffs it writes in the suite are applied only to temp copies of
+synthetic fixtures, in a sandbox. Step 2 (`muse run`, below) gives it hands:
+Codex, in codex-box's box, on a copy of one commit of an allowed project, with
+Muse as its model and the gate as the box's only way out; what it changed comes
+back as a patch that is not applied. `muse` makes no call but to the
+configured base URL.
 
 ## Set-up (the owner)
 
@@ -49,13 +53,16 @@ to the configured base URL.
    that is a link, not a plain file, readable or writable by group or others,
    or in a folder others can write; `muse config show` says which.
 4. `[privacy] projects`: the folders under `/opt/project/projects` whose
-   files `muse ask --file` may send, each the owner's decision. Empty at
-   first: no project file can be sent.
+   files `muse ask --file` may send and `muse run` may open, each the owner's
+   decision. Empty at first: no project file can be sent. `evoplayground` and
+   `omv-prototype` are closed in code: no setting opens them.
 5. `muse probe`, then `muse qualify`.
 
 Budgets and limits (`[budget]`, `[limits]`, `[timeouts]` in the same file) have
 defaults: 500,000 tokens and an hour per job, 5,000,000 tokens per UTC day for
-all jobs, 4,096 tokens per answer unless asked, 8 MB per request, pictures of
+all jobs, 16,000 tokens per answer unless asked (`max_output_tokens`) and
+never fewer for muse's own requests (`min_output_tokens`: Muse reasons before
+it answers, and a short cap cuts it mid-thought), 8 MB per request, pictures of
 at most 5 MB and 1568 px a side (the gate doesn't resize: there is no image
 library in Python's standard library; downscale first).
 
@@ -115,8 +122,9 @@ process), and runs as a local proxy with `muse gate` / `muse-gate.py serve`
     patterns (the list in code can't be shortened by the settings).
 - **The log**, `~/.local/state/muse/gate.jsonl` (mode 600, rotated at 32 MB):
   one line a call with its time, job, endpoint, status, outcome, retries,
-  tokens in and out (counted or estimated), first byte and total
-  milliseconds, and the request's and the answer's SHA-256 and length. Never
+  tokens in and out (counted or estimated), the answer's cap as sent, first
+  byte and total milliseconds, and the request's and the answer's SHA-256 and
+  length. Never
   their content, the headers or the key; a refusal names its kinds.
 
 Exit codes (`muse ask`, `probe`, `qualify`): 0 done; 1 failed (the pod said
@@ -135,12 +143,19 @@ link that leads out of the project, a FIFO or a device, a file over 512 KB or
 not UTF-8 text is refused. `--image`: a PNG or JPEG of at most 1568 px a side;
 from a project, only from an allowed one. `--json-schema`: asked as structured
 output; the answer must be JSON (bare or in a fence) or the exit is 1. `--job`
-names the budget it counts against (default: its own).
+names the budget it counts against (default: its own). A long prompt:
+`--prompt-file FILE` (up to 256 KB; like `--system`, not from a closed path,
+and from the projects folder only out of an allowed project) or `-` and stdin.
+An answer cut by its cap (the server's `finish_reason: length`, or Responses'
+`incomplete`) is printed, said on stderr, and exits 1.
 
 ### `muse probe`
 
-What the pod serves and what Muse can do, each check pass / fail / unknown
-with its evidence, a table or `--json`, saved as
+What the pod serves and what Muse can do, each check pass / fail / unknown /
+truncated with its evidence (truncated: the answer was cut by its cap before
+Muse finished, which is not a wrong answer; every short answer's cap is
+`min_output_tokens`, since a 400-token cap cut Muse off while it was still
+reasoning), a table or `--json`, saved as
 `~/.local/state/muse/probe-<UTC time>.json` (the pod's address isn't in it).
 Groups (`--only`, `--skip`): **connection** (reachable; **open-pod**: the same
 request without the key, a loud warning if it answers; auth; models, and
@@ -197,6 +212,10 @@ Results: a table (per task: runs passed, mean score, tokens, seconds, the
 first failing note) and `~/.local/state/muse/qualify-<UTC time>-<label>.json`
 (per run: score, passed, notes, tokens, seconds). Three runs by default.
 
+Each task's answer cap is its own (`rubric.toml`), never under
+`min_output_tokens`; a run cut by the cap before any answer is marked
+`truncated` with that reason, not scored as a wrong answer.
+
 Targets: `--target muse` (the default; through the gate, one job
 `qualify-<time>` for the whole suite, a health check first, a budget stop ends
 the suite with exit 75) and `--target mock` (reference answers in
@@ -219,18 +238,137 @@ No API is called for Claude. The Chief of Staff:
    with the same code as Muse's (a missing answer or a link counts as a failed
    run; a prompt changed since the export is scored with a warning).
 
-## Step 2 (not built)
+## Step 2: `muse run`, Muse with hands
 
-Muse as a staffer: Codex (or another agent) in a codex-box style box whose only
-way out is `muse gate --job NAME --socket PATH` on a unix socket mounted into
-the box, the model's base URL pointing at it. The gate already serves that:
-`GET /v1/models`, `POST /v1/chat/completions` and `/v1/responses`, streaming
-passed through (re-framed as chunked SSE), the client's Authorization ignored
-and the key added, the same scans, budgets and log, 8 requests at once,
-CONNECT and other paths refused (405, 404), a refusal as a 403 with an OpenAI
-style error (`refused_by_gate`), budget 429, timeout 504, the pod 502.
-What step 2 adds: the box, the launcher, which projects and jobs, and the
-Chief of Staff's review of what comes back.
+```console
+$ muse run --project robotic-arm --commit c9a6c95 --prompt task.md --tokens 300000
+```
+
+Codex (the CLI in codex-box's image, 0.177.4) works on a copy of one commit, in
+codex-box's box, with Muse as its model; the work comes back as a patch that
+is **not applied**. Flags: `--time` (default 40m, 10 s to 6 h),
+`--memory 8g`, `--cpus 2`, `--disk 2g` (the box's tmpfs), `--tokens` (the job's
+budget, default `[budget] job_tokens`), `--effort low|medium|high` (Codex's
+reasoning effort, default medium), `--agent codex` (`opencode` is refused: see
+below). Two jobs may run at once (no shared login, unlike codex-box).
+
+What a job does, in order; anything refused stops it before a box starts:
+
+1. The project must be in `[privacy] projects` and not closed in code
+   (`evoplayground`, `omv-prototype`), a plain checkout under the projects
+   folder. The prompt file follows `muse ask --prompt-file`'s rules and is
+   scanned as a request would be.
+2. The copy: the commit alone, without its history (`git fetch --depth 1` into
+   a fresh repository, no remote, no hooks: codex-box's `make_copy`), so the
+   pod can only ever see that one tree. codex-box's own refusal of
+   secret-looking names applies.
+3. **The tree is checked before anything starts**: each tracked path by the
+   gate's rules (closed folders, key and secret file names, the closed
+   projects' names, `[privacy] deny`), each tracked text file under 4 MB by
+   the gate's scanner. Any hit **refuses the job** (exit 65, naming the paths
+   and the kinds of thing, never the thing). Removing the files instead would
+   make the patch delete them, change what the project's tests see, and hide
+   the problem from the owner, while the gate would refuse any request that
+   carried them anyway. `node_modules`, if there is one, is mounted read-only
+   after codex-box's check (links, devices), its caches hidden; what of it is
+   ever sent is scanned by the gate.
+4. The gate starts for the job (`muse-gate.py serve --job ID --socket ...
+   --health --stop-on-refusal --job-tokens N --job-seconds S`): the pod and the
+   model checked first (exit 69, 77 or 78 if not), the context taken from
+   `max_model_len` (65,536 for Muse), then a unix socket in the job's folder.
+5. The box is codex-box's, unchanged: `--network none`, read-only root, its own
+   user, no capabilities, a tmpfs work volume, memory, CPU, process and time
+   limits; the socket is mounted where codex-box's egress filter would be, and
+   the image's `forward.mjs` pipes `127.0.0.1:3128` to it. Codex is seeded with
+   the settings below and no login at all (`auth.json` is never written).
+6. Codex runs `codex exec --json` with the prompt; its events go to
+   `log.jsonl` and each model call is printed (`call 3: 19508 in, 788 out,
+   3.26 s (job: 44386 tokens)`). At the end the patch is taken from a fresh
+   container, as codex-box does, and everything of the job (containers, the
+   volume, the gate, the copy) is removed; a watchdog removes it at the
+   deadline if `muse run` itself dies.
+
+**What the box can reach: the gate, and through it only the pod.** Checked by
+code in the box (`tests/test_run.py`, the real image and Codex): no name
+resolves (EAI_AGAIN), no address is routable (public or the docker host:
+ENETUNREACH), and on `127.0.0.1:3128` the gate answers only `GET /v1/models`
+and `POST /v1/responses` / `chat/completions` (CONNECT 405, an absolute URL to
+another host 404, other paths 404). The gate reaches only the configured host
+(TLS, 443, public IPv4, pinned) with its own key; Codex sends none. Every
+request is scanned: a hit refuses it and **ends the job** (the gate refuses all
+that follows, the box is killed, exit 65, "stopped by the gate: ..."), as does
+the job's budget (75) or the pod refusing the key (77). The gate's log has one
+line a call (hashes, lengths, tokens, times, never content); the job's lines
+are copied to its folder.
+
+**Codex's settings** (written to the box's `$CODEX_HOME/config.toml`, kept as
+`codex-config.toml` in the job's folder): codex-box's own (approvals never,
+Codex's own sandbox off since the box is the sandbox, no web search, no update
+check, analytics and feedback off, no history, no plugins, apps, browser,
+memories or image generation), plus `model` from config.toml, `model_provider =
+"muse"`, `model_context_window` the pod's `max_model_len`,
+`model_auto_compact_token_limit` 60% of it at most and always 20,000 under it
+(39,321 for 65,536: an answer may take 16,000 of the context, as Muse reasons
+first), `model_reasoning_effort`, `tool_output_token_limit = 6000`,
+`project_doc_max_bytes = 16384`, `[agents] enabled = false` and features
+`goals`, `view_image`, `enable_request_compression` off (sub-agents and goals
+cost context; the gate reads plain JSON), and the provider
+`[model_providers.muse]`: `base_url = "http://127.0.0.1:3128/v1"`, `wire_api =
+"responses"` (the only one Codex speaks now), no `env_key` and no OpenAI auth,
+`request_max_retries = 2`, `stream_max_retries = 2`, `stream_idle_timeout_ms =
+300000`, `supports_websockets = false`. Read on 2026-12-19:
+<https://learn.chatgpt.com/docs/config-file/config-reference> (every key above),
+<https://learn.chatgpt.com/docs/config-file/config-advanced> (a custom
+provider on localhost without a key), and
+<https://learn.chatgpt.com/docs/non-interactive-mode.md> (`codex exec --json`,
+its events, `-o`), with `codex exec --help` of the image's 0.177.4. There is
+no key for an answer's own cap: the gate gives each request
+`min_output_tokens` (16,000), within what the context leaves.
+
+Codex knows nothing of Muse and says so at each start ("Model metadata for
+`muse-glimmer-1.5` not found. Defaulting to fallback metadata"): with the
+fallback it offers its shell tools (`exec_command`, `write_stdin`), not
+`apply_patch`, so Muse edits files from the shell (`sed`, a heredoc). It worked
+in every trial below; `model_catalog_json` could describe Muse to Codex, not
+tried.
+
+The job's folder, `~/.local/state/muse/runs/<project>-<time>-<sha7>-<id>/`:
+`changes.patch` (never applied), `changes.txt` (what it changes, with
+warnings), `last-message.md`, `log.jsonl` (Codex's events), `gate.jsonl`,
+`gate.log`, `codex-config.toml`, `job.json` (status, exit, tokens, model
+seconds, commands run). Exit codes: 0 Codex finished (the patch may be
+empty); 1 Codex failed; 2 usage; 65 refused (the project, the tree, the prompt,
+or a request mid-job); 69 the pod down at the start; 70 the time limit; 75 the
+budget; 77 the key; 78 settings, the image, or `--agent opencode`; 130
+interrupted.
+
+**opencode**: not in the image, and nothing is installed at run time (the box
+has no network). Adding it is a Dockerfile change (a pinned release checked by
+its sha256, as Codex is) and a rebuild with the network: the owner's decision.
+Codex works with Muse, so it isn't needed today.
+
+### The first trial (robotic-arm at c9a6c95, 2026-12-19)
+
+Each patch was applied to a fresh copy and its tests run offline in
+bubblewrap, in a capped scope; nothing touched the project itself.
+
+| task | outcome | tokens (in / out) | time |
+|---|---|---|---|
+| a test for `hypot` (lib/arm/math.mjs) against `Math.hypot`, bit for bit | test/math.test.mjs, 4 tests, all pass; fails when the NaN/Infinity order or the scaling is broken, not when Kahan's correction is dropped | 131,288 / 2,478, 7 calls | 15 s |
+| one helper for the solved angles in `SCRIPT_JOINTS` (lib/arm/swarm.mjs) | a 3-line change, test/swarm.test.mjs 6 of 6 before and after; a swapped index fails it | 92,165 / 1,487, 6 calls | 19 s |
+| review lib/arm/es.mjs, no file changed | no change; 6 findings, each true of the code (unchecked options and resumed states, `-0` and non-finite values lost by `JSON.stringify` in `stateText` against its "to the last bit" comment), the severities inflated; Codex compacted its history once (past 39,321 tokens) and read the file again; the pod's name didn't resolve for 3 minutes, Codex and the gate retried | 312,024 / 11,967, 13 calls (3 failed) | 5 min 17 s |
+
+### The Chief of Staff's routing rule (to start with)
+
+Muse gets **short, well-defined, verifiable** tasks on an allowed project
+(robotic-arm only, today): a test for a pure function, a small refactor that
+existing tests guard, a review of one module, a mechanical change across a
+few lines. Each with a check the Chief of Staff runs on the patch in a temp
+copy, a `--tokens` budget (150,000 to 400,000), and the patch read before
+anything is applied. **Never**: authentication or secrets, migrations,
+deploys, money, long multi-file work, anything on evoplayground (closed in
+code), or a task whose only check is Muse's own word. Review findings are
+leads, checked against the code before anyone acts on them.
 
 ## The mock pod and the tests
 
@@ -240,19 +378,32 @@ tool calls good / malformed / as text / absent (vLLM's 400), vision on or off,
 scripted answers known by the prompt's and the pictures' hashes, usage on or
 off, `stream_options` refused, a context limit with vLLM's error, slow
 generation, a first byte late, RunPod's 100 s cut (`--cut S`), a stream dropped
-mid-way, 429/500/503 for the first N requests, and the Authorization header
-echoed in errors (to show the gate cleans it). `--help` lists them.
+mid-way, 429/500/503 for the first N requests, the Authorization header
+echoed in errors (to show the gate cleans it), a reasoning model's hidden
+tokens counted against the cap (`--think N`), and a scripted agent for `muse
+run` (`--agent FILE`: Responses tool calls step by step, Codex's commands run
+for real in the box). `--help` lists them.
 
-`cd tools/muse && python3 -B -m unittest discover -s tests` (91 tests, about
-35 s; unittest, as codex-box). Every test uses temp folders through the
-`MUSE_*` overrides, never `~/.config/muse`; mocks are started and stopped by
-the tests. They cover the gate's refusals (each secret shape, closed paths and
-names, links, oversize), the key never in output, logs or errors (grepped),
-key file modes, budgets, reassembly, the 100 s rule, drops, timeouts, retries,
-the proxy over TCP and a unix socket, the probe against each mock behaviour,
-`ask`'s exit codes and file rules, each task's scorer with a perfect, a wrong
-and a hostile answer, the sandbox (no network, no home, nothing written
-outside), and the export / score flow.
+`cd tools/muse && python3 -B -m unittest discover -s tests` (115 tests, about
+80 s; unittest, as codex-box; the five end-to-end `muse run` tests need docker
+and codex-box's image, and are skipped without them). Every test uses temp
+folders through the `MUSE_*` overrides, never `~/.config/muse`; mocks are
+started and stopped by the tests. They cover the gate's refusals (each secret
+shape, closed paths and names, links, oversize), the key never in output, logs
+or errors (grepped), key file modes, budgets, reassembly, the 100 s rule,
+drops, timeouts, retries, the proxy over TCP and a unix socket, the probe
+against each mock behaviour, `ask`'s exit codes and file rules, each task's
+scorer with a perfect, a wrong and a hostile answer, the sandbox (no network,
+no home, nothing written outside), the export / score flow, the answer's floor
+and "truncated" told from wrong (the mock's `--think N`: a reasoning model's
+hidden tokens), and `muse run`: Codex's settings, the project, tree and prompt
+rules, the copy of the commit alone, the gate as a job's proxy (health, the
+stop on a refusal or the budget, a failed call said), and end to end with the
+real Codex in the real box driven by the mock's scripted agent (`--agent
+FILE`): an edit handed back as a patch, what the box can reach, a secret in a
+command's output stopping the job before it reaches the pod, the budget and
+the time limit stopping it, a key file in the tree refusing it, nothing left
+behind.
 
 ## What can't be known before the pod answers
 
@@ -260,13 +411,17 @@ How it is served (chat or Responses, the model's name, the tool-call parser,
 whether usage comes in the stream, whether it takes pictures), its context,
 its speed through RunPod's proxy, whether the pod requires a key at all, and
 how well Muse does: `muse probe` and `muse qualify` answer those the first time
-they reach it.
+they reach it. The probe of 2026-12-19 (with the answer's floor): the pod
+serves `muse-glimmer-1.5`, a reasoning model, with a key, chat and Responses,
+tool calls (forced, chosen, parallel, round-trip, Responses `function_call`),
+both JSON formats, usage in the stream, the six pictures, a 65,536-token
+context with both markers recalled at 47,566 tokens: 23 checks of 23.
 
 ## Files
 
 `muse` (the command), `musecli.py` (config, ask, the CLI), `muse-gate.py` (the
-gate), `probe.py`, `qualify.py` and `qualify/` (fixtures, `rubric.toml`,
-`answers/`), `pngdraw.py` (the pictures, drawn in pure Python), `mockpod.py`,
-`tests/`. Outside the repository: `~/.config/muse/config.toml` and `key`;
-`~/.local/state/muse/` (`gate.jsonl`, `jobs/`, `days/`, `probe-*.json`,
-`qualify-*.json`).
+gate), `run.py` (`muse run`), `probe.py`, `qualify.py` and `qualify/`
+(fixtures, `rubric.toml`, `answers/`), `pngdraw.py` (the pictures, drawn in
+pure Python), `mockpod.py`, `tests/`. Outside the repository:
+`~/.config/muse/config.toml` and `key`; `~/.local/state/muse/` (`gate.jsonl`,
+`jobs/`, `days/`, `runs/`, `probe-*.json`, `qualify-*.json`).
