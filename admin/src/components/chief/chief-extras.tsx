@@ -283,9 +283,19 @@ function Tip({ text, children }: { text: ReactNode; children: ReactElement }) {
  * and its tickets on a thin line, a dot each (filled: in progress, hollow: to do, red: stale), one line per title with
  * the whole of it in the tooltip, and a second line only when there's something to say (the holder, "no live claim",
  * the threads and decisions naming it). Projects with nothing open are one sentence at the end. Folded or not as this
- * browser left it.
+ * browser left it. With the rail's project filter on (`project`), that project's alone.
  */
-export function TicketsBlock({ onOpenThread, onFullCard }: { onOpenThread: (id: number) => void; onFullCard: (n: number) => void }) {
+export function TicketsBlock({
+  project = null,
+  projectName = null,
+  onOpenThread,
+  onFullCard,
+}: {
+  project?: string | null;
+  projectName?: string | null;
+  onOpenThread: (id: number) => void;
+  onFullCard: (n: number) => void;
+}) {
   // (the page draws this only in the browser, once its data came: no server render to match)
   const [open, setOpen] = useState(() => typeof window === "undefined" || localStorage.getItem(OPEN_KEY) !== "0");
   const { data, error } = usePolled<TicketsData>("/api/chief/tickets", 30_000, open);
@@ -294,12 +304,12 @@ export function TicketsBlock({ onOpenThread, onFullCard }: { onOpenThread: (id: 
       localStorage.setItem(OPEN_KEY, v ? "0" : "1");
       return !v;
     });
-  const projects = data?.projects ?? [];
+  const projects = (data?.projects ?? []).filter((p) => !project || p.slug === project);
   const totals = ticketTotals(projects);
   const busy = projects.filter((p) => !nothingOpen(p));
   const empty = emptyProjects(projects);
   const now = data?.now ?? "";
-  const headTip = `Tickets of the projects you starred${totals.inProgress ? `: ${totals.inProgress} in progress` : ""}${totals.stale ? `, ${totals.stale} stale (in progress, nothing done for ${data?.staleDays ?? 7} days or more, nobody holding it)` : ""}`;
+  const headTip = `Tickets of ${project ? (projectName ?? project) : "the projects you starred"}${totals.inProgress ? `: ${totals.inProgress} in progress` : ""}${totals.stale ? `, ${totals.stale} stale (in progress, nothing done for ${data?.staleDays ?? 7} days or more, nobody holding it)` : ""}`;
   return (
     <section className="chf-tickets" aria-label="Tickets of starred projects">
       <Tip text={headTip}>
@@ -332,6 +342,7 @@ export function TicketsBlock({ onOpenThread, onFullCard }: { onOpenThread: (id: 
           {error && <p className="chf-muted chf-tk-note">{error}</p>}
           {!data && !error && <p className="chf-muted chf-tk-note">Reading…</p>}
           {data && !data.starred && <p className="chf-muted chf-tk-note">Star a project to see its tickets here: the star by its name in the sidebar (on hover), or in the project&apos;s header.</p>}
+          {data && !!data.starred && project && !projects.length && <p className="chf-muted chf-tk-note">Not one of your starred projects: its tickets show here once you star it.</p>}
           {busy.map((p) => {
             const board = `/projects/${encodeURIComponent(p.slug)}/tasks`;
             return (

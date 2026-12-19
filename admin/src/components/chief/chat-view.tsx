@@ -9,11 +9,14 @@ import { Wisp } from "@/components/brand/wisp";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { DecisionView } from "@/lib/chief/api";
 import type { ChatData, MessageView, ThreadDetail, ThreadSummary, WorkerView } from "@/lib/chief/chat-api";
 import { AUTO_CLOSE_MS, CHAT_LIMITS, elapsed, railGroup, type ProjectChoice, type WorkerState } from "@/lib/chief/chat-core";
-import { isYesNo, optionsOf, YES_VERB, type OutcomeKind } from "@/lib/chief/core";
+import { isYesNo, optionsOf, YES_VERB } from "@/lib/chief/core";
 import { plainLine } from "@/lib/chief/light-text";
+import { compactAge, liveOn, starredWords, type StarredProject } from "@/lib/chief/tickets-core";
+import { foldTimeline, linesInTimeline, TIMELINE_SHOWN, type TimelineItem } from "@/lib/chief/timeline-core";
 import { confirmDialog, promptDialog } from "@/lib/ask";
 import { formatDateTime } from "@/lib/format";
 import { CHIEF_RECOUNT_EVENT } from "@/lib/use-nav-badges";
@@ -22,7 +25,7 @@ import { postAnswers } from "./answers-client";
 import { call, errorOf } from "./chat-client";
 import { MessageList, ProjectTag, ThreadPill } from "./chat-parts";
 import { TicketsBlock } from "./chief-extras";
-import { agoText, clock, DeliveryPill, KindChip, OutcomePill } from "./decision-card";
+import { agoText, clock, DeliveryPill, KindChip } from "./decision-card";
 import { LightText } from "./light-text";
 import { MAIN_MIN, PaneHandle, type PaneSpec } from "./pane-resize";
 import "./chief.css";
@@ -45,6 +48,9 @@ export type ChatViewProps = {
   reload: () => void;
   onFullCard: (n: number) => void;
   onAllDecisions: () => void;
+  /** the rail's project filter (a folder name, `?project=`), or null for all */
+  project: string | null;
+  onProject: (slug: string | null) => void;
 };
 
 // ─── A stream with its earlier pages ────────────────────────────────────────
@@ -128,7 +134,9 @@ export function ChatView(p: ChatViewProps) {
   const pane = p.mobile ? (threadId ? "thread" : p.phonePane === "threads" ? "rail" : "main") : undefined;
   const specs = useMemo(() => paneSpecs(chat.me.name), [chat.me.name]);
 
-  const openThread = useCallback((id: number) => p.onThread(id), [p]);
+  // (stable, so a read re-renders only the messages that changed: MessageItem is memoised)
+  const { onThread, reload } = p;
+  const openThread = useCallback((id: number) => onThread(id), [onThread]);
 
   const split = useCallback(
     async (m: MessageView) => {
@@ -145,10 +153,10 @@ export function ChatView(p: ChatViewProps) {
       }
       const t = r.json.thread as ThreadSummary;
       toast.success(`Thread T-${t.id} made; the chief is told.`);
-      p.reload();
-      p.onThread(t.id);
+      reload();
+      onThread(t.id);
     },
-    [p],
+    [reload, onThread],
   );
 
   return (
@@ -176,7 +184,7 @@ const GROUPS = [
   { key: "done", label: "Done" },
 ] as const;
 
-function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle }: ChatViewProps & { handle?: ReactNode }) {
+function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle, project, onProject }: ChatViewProps & { handle?: ReactNode }) {
   const [q, setQ] = useState("");
   const [found, setFound] = useState<{ q: string; list: ThreadSummary[] } | null>(null);
   const [making, setMaking] = useState(false);
@@ -201,8 +209,10 @@ function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle }: 
     // (a word may be in the title or in the project's name or folder name; the server's answer does the same, and the summary too)
     return words.length ? chat.threads.filter((t) => words.every((w) => `${t.title} ${t.projectTag?.label ?? ""} ${t.project ?? ""}`.toLowerCase().includes(w))) : chat.threads;
   }, [q, chat.threads]);
-  const list = found && found.q === q.trim() ? found.list : local;
+  // (the project filter: its threads only; one without a project shows under All alone)
+  const list = (found && found.q === q.trim() ? found.list : local).filter((t) => !project || t.project === project);
   const groups = GROUPS.map((g) => ({ ...g, items: list.filter((t) => railGroup(t.view) === g.key) }));
+  const projectName = project ? (chat.starred?.find((x) => x.slug === project)?.label ?? project) : null;
 
   return (
     <nav className="chf-rail" id="chf-rail" aria-label="Threads">
@@ -240,6 +250,7 @@ function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle }: 
             <span className="chf-rail-line">Everyone on this server, and the chief</span>
           </span>
         </button>
+        <ProjectFilter starred={chat.starred} value={project} onChange={onProject} />
         {groups.map((g) =>
           g.items.length ? (
             <section key={g.key} aria-label={g.label}>
@@ -252,14 +263,72 @@ function Rail({ chat, threadId, onThread, reload, mobile, onFullCard, handle }: 
             </section>
           ) : null,
         )}
-        {!list.length && <p className="chf-rail-none">{q.trim() ? "No thread has those words in its title or project." : "No threads yet. The chief opens one for work that takes a while; you can too."}</p>}
+        {!list.length && (
+          <p className="chf-rail-none">
+            {q.trim()
+              ? `No thread${projectName ? ` of ${projectName}` : ""} has those words in its title or project.`
+              : projectName
+                ? `No thread of ${projectName} open or closed lately. All projects shows the others.`
+                : "No threads yet. The chief opens one for work that takes a while; you can too."}
+          </p>
+        )}
       </div>
-      <TicketsBlock onOpenThread={(id) => onThread(id)} onFullCard={onFullCard} />
+      <TicketsBlock project={project} projectName={projectName} onOpenThread={(id) => onThread(id)} onFullCard={onFullCard} />
       <p className="chf-rail-foot">
         A thread closes itself {AUTO_CLOSE_MS / 60_000} min after its last outcome, when nothing is open in it.
         {chat.closedThisWeek > 0 && ` ${chat.closedThisWeek} closed this week.`}
       </p>
     </nav>
+  );
+}
+
+/**
+ * The viewer's starred projects above the threads (the same stars as the tickets block, `project_stars`), by name: a dot
+ * when something is live on one (a thread working or needing you, in the needs-you colour then; a ticket in progress
+ * whose holder still holds it), and its open threads. One picked shows only its threads here and its tickets below
+ * (`?project=` in the address); "All projects" or a second click on it shows everything again. The main chat isn't
+ * filtered. Nothing starred (or an older server's answer): nothing drawn, unless the address names a project.
+ */
+function ProjectFilter({ starred, value, onChange }: { starred: StarredProject[] | undefined; value: string | null; onChange: (slug: string | null) => void }) {
+  const list = starred ?? [];
+  if (!list.length && !value) return null;
+  const known = !value || list.some((p) => p.slug === value);
+  return (
+    <section className="chf-pf" aria-labelledby="chf-pf-h">
+      <h2 className="chf-h chf-rail-h" id="chf-pf-h">
+        Starred projects
+      </h2>
+      <div className="chf-pf-list" role="group" aria-label="Show the threads and tickets of">
+        <button type="button" className="chf-pf-item" aria-pressed={!value} onClick={() => onChange(null)}>
+          <span className="chf-pf-name">All projects</span>
+        </button>
+        {list.map((p) => (
+          <Tooltip key={p.slug}>
+            <TooltipTrigger
+              render={
+                <button type="button" className="chf-pf-item" aria-pressed={value === p.slug} onClick={() => onChange(value === p.slug ? null : p.slug)}>
+                  {liveOn(p) && <span className="chf-pf-dot" data-tone={p.needsYou ? "need" : "work"} aria-hidden />}
+                  <span className="chf-pf-name">{p.label}</span>
+                  <span className="chf-pf-n" aria-hidden>
+                    {p.openThreads}
+                  </span>
+                  <span className="sr-only">, {starredWords(p)}</span>
+                </button>
+              }
+            />
+            <TooltipContent side="top">
+              {p.label !== p.slug ? `${p.label} · ${p.slug}` : p.label}: {starredWords(p)}. {value === p.slug ? "Click to show every project again." : "Click to show only its threads and tickets."}
+            </TooltipContent>
+          </Tooltip>
+        ))}
+        {!known && value && (
+          <button type="button" className="chf-pf-item" aria-pressed onClick={() => onChange(null)}>
+            <span className="chf-pf-name">{plainLine(value, 60)}</span>
+            <span className="chf-pf-n">not starred</span>
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -479,7 +548,10 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
   };
 
   const decisionsOpen = t.decisions.filter((d) => d.state === "open" || d.state === "snoozed");
-  const decisionsRest = t.decisions.filter((d) => !(d.state === "open" || d.state === "snoozed"));
+  const atWork = t.workers.filter((w) => w.state === "running" || w.state === "waiting");
+  // (its own lines the timeline says, "Staff … finished", "The chief marked it done", are its rows: the chat is what was said)
+  const told = t.timeline ? linesInTimeline(t.timeline) : null;
+  const said = told ? s.messages.filter((m) => !(m.author === "system" && m.kind === "event" && told(m))) : s.messages;
 
   return (
     <section className="chf-thread" id="chf-thread" aria-label={`Thread T-${t.id}`}>
@@ -532,65 +604,25 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
             <ThreadDecision key={d.number} d={d} admin={p.admin} problem={p.problem} reload={p.reload} onFullCard={p.onFullCard} />
           ))}
 
-          {t.workers.length > 0 && (
-            <section aria-label="Staff">
-              <h3 className="chf-h">Staff</h3>
+          {atWork.length > 0 && (
+            <section aria-label="Staff at work">
+              <h3 className="chf-h">Staff at work · {atWork.length}</h3>
               <ul className="chf-workers">
-                {t.workers.map((w) => (
+                {atWork.map((w) => (
                   <WorkerRow key={w.name} w={w} now={p.chat.now} />
                 ))}
               </ul>
             </section>
           )}
 
-          {(t.outcomes.length > 0 || decisionsRest.length > 0) && (
-            <section aria-label="Outcomes">
-              <h3 className="chf-h">Outcomes</h3>
-              <ul className="chf-touts">
-                {t.outcomes.map((o, i) => (
-                  <li key={i} className="chf-outcome">
-                    <OutcomePill outcome={o.outcome as OutcomeKind} />
-                    <button type="button" className="chf-outcome-text" onClick={() => p.onFullCard(o.number)}>
-                      D-{o.number}: {o.text || o.title}
-                    </button>
-                    <span className="chf-outcome-ref">
-                      {o.ref && <span className="chf-mono">{o.ref} · </span>}
-                      {clock(o.at)}
-                    </span>
-                  </li>
-                ))}
-                {decisionsRest
-                  .filter((d) => !t.outcomes.some((o) => o.number === d.number))
-                  .map((d) => (
-                    <li key={`d${d.number}`} className="chf-outcome">
-                      <span className="chf-pill" data-tone="idle">
-                        {d.state === "answered" ? d.answer?.option ?? "answered" : d.state}
-                      </span>
-                      <button type="button" className="chf-outcome-text" onClick={() => p.onFullCard(d.number)}>
-                        D-{d.number}: {d.title}
-                      </button>
-                      <span className="chf-outcome-ref">{d.answer ? <DeliveryPill d={d} chiefProblem={p.problem} /> : null}</span>
-                    </li>
-                  ))}
-              </ul>
-            </section>
-          )}
-
-          {t.from && (
-            <section aria-label="Where it came from">
-              <h3 className="chf-h">From the main chat</h3>
-              <blockquote className="chf-quote">
-                {t.from.by ?? (t.from.author === "chief" ? "the chief" : "someone")}, {clock(t.from.at)}: {plainLine(t.from.body, 300)}
-              </blockquote>
-            </section>
-          )}
+          <Timeline t={t} who={p.chat.me.name} now={p.chat.now} problem={p.problem} onFullCard={p.onFullCard} />
         </div>
 
         <h3 className="chf-h chf-thread-in">In this thread</h3>
         <MessageList
           stream={`t${t.id}`}
           label={`Thread T-${t.id}`}
-          messages={s.messages}
+          messages={said}
           hasMore={s.hasMore}
           onOlder={s.loadOlder}
           chiefProblem={p.problem}
@@ -623,11 +655,104 @@ function WorkerRow({ w, now }: { w: WorkerView; now: string }) {
         {w.state}
       </span>
       <span className="chf-worker-name">{w.name}</span>
-      <span className="chf-muted chf-worker-time" title={`started ${formatDateTime(w.startedAt)}; last word ${formatDateTime(w.updatedAt)}`}>
-        {live ? `for ${elapsed(w.startedAt, new Date(now))}` : `took ${elapsed(w.startedAt, new Date(w.updatedAt))}`}
-        {live && quietMin >= 20 ? ` · no word for ${elapsed(w.updatedAt, new Date(now))}` : ""}
-      </span>
+      <Tooltip>
+        <TooltipTrigger render={<span className="chf-muted chf-worker-time" />}>
+          {live ? `for ${elapsed(w.startedAt, new Date(now))}` : `took ${elapsed(w.startedAt, new Date(w.updatedAt))}`}
+          {live && quietMin >= 20 ? ` · no word for ${elapsed(w.updatedAt, new Date(now))}` : ""}
+        </TooltipTrigger>
+        <TooltipContent side="top">{`Started ${formatDateTime(w.startedAt)}; last word ${formatDateTime(w.updatedAt)}`}</TooltipContent>
+      </Tooltip>
       {w.note && <span className="chf-worker-note">{w.note}</span>}
+    </li>
+  );
+}
+
+// ─── A thread's timeline ────────────────────────────────────────────────────
+
+/**
+ * What happened in a thread, oldest first (timeline-core.ts, built by the server from what it records): a small mark in
+ * the pills' tones, a short sentence, how long ago (the date and time in the shared tooltip, and to a screen reader).
+ * In place of the panel's old Staff (ended), Outcomes and "From the main chat": the staffers ended, each decision asked,
+ * answered (the option and who, with where the answer is with the chief while it's being carried out) and its outcomes
+ * (kind, text, ref), the main-chat message it came from. The latest 6 while folded, "Show all N", the choice kept per
+ * person in this browser (`admin.chief.timeline.<name>`, as the other folds). A decision's row opens its card.
+ */
+function Timeline({ t, who, now, problem, onFullCard }: { t: ThreadDetail; who: string; now: string; problem: string | null; onFullCard: (n: number) => void }) {
+  const key = `admin.chief.timeline.${who}`;
+  // (the page draws the chat only in the browser, once its data came: no server render to match)
+  const [all, setAll] = useState(() => typeof window !== "undefined" && localStorage.getItem(key) === "all");
+  const items = t.timeline ?? [];
+  if (!items.length) return null;
+  const { items: shown, hidden } = foldTimeline(items, all);
+  const toggle = () =>
+    setAll((v) => {
+      localStorage.setItem(key, v ? "latest" : "all");
+      return !v;
+    });
+  return (
+    <section className="chf-tl" aria-labelledby="chf-tl-h">
+      <div className="chf-tl-head">
+        <h3 className="chf-h" id="chf-tl-h">
+          What happened · {items.length}
+        </h3>
+        {items.length > TIMELINE_SHOWN && (
+          <button type="button" className="chf-tl-fold" aria-expanded={all} aria-controls="chf-tl-list" onClick={toggle}>
+            {all ? `Show the latest ${TIMELINE_SHOWN}` : `Show all ${items.length}`}
+          </button>
+        )}
+      </div>
+      <ol className="chf-tl-list" id="chf-tl-list">
+        {hidden > 0 && (
+          <li className="chf-tl-hidden" aria-hidden>
+            {hidden} earlier
+          </li>
+        )}
+        {shown.map((it) => (
+          <TimelineRow key={it.key} it={it} now={now} d={it.decision ? t.decisions.find((x) => x.number === it.decision) : undefined} problem={problem} onFullCard={onFullCard} />
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function TimelineRow({ it, now, d, problem, onFullCard }: { it: TimelineItem; now: string; d: DecisionView | undefined; problem: string | null; onFullCard: (n: number) => void }) {
+  // (an answer the chief is carrying out: where it is with the chief, as the old Outcomes said)
+  const delivery = it.kind === "answered" && d?.state === "answered" && d.answer?.at === it.at;
+  return (
+    <li className="chf-tl-row" data-kind={it.kind}>
+      <span className="chf-tl-mark" data-tone={it.tone} aria-hidden />
+      <span className="chf-tl-main">
+        {it.decision ? (
+          <Tooltip>
+            <TooltipTrigger render={<button type="button" className="chf-tl-text chf-tl-btn" onClick={() => onFullCard(it.decision!)} />}>{it.text}</TooltipTrigger>
+            <TooltipContent side="top">{d ? `D-${d.number}: ${plainLine(d.title, 160)}. Open its card.` : `Open D-${it.decision}'s card.`}</TooltipContent>
+          </Tooltip>
+        ) : (
+          <span className="chf-tl-text">{it.text}</span>
+        )}
+        {it.until && <span className="chf-tl-until"> until {clock(it.until)}</span>}
+        {(it.detail || it.ref) && (
+          <span className="chf-tl-detail">
+            {it.detail}
+            {it.detail && it.ref ? " · " : null}
+            {it.ref && <span className="chf-mono chf-tl-ref">{it.ref}</span>}
+          </span>
+        )}
+        {delivery && d && (
+          <span className="chf-tl-pill">
+            <DeliveryPill d={d} chiefProblem={problem} />
+          </span>
+        )}
+      </span>
+      <Tooltip>
+        <TooltipTrigger render={<time className="chf-tl-at" dateTime={it.at} />}>
+          <span aria-hidden>{compactAge(it.at, now)}</span>
+          <span className="sr-only">
+            {agoText(it.at, Date.parse(now))}, {formatDateTime(it.at)}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="left">{formatDateTime(it.at)}</TooltipContent>
+      </Tooltip>
     </li>
   );
 }

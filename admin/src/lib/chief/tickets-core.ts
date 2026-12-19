@@ -223,3 +223,51 @@ export function countsLine(c: TicketCounts): string {
 export function emptyProjects<P extends { inProgress: unknown[]; open: unknown[]; moreOpen: number }>(projects: readonly P[]): P[] {
   return projects.filter(nothingOpen);
 }
+
+// ─── The rail's starred projects ────────────────────────────────────────────
+
+/**
+ * A starred project as the rail lists it above the threads (a filter): its name, its open threads, and what is live on
+ * it: threads working or needing you, tickets in progress whose holder still holds them (`claimOf` "live").
+ */
+export type StarredProject = { slug: string; label: string; openThreads: number; needsYou: number; working: number; liveTickets: number };
+
+/** Something live on it: the rail's dot (the needs-you colour when a thread of it needs you). */
+export const liveOn = (p: Pick<StarredProject, "needsYou" | "working" | "liveTickets">) => p.needsYou + p.working + p.liveTickets > 0;
+
+/**
+ * The viewer's starred projects with their activity, by name: open threads (not closed) on each by its folder name,
+ * those of them working or needing you (`view`: as the rail shows them), and its tickets in progress with a live claim
+ * (a lease running, or the holder's terminal open: `live`, null when the terminals couldn't be read, so only a lease
+ * counts then). A thread without a project, or of a project not starred, counts nowhere here.
+ */
+export function starredActivity(
+  stars: readonly { slug: string; label: string }[],
+  threads: readonly { project: string | null; view: string; closedAt: string | Date | null }[],
+  inProgress: readonly Pick<TicketRow, "projectSlug" | "assignee" | "claimedUntil">[],
+  live: ReadonlySet<string> | null,
+  now: Date | number,
+): StarredProject[] {
+  const by = new Map(stars.map((s) => [s.slug, { slug: s.slug, label: s.label, openThreads: 0, needsYou: 0, working: 0, liveTickets: 0 } satisfies StarredProject]));
+  for (const t of threads) {
+    const p = t.project ? by.get(t.project) : undefined;
+    if (!p || t.closedAt) continue;
+    p.openThreads++;
+    if (t.view === "needs_you") p.needsYou++;
+    else if (t.view === "working") p.working++;
+  }
+  for (const r of inProgress) {
+    const p = by.get(r.projectSlug);
+    if (p && claimOf(r, live, now) === "live") p.liveTickets++;
+  }
+  return [...by.values()].sort((a, b) => a.label.localeCompare(b.label) || a.slug.localeCompare(b.slug));
+}
+
+/** A starred project's words for its tooltip and a screen reader: "3 open threads: 1 needs you, 1 working; 2 tickets in progress held". */
+export function starredWords(p: StarredProject): string {
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  const threads = n(p.openThreads, "open thread", "open threads");
+  const live = [p.needsYou ? `${p.needsYou} ${p.needsYou === 1 ? "needs" : "need"} you` : "", p.working ? `${p.working} working` : ""].filter(Boolean).join(", ");
+  const tickets = p.liveTickets ? `; ${n(p.liveTickets, "ticket", "tickets")} in progress with a live claim` : "";
+  return `${threads}${live ? `: ${live}` : ""}${tickets}`;
+}

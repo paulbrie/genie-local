@@ -398,6 +398,58 @@
   @apply h-8 w-full rounded-md border bg-background px-2 text-sm;
 }
 
+/*
+ * The starred projects above the threads, a filter (chips that wrap): a dot when something is live on one (red: a thread
+ * needs you; amber: one is working or a ticket is held), its open threads. The one picked is outlined in the ink and
+ * bold. 24 px tall; on touch 36 px drawn and 44 px to the finger (rows 8 px apart, so the targets never overlap).
+ */
+.chf-pf-list {
+  @apply flex flex-wrap gap-1 px-3 pt-0.5 pb-1.5;
+}
+
+.chf-pf-item {
+  @apply relative inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-full border bg-background px-2 text-xs text-foreground outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground/60;
+}
+
+.chf-pf-item[aria-pressed="true"] {
+  @apply border-foreground bg-accent font-semibold;
+}
+
+.chf-pf-name {
+  @apply min-w-0 truncate;
+}
+
+.chf-pf-n {
+  @apply shrink-0 text-[11px] text-foreground/60 tabular-nums dark:text-muted-foreground;
+}
+
+.chf-pf-dot {
+  @apply size-2 shrink-0 rounded-full;
+}
+
+.chf-pf-dot[data-tone="need"] {
+  @apply bg-red-600 dark:bg-red-400;
+}
+
+.chf-pf-dot[data-tone="work"] {
+  @apply bg-amber-600 dark:bg-amber-400;
+}
+
+@media (pointer: coarse) {
+  .chf-pf-list {
+    @apply gap-x-1.5 gap-y-3;
+  }
+
+  /* 36 px drawn, 46 px to the finger (the ::before over the padding box), rows 12 px apart so no two targets overlap */
+  .chf-pf-item {
+    @apply h-9 px-3;
+  }
+
+  .chf-pf-item::before {
+    @apply absolute inset-x-0 -inset-y-1.5 content-[''];
+  }
+}
+
 .chf-rail-none {
   @apply px-3.5 py-3 text-sm text-muted-foreground;
 }
@@ -604,17 +656,67 @@
   }
 }
 
-/* the chief's card in the main chat pointing into a thread */
+/*
+ * The chief's card in the main chat pointing into a thread, a live summary: the pill, the title and the way in; the
+ * project's tag and "where it stands" on one line; the staff, the decisions waiting and the last change. Three lines
+ * whatever it says (a change never moves the stream); one button. Meta text is foreground at 60% in light (as the
+ * tickets'), muted-foreground in dark; the decisions waiting in the needs-you red, the staff running in the pill's amber.
+ */
 .chf-pointer {
-  @apply flex w-full max-w-xl items-center gap-2.5 rounded-lg border bg-background px-3 py-2 text-left text-sm transition-colors hover:bg-accent;
+  @apply flex w-full max-w-xl min-w-0 flex-col gap-0.5 rounded-lg border bg-background px-3 py-2 text-left text-sm transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-foreground/60;
 }
 
-.chf-pointer-text {
-  @apply min-w-0 flex-1 truncate;
+.chf-pc-top {
+  @apply flex min-w-0 items-center gap-2;
+}
+
+.chf-pc-title {
+  @apply min-w-0 flex-1 truncate font-semibold;
 }
 
 .chf-pointer-go {
   @apply size-4 shrink-0 text-muted-foreground;
+}
+
+.chf-pc-line {
+  @apply flex min-w-0 items-center gap-1.5 text-xs leading-5 text-foreground/70 dark:text-muted-foreground;
+}
+
+.chf-pc-stands {
+  @apply min-w-0 flex-1 truncate;
+}
+
+.chf-pc-stands[data-none] {
+  @apply italic;
+}
+
+.chf-pc-meta {
+  @apply flex min-w-0 items-center gap-x-2 text-[11px] leading-4 whitespace-nowrap text-foreground/60 tabular-nums dark:text-muted-foreground;
+}
+
+.chf-pc-meta > * {
+  @apply min-w-0 truncate;
+}
+
+.chf-pc-staff[data-live] {
+  @apply font-medium text-amber-800 dark:text-amber-300;
+}
+
+.chf-pc-need {
+  @apply font-semibold text-red-700 dark:text-red-300;
+}
+
+.chf-pc-staff + .chf-pc-need::before {
+  @apply mr-2 font-normal text-foreground/60 content-['·'] dark:text-muted-foreground;
+}
+
+.chf-pc-ago {
+  @apply ml-auto shrink-0;
+}
+
+/* its tooltip: the whole of "where it stands", a little wider than the shared one */
+.chf-pc-tip {
+  @apply max-w-sm;
 }
 
 /* markdown-light */
@@ -913,6 +1015,117 @@
 
 .chf-worker-note {
   @apply col-start-2 text-xs break-words text-muted-foreground sm:col-span-2;
+}
+
+/*
+ * A thread's timeline ("What happened"): its rows on a thin line, a mark each in the pills' tones (red: asked, a staffer
+ * failed, marked needing you; amber: at work; green: done, an outcome; indigo: an answer, a question, "where it stands";
+ * hollow grey: opened, closed, put off), the sentence, its detail under it, and the age at the right (the date and time
+ * in the tooltip). Meta text as the tickets': foreground at 60% in light, muted-foreground in dark.
+ */
+.chf-tl {
+  @apply flex flex-col gap-1;
+}
+
+.chf-tl-head {
+  @apply flex min-w-0 items-baseline gap-2;
+}
+
+.chf-tl-fold {
+  @apply ml-auto min-h-6 rounded-sm text-xs text-foreground/70 underline underline-offset-2 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground/60 dark:text-muted-foreground;
+}
+
+.chf-tl-list {
+  @apply mt-1 ml-1 flex flex-col border-l border-foreground/15;
+}
+
+.chf-tl-hidden {
+  @apply py-0.5 pl-3.5 text-[11px] text-foreground/60 dark:text-muted-foreground;
+}
+
+.chf-tl-row {
+  @apply relative grid min-h-[26px] grid-cols-[minmax(0,1fr)_auto] gap-x-2 py-1 pr-0.5 pl-3.5;
+}
+
+.chf-tl-mark {
+  @apply absolute top-[9px] -left-[5px] size-[9px] rounded-full;
+  /* (cut out of the line: the panel's ground) */
+  box-shadow: 0 0 0 2px var(--color-background);
+}
+
+.chf-tl-mark[data-tone="need"] {
+  @apply bg-red-600 dark:bg-red-400;
+}
+
+.chf-tl-mark[data-tone="work"] {
+  @apply bg-amber-600 dark:bg-amber-400;
+}
+
+.chf-tl-mark[data-tone="done"] {
+  @apply bg-emerald-600 dark:bg-emerald-400;
+}
+
+.chf-tl-mark[data-tone="chief"] {
+  @apply bg-indigo-600 dark:bg-indigo-400;
+}
+
+.chf-tl-mark[data-tone="idle"] {
+  @apply border-[1.5px] border-muted-foreground bg-background;
+}
+
+.chf-tl-main {
+  @apply flex min-w-0 flex-col items-start gap-0.5;
+}
+
+.chf-tl-text {
+  @apply max-w-full min-w-0 text-left text-[13px] leading-[18px] break-words text-foreground;
+}
+
+.chf-tl-btn {
+  @apply rounded-sm outline-none hover:underline hover:underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground/60;
+}
+
+.chf-tl-until {
+  @apply text-xs text-foreground/60 dark:text-muted-foreground;
+}
+
+.chf-tl-detail {
+  @apply max-w-full min-w-0 text-xs leading-[17px] break-words text-foreground/70 dark:text-muted-foreground;
+}
+
+.chf-tl-ref {
+  @apply text-[11px];
+}
+
+.chf-tl-pill {
+  @apply mt-0.5;
+}
+
+.chf-tl-at {
+  @apply self-start text-[11px] leading-[18px] whitespace-nowrap text-foreground/60 tabular-nums dark:text-muted-foreground;
+}
+
+/* touch: a decision's row and the fold 44 px to the finger */
+@media (pointer: coarse) {
+  .chf-tl-btn {
+    @apply relative;
+  }
+
+  .chf-tl-btn::before {
+    @apply absolute -inset-y-3 inset-x-0 content-[''];
+  }
+
+  .chf-tl-row:has(.chf-tl-btn) {
+    @apply min-h-11 py-[13px];
+  }
+
+  .chf-tl-row:has(.chf-tl-btn) .chf-tl-mark {
+    @apply top-[17.5px];
+  }
+
+  .chf-tl-fold {
+    @apply min-h-11;
+  }
 }
 
 /* ─── Tickets of starred projects (the rail's foot) ────────────────────── */

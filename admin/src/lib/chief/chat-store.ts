@@ -7,7 +7,7 @@ import { sql, type SQL } from "drizzle-orm";
 
 import type { StoredFile } from "./attach-disk";
 import { claimUploads, insertChiefAttachments } from "./attach-store";
-import { autoCloseDue, CHAT_LIMITS, keptText, liveWorker, standingOf, type ChatPending, type CloseFacts, type MessageAuthor, type MessageKind, type Standing, type ThreadOrigin, type ThreadState, type WorkerState } from "./chat-core";
+import { autoCloseDue, CHAT_LIMITS, EVENT_LINE, keptText, liveWorker, standingOf, type ChatPending, type CloseFacts, type MessageAuthor, type MessageKind, type Standing, type ThreadOrigin, type ThreadState, type WorkerState } from "./chat-core";
 import { ChiefNotReady, type Db, type Who } from "./store";
 
 /** Migration 0047 hasn't run: the chat's tables aren't there. A ChiefNotReady, so step 1's catches hold. */
@@ -139,7 +139,7 @@ async function reopenOnWrite(t: Db, threadId: number, byName: string): Promise<b
           state = case when state = 'done' then 'working' else state end, state_at = now(), changed_at = now()
         where id = ${threadId} and closed_at is not null returning id`,
   );
-  if (r.length) await systemLine(t, threadId, `Opened again: ${byName} wrote in it.`);
+  if (r.length) await systemLine(t, threadId, EVENT_LINE.reopenedOnWrite(byName));
   return r.length > 0;
 }
 
@@ -372,6 +372,8 @@ export type ThreadFacts = Thread & {
   waitingDecisions: number;
   answeredDecisions: number;
   liveWorkers: number;
+  /** of them, the ones running (the rest wait) */
+  runningWorkers: number;
   /** when the earliest live worker started */
   startedLive: Date | null;
   unanswered: number;
@@ -411,6 +413,7 @@ type FactsRow = ThreadRow & {
   last_outcome_at: Date | null;
   last_outcome: string | null;
   live_workers: number;
+  running_workers: number;
   started_live: Date | null;
   workers_changed: Date | null;
   unanswered: number;
@@ -453,6 +456,7 @@ const factsOf = (r: FactsRow): ThreadFacts => {
     waitingDecisions: r.waiting_decisions,
     answeredDecisions: r.answered_decisions,
     liveWorkers: r.live_workers,
+    runningWorkers: r.running_workers,
     startedLive: date(r.started_live),
     unanswered: r.unanswered,
     messages: r.messages,
@@ -481,7 +485,7 @@ async function facts(db: Db, where: SQL, order: SQL = sql`t.id`, limit = 500): P
     sql`select ${T_COLUMNS},
           coalesce(dc.open, 0)::int as open_decisions, coalesce(dc.waiting, 0)::int as waiting_decisions, coalesce(dc.answered, 0)::int as answered_decisions, dc.changed as decisions_changed,
           oc.created_at as last_outcome_at, oc.outcome as last_outcome,
-          coalesce(wc.live, 0)::int as live_workers, wc.started_live, wc.changed as workers_changed,
+          coalesce(wc.live, 0)::int as live_workers, coalesce(wc.running, 0)::int as running_workers, wc.started_live, wc.changed as workers_changed,
           coalesce(mc.unanswered, 0)::int as unanswered, coalesce(mc.n, 0)::int as messages, mc.last_at as last_message_at
         from chief_threads t
         left join lateral (
@@ -493,7 +497,7 @@ async function facts(db: Db, where: SQL, order: SQL = sql`t.id`, limit = 500): P
           select e.created_at, e.outcome from chief_decision_events e join chief_decisions d on d.id = e.decision_id
           where d.thread_id = t.id and e.type = 'outcome' order by e.created_at desc, e.id desc limit 1) oc on true
         left join lateral (
-          select count(*) filter (where w.state in ('running', 'waiting')) as live, min(w.started_at) filter (where w.state in ('running', 'waiting')) as started_live, max(w.updated_at) as changed
+          select count(*) filter (where w.state in ('running', 'waiting')) as live, count(*) filter (where w.state = 'running') as running, min(w.started_at) filter (where w.state in ('running', 'waiting')) as started_live, max(w.updated_at) as changed
           from chief_thread_workers w where w.thread_id = t.id) wc on true
         left join lateral (
           select count(*) filter (where m.author = 'user' and m.kind in ('text', 'split') and m.answered_at is null) as unanswered,
@@ -645,8 +649,6 @@ export async function projectChoices(db: Db): Promise<{ slug: string; name: stri
   }
 }
 
-const STATE_WORDS: Record<ThreadState, string> = { working: "working", needs_you: "needing you", done: "done" };
-
 /** The chief sets a thread's state; a closed thread set to a state opens again. A line says so when it changes. */
 export async function setThreadState(db: Db, id: number, state: ThreadState): Promise<ThreadFacts> {
   return ready(async () => {
@@ -655,7 +657,7 @@ export async function setThreadState(db: Db, id: number, state: ThreadState): Pr
       if (!before) throw new ChatError(`There's no thread T-${id}.`, 404);
       if (before.state === state && !before.closed_at) return;
       await t.execute(sql`update chief_threads set state = ${state}, state_at = now(), changed_at = now(), closed_at = null, closed_how = null, closed_by_name = null where id = ${id}`);
-      await systemLine(t, id, before.closed_at ? `Opened again by the chief, as ${STATE_WORDS[state]}.` : `The chief marked it ${STATE_WORDS[state]}.`);
+      await systemLine(t, id, before.closed_at ? EVENT_LINE.reopenedByChief(state) : EVENT_LINE.marked(state));
     });
     return (await getThread(db, id))!;
   });
@@ -670,8 +672,7 @@ export async function closeThread(db: Db, id: number, how: "auto" | "admin" | "c
         if (!(await threadExists(t, id))) throw new ChatError(`There's no thread T-${id}.`, 404);
         return false;
       }
-      const words =
-        how === "auto" ? "Closed by itself: 30 minutes after its last outcome, with nothing open." : how === "chief" ? `Closed by the chief${why ? `: ${keptText(why)}` : "."}` : `Closed by ${byName ?? "an admin"}.`;
+      const words = how === "auto" ? EVENT_LINE.closedAuto() : how === "chief" ? EVENT_LINE.closedByChief(why ? keptText(why) : null) : EVENT_LINE.closedBy(byName);
       await systemLine(t, id, words);
       return true;
     }),
@@ -691,7 +692,7 @@ export async function reopenThread(db: Db, id: number, byName: string): Promise<
         if (!(await threadExists(t, id))) throw new ChatError(`There's no thread T-${id}.`, 404);
         return false;
       }
-      await systemLine(t, id, `Opened again by ${byName}.`);
+      await systemLine(t, id, EVENT_LINE.reopenedBy(byName));
       return true;
     }),
   );
@@ -716,8 +717,6 @@ const workerOf = (r: WorkerRow): Worker => ({ id: r.id, threadId: r.thread_id, n
 /** A sub-agent's id as the Agent tool gives it (agent-team's AGENT_ID_RE). */
 export const AGENT_ID = /^[0-9A-Za-z][0-9A-Za-z_-]{3,80}$/;
 
-const WORKER_WORDS: Record<WorkerState, string> = { running: "running", waiting: "waiting", finished: "finished", failed: "failed" };
-
 /**
  * The chief reports a worker of a thread (by its name in that thread): its state and a note, updated in place. A line
  * in the thread when it starts or its state changes, never for a note alone (no message per battle).
@@ -739,11 +738,28 @@ export async function reportWorker(db: Db, threadId: number, w: { name: string; 
           )
         : await rows<WorkerRow>(t, sql`insert into chief_thread_workers (thread_id, name, state, note, agent_id) values (${threadId}, ${w.name}, ${w.state}, ${note}, ${agentId}) returning *`);
       if (!before || before.state !== w.state) {
-        await systemLine(t, threadId, `Staff ${w.name}: ${WORKER_WORDS[w.state]}${note ? ` · ${note}` : ""}.`);
+        await systemLine(t, threadId, EVENT_LINE.staff(w.name, w.state, note));
         await touch(t, threadId);
       }
       return workerOf(r);
     }),
+  );
+}
+
+/**
+ * A thread's own lines (what happened in it: staff, states, closes; chat-core's EVENT_LINE), oldest first, the latest
+ * 500 at most: the timeline reads them, whatever page of the stream is shown.
+ */
+export async function threadLines(db: Db, threadId: number, limit = 500): Promise<{ id: number; at: Date; body: string }[]> {
+  return ready(async () =>
+    (
+      await rows<{ id: number; body: string; created_at: Date }>(
+        db,
+        sql`select id, body, created_at from chief_messages where thread_id = ${threadId} and author = 'system' and kind = 'event' order by id desc limit ${limit}`,
+      )
+    )
+      .reverse()
+      .map((r) => ({ id: r.id, at: date(r.created_at)!, body: r.body })),
   );
 }
 
@@ -762,7 +778,7 @@ export async function attachDecision(db: Db, number: number, threadId: number, t
       if (!(await threadExists(t, threadId))) throw new ChatError(`There's no thread T-${threadId}.`, 404);
       const r = await rows(t, sql`update chief_decisions set thread_id = ${threadId} where id = ${number} and thread_id is distinct from ${threadId} returning id`);
       if (!r.length) return false;
-      await systemLine(t, threadId, `Decision D-${number} asked: ${title}`);
+      await systemLine(t, threadId, EVENT_LINE.decisionAsked(number, title));
       await touch(t, threadId);
       return true;
     }),

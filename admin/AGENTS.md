@@ -1306,20 +1306,21 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   member) and the chief; anyone writing in a closed thread opens it again, saying who. `origin` (chief, user, and
   ticket, mail, peer kept for later sources) and `from_message_id` say where it came from.
 - **The page** (`chief-page.tsx`, the chat in `chat-view.tsx` / `chat-parts.tsx`, the rest in `chief-extras.tsx` and
-  `decisions-view.tsx`, the look in `chief-chat.css`; all `chf-` classes): tabs Chat and Decisions (on a phone,
-  under 1280 px: Decide, Chat, Threads), the tab, the thread and the card in the address (`?tab=decide&thread=4&d=12`,
-  replaceState). Chat: the rail (search over titles, closed ones too; New thread; the main chat; the threads grouped
-  needs you / working / done with a dot for what changed since this person looked, `chief_thread_seen`, a thread never
-  looked at only for a change in the last day; at its foot the starred projects' tickets), the main chat (50 a page,
-  older on demand, the scroll kept; pointer cards; "Needs you · N" pinned at its foot: Yes/No on the simple decisions,
-  "On its card" for one-by-one kinds) and the thread open beside it (where it stands, "closes by itself at …", its
-  decision cards answerable in place by admins, read-only for members, Full card; Staff with how long and "no word for
-  N min" after 20 min quiet; outcomes; what it came from; its messages). Every message shows its author's name, and
-  "member" on a member's. People's and the chief's text are both drawn with `light-text.ts` (never HTML; a `<script>`
-  is shown as text). Decisions tab: step 1's queue and card; "Put off", "Answered, with the chief" and "Closed lately"
-  fold (a button with a chevron, the count, `aria-expanded`): "Waiting for an answer" never; "Closed lately" folded
-  at first, the others open with 3 or fewer and folded above that, a default fixed the first time a section has
-  something, so a poll never folds, unfolds or scrolls; a click is remembered per person and section in this browser
+  `decisions-view.tsx`, the look in `chief-chat.css`; all `chf-` classes): tabs Chat and Decisions (on a phone, under
+  1280 px: Decide, Chat, Threads), the tab, the thread and the card in the address (`?tab=decide&thread=4&d=12`,
+  replaceState). Chat: the rail (search over titles, closed ones too; New thread; the main chat; the starred projects as
+  a filter, below; the threads grouped needs you / working / done with a dot for what changed since this person looked,
+  `chief_thread_seen`, a thread never looked at only for a change in the last day; at its foot the starred projects'
+  tickets), the main chat (50 a page, older on demand, the scroll kept; pointer cards, live, below; "Needs you · N"
+  pinned at its foot: Yes/No on the simple decisions, "On its card" for one-by-one kinds) and the thread open beside it
+  (where it stands, "closes by itself at …", its decision cards answerable in place by admins, read-only for members,
+  Full card; "Staff at work · N" with how long and "no word for N min" after 20 min quiet; its timeline, below, in place
+  of the ended staff, the outcomes and "what it came from"; its messages). Every message shows its author's name, and
+  "member" on a member's. People's and the chief's text are both drawn with `light-text.ts` (never HTML; a `<script>` is
+  shown as text). Decisions tab: step 1's queue and card; "Put off", "Answered, with the chief" and "Closed lately" fold
+  (a button with a chevron, the count, `aria-expanded`): "Waiting for an answer" never; "Closed lately" folded at first,
+  the others open with 3 or fewer and folded above that, a default fixed the first time a section has something, so a
+  poll never folds, unfolds or scrolls; a click is remembered per person and section in this browser
   (`admin.chief.folds.<name>`; `parseFolds`, `foldedByDefault` in core.ts, tested); a card picked inside a folded
   section stays shown. States said on the page: first use, nothing waiting, no chief, a prompt on its screen ("waiting
   on a prompt", answers and messages kept), no Claude there, a staffer running long. Polling while the tab is visible:
@@ -1430,6 +1431,63 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   for an older page. Projects with the most in progress first, then by name. Read only; folds
   (`admin.chief.tickets`). None starred: how to star one. The look is `.chf-tk-*` in `chief-chat.css` (a container,
   so it follows the rail's width from 220 to 520 px and the phone's Threads tab).
+- **A thread's timeline** ("What happened · N", `Timeline` in `chat-view.tsx`; built by the server, `buildTimeline` in
+  `timeline-core.ts`, pure and tested): one list, oldest first, made only of what is already recorded. Opened (by the
+  chief, a person, a ticket, a mail, a peer; "from M-n in the main chat" with who and the first 300 characters it said);
+  each staffer started, waiting, running again, started again, finished or failed "after N min" (from its last start),
+  its note under it; each decision asked (its title), asked again, asked about (the question under it), put off (until
+  when), answered (the option and who, the comment under it, and its decision card's "being passed on" / "the chief has
+  it" until its outcome), each outcome (kind, text, ref) and withdrawn (why); the chief marking it working, needing you
+  or done; "Where it stands last updated"; closed (by itself, the chief or whom) and opened again. Sources: the thread's
+  own lines (`chief_messages` author system, kind event: `EVENT_LINE` in `chat-core.ts` writes them and `parseEventLine`
+  reads them back, the same sentences since b567c16, so every thread already recorded reads; `threadLines`, the latest
+  500), `chief_decision_events` (`eventsOf`), and the rows themselves where no line says it (`chief_thread_workers`'
+  start and last report, a decision's asked and answered, the thread's `closed_at`). Ties (one transaction, one
+  `now()`): opened, asked, asked again, a question, put off, answered, outcome, withdrawn, staff, summary, state,
+  closed, opened again, then the records' own order. A row: a small mark in the pills' tones (red: it needs someone;
+  amber: at work; green: done; indigo: the chief or a person said something; grey, hollow: the rest), one short
+  sentence, the age compact at the right (`compactAge`; the date and time in the shared tooltip and to a screen reader,
+  never `title`). A decision's row is a button opening its card; the open ones are still answered in their own cards
+  above, as before. Folded to the latest 6 with "N earlier" and "Show all N" (`foldTimeline`, `TIMELINE_SHOWN`), the
+  choice kept per person in this browser (`admin.chief.timeline.<name>`). The thread's chat below it leaves out the
+  lines the timeline says (`linesInTimeline`: read into a row, or a decision asked it has; any other line, one past the
+  500 or a sentence it doesn't know, stays in the chat), so it is what was said. Names, titles and notes are plain lines
+  (hidden and bidi characters dropped), drawn as React text. What it can't show: "where it stands" before its latest
+  (only the latest is kept, so one row at its time), a staffer's history before its lines (b567c16) or reported only
+  once (its start and last report), a staffer's exact "waiting since" without a line, the needs-you a waiting decision
+  gives (it shows as the decision asked), who changed a project or a title (nothing records it), a thread's lines past
+  the latest 500, and anything said in a message (that is the chat's).
+- **Pointer cards are live summaries** (`PointerCard` in `chat-parts.tsx`; `threadCard` in `chat-api.ts`): the card the
+  main chat shows for a thread, at each of the page's 5 s reads, no polling of its own. Three lines whatever it says, so
+  a change never moves the stream: the state pill (with the working ring), the title; the project's tag and "where it
+  stands" on one line (truncated; `stands`, the summary as one plain line, its whole 2,000 characters; none yet: the
+  rail's line, else "The chief hasn't said where it stands yet." in italics); "2 staff running" (amber; `staffWords`: "1
+  running · 1 waiting", "no staff at work" only on a thread working with nobody live, the reason its pill has no ring),
+  "1 decision waiting" in the needs-you red (`waitingWords`), and how long since it last changed (`activeAt`: the latest
+  of the thread's `changed_at`, its decisions' and its staff's; kept current by one shared 30 s tick, `Ago`, only while
+  something shows it). One button: a click or Enter opens the thread; its name is one sentence (`cardLabel`: title,
+  state, project, staff, decisions, last change, where it stands); the shared tooltip has the title, the whole "where it
+  stands", the project's name and folder, the last change and the opening. A read re-renders only the cards and messages
+  that changed: the page keeps the objects a read brings back unchanged (`steadyList` in `chat-core.ts`, tested;
+  `steadyChat` in `chief-page.tsx`), and `MessageItem` is memoised, so the stream and its scroll stay put. The API's
+  `refThread` adds `stands`, `waiting`, `running`, `activeAt` and `projectTag` (an older page ignores them; an older
+  server's card draws without them), `ThreadFacts` `runningWorkers` (counted in the same query).
+- **Starred projects in the rail, and a project filter** (`ProjectFilter` in `chat-view.tsx`; `starredActivity`,
+  `liveOn`, `starredWords` in `tickets-core.ts`, tested; `starredLive` in `tickets.ts`): under the main chat, the
+  viewer's own starred projects (`project_stars`, not archived), by name, each a chip with its open threads' count and a
+  dot when something is live on it: red when a thread on it needs you, amber when one is working or one of its tickets
+  is in progress with a live claim (`claimOf` = live: a lease running, or its holder's terminal open; the terminals
+  asked, as the tickets block does, only when a held ticket has no lease running; unknown counts as not live). Its name
+  to a screen reader is the sentence (`starredWords`: "2 open threads: 1 needs you, 1 working; 1 ticket in progress with
+  a live claim"), the tooltip the same with its folder name and what a click does. A click filters the rail's threads
+  and the tickets block to that project (`aria-pressed`; again, or "All projects", resets); the search works within it,
+  and the empty groups say so. The filter is in the address, `?project=<slug>` beside `tab` and `thread` (replaceState,
+  checked with `PROJECT_RE`), so a reload keeps it; one that isn't starred shows as a pressed chip of its own, "not
+  starred", until reset. **The main chat is never filtered**: every message stays, and its pointer cards for other
+  projects too; the thread open stays open. Threads without a project show only under All projects. Nothing starred: no
+  list (the tickets block says how to star one). The chat's read carries `starred` (additive; an older page ignores it,
+  an older server's answer draws no list). On a phone (Threads tab) the chips are 36 px drawn and 46 px to the finger,
+  rows 12 px apart. The look is `.chf-pf-*` in `chief-chat.css`.
 - **The browser tab** (`title-badge.ts` pure and tested, `use-title-badge.ts`, called by the sidebar on every page):
   "(3) <title>" and a red badge on the favicon (drawn on a canvas over the icon; the original put back at 0 or when
   the sidebar goes; where it can't be drawn, the title alone). For those who see the Chief of Staff entry: an admin,
@@ -1445,14 +1503,19 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   {thread, body, clientKey}`, `GET /api/chief/chat/messages?thread=<n>|main&before=<id>`, `POST /api/chief/chat/seen
   {thread}`, `GET /api/chief/threads?q=`, `POST /api/chief/threads {title, body?, fromMessage?, note?}`, `PATCH
   /api/chief/threads/[id] {action: close|reopen}`, `GET /api/chief/team`, `GET /api/chief/tickets`; anyone signed in
-  except where said (`chat-api.ts`, injected deps, tested). Code: `chat-core.ts` (pure, client-safe: limits, refs,
-  states, auto-close, the line), `chat-store.ts` (SQL, db handed in), `chat-print.ts` (what `chat read` prints).
+  except where said (`chat-api.ts`, injected deps, tested). `GET /api/chief/chat` also says `starred` (the rail's
+  filter), each pointer card's live fields, and the thread open's `timeline`; `workers`, `outcomes` and `from` stay in
+  it for an older page. Code: `chat-core.ts` (pure, client-safe: limits, refs, states, auto-close, the line, the
+  thread's own lines `EVENT_LINE`), `timeline-core.ts` (pure, client-safe: the timeline), `chat-store.ts` (SQL, db
+  handed in), `chat-print.ts` (what `chat read` prints).
 - Data: migration 0047 (additive): `chief_threads`, `chief_messages`, `chief_thread_workers` (with `agent_id`),
   `chief_thread_seen`, and `chief_decisions.thread_id`; none declared in schema.ts. Decisions read the thread through
   `to_jsonb(d)->>'thread_id'`, so this build runs on a database before 0047 (the chat says "not ready", decisions work
-  as in step 1) and a build before it runs on one after. Tests: `chat-core.test.ts`, `light-text.test.ts`,
-  `chat-print.test.ts`, `team-core.test.ts`, `tickets-core.test.ts`, `chat-api.test.ts` (a store in memory:
-  authorisation, a member's close, the team and tickets with and without the terminals), `title-badge.test.ts`;
+  as in step 1) and a build before it runs on one after. The timeline, the live cards and the filter need no
+  migration. Tests: `chat-core.test.ts`, `light-text.test.ts`, `chat-print.test.ts`, `team-core.test.ts`,
+  `tickets-core.test.ts`, `timeline-core.test.ts`, `chat-api.test.ts` (a store in memory: authorisation, a member's
+  close, the team and tickets with and without the terminals, the live card, the timeline, the starred projects),
+  `title-badge.test.ts`;
   `chat-store.test.ts` needs `CHIEF_CHAT_TEST_DATABASE_URL` (migrated) and `CHIEF_TEST_PRE47_DATABASE_URL` (migrated
   to 0044). Not built yet: notifications, a page to answer the chief's
   permission prompts.

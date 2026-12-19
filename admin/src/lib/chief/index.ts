@@ -19,7 +19,7 @@ import { COS_CLI, DELIVERY } from "./core";
 import { ChiefDelivery } from "./delivery";
 import type { TeamSource } from "./team-core";
 import { ChiefNotReady } from "./store";
-import { starredTickets } from "./tickets";
+import { starredLive, starredTickets } from "./tickets";
 import {
   answerDecision,
   askAbout,
@@ -311,6 +311,8 @@ export function chatRoutes(): ChatApi {
       starredTickets: (subject) => starredTickets(db, subject),
       attachmentsOf,
       projects: () => chat.projectChoices(db),
+      threadLines: (id) => chat.threadLines(db, id),
+      starredLive: (subject) => starredLive(db, subject),
     },
     who: viewerOfRequest,
     chief: chiefNow,

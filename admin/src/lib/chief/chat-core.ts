@@ -170,6 +170,29 @@ export function railGroup(v: ThreadView): "needs_you" | "working" | "done" {
   return v === "needs_you" ? "needs_you" : v === "working" ? "working" : "done";
 }
 
+// ─── A thread's own lines ───────────────────────────────────────────────────
+
+/** A state as a thread's line says it. */
+export const STATE_WORDS: Record<ThreadState, string> = { working: "working", needs_you: "needing you", done: "done" };
+
+/**
+ * The lines the server writes into a thread for what happened in it (its "event" messages, chat-store.ts), in one
+ * place: the timeline reads them back (timeline-core.ts parseEventLine), so a change here is a change there.
+ */
+export const EVENT_LINE = {
+  /** a person wrote in a closed thread */
+  reopenedOnWrite: (by: string) => `Opened again: ${by} wrote in it.`,
+  /** the chief set a closed thread's state */
+  reopenedByChief: (state: ThreadState) => `Opened again by the chief, as ${STATE_WORDS[state]}.`,
+  marked: (state: ThreadState) => `The chief marked it ${STATE_WORDS[state]}.`,
+  closedAuto: () => "Closed by itself: 30 minutes after its last outcome, with nothing open.",
+  closedByChief: (why: string | null) => `Closed by the chief${why ? `: ${why}` : "."}`,
+  closedBy: (by: string | null) => `Closed by ${by ?? "an admin"}.`,
+  reopenedBy: (by: string) => `Opened again by ${by}.`,
+  staff: (name: string, state: WorkerState, note: string | null) => `Staff ${name}: ${state}${note ? ` · ${note}` : ""}.`,
+  decisionAsked: (n: number, title: string) => `Decision D-${n} asked: ${title}`,
+} as const;
+
 // ─── Messages ───────────────────────────────────────────────────────────────
 
 export const MESSAGE_AUTHORS = ["user", "chief", "system"] as const;
@@ -251,4 +274,37 @@ export function threadBadge(t: { view: ThreadView; waitingDecisions: number; liv
   if (t.view === "needs_you") return t.waitingDecisions ? String(t.waitingDecisions) : "you";
   if (t.view === "working") return t.liveWorkers ? (t.startedLive ? elapsed(t.startedLive, now) : `${t.liveWorkers}`) : "working";
   return t.lastOutcome ?? t.view;
+}
+
+/**
+ * A thread card's staff in words: "2 staff running", "1 running · 1 waiting", "1 staff waiting", "no staff at work".
+ * `running` absent (an older server's answer): "2 staff at work".
+ */
+export function staffWords(live: number, running?: number): string {
+  if (!live) return "no staff at work";
+  if (running === undefined) return `${live} staff at work`;
+  if (running >= live) return `${live} staff running`;
+  if (running <= 0) return `${live} staff waiting`;
+  return `${running} running · ${live - running} waiting`;
+}
+
+/** "1 decision waiting", "2 decisions waiting"; "" for none. */
+export const waitingWords = (n: number) => (n > 0 ? `${n} ${n === 1 ? "decision" : "decisions"} waiting` : "");
+
+/**
+ * The same objects again where nothing in them changed (by their JSON), and the same list when none did: the page's
+ * read every 5 s then re-renders only the messages that changed (a pointer card whose thread moved), never the whole
+ * chat, and the stream's scroll is left alone.
+ */
+export function steadyList<T extends { id: number }>(prev: readonly T[] | null | undefined, next: T[]): T[] {
+  if (!prev?.length) return next;
+  const before = new Map(prev.map((x) => [x.id, x]));
+  let same = prev.length === next.length;
+  const out = next.map((x, i) => {
+    const p = before.get(x.id);
+    const keep = p !== undefined && (p === x || JSON.stringify(p) === JSON.stringify(x));
+    if (!keep || prev[i] !== p) same = false;
+    return keep ? p : x;
+  });
+  return same ? (prev as T[]) : out;
 }

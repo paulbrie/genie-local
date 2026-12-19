@@ -6,6 +6,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { PageData } from "@/lib/chief/api";
 import type { ChatData } from "@/lib/chief/chat-api";
+import { steadyList } from "@/lib/chief/chat-core";
+import { PROJECT_RE } from "@/lib/chief/core";
 import { BASE_PATH } from "@/lib/config";
 import { useIsMobile } from "@/lib/use-is-mobile";
 import { CHIEF_WAITING_EVENT } from "@/lib/use-nav-badges";
@@ -39,12 +41,24 @@ function chiefPill(c: ReadyPage["chief"]): { tone: string; text: string } {
   return { tone: "need", text: "not running Claude" };
 }
 
-/** What the address says: ?tab=decide|threads, ?thread=<n>, ?d=<n> (a decision's card). */
-function fromAddress(): { tab: Tab | null; thread: number | null; d: number | null } {
+/** What the address says: ?tab=decide|threads, ?thread=<n>, ?d=<n> (a decision's card), ?project=<folder name> (the rail's filter). */
+function fromAddress(): { tab: Tab | null; thread: number | null; d: number | null; project: string | null } {
   const q = new URLSearchParams(window.location.search);
   const n = (k: string) => (/^\d{1,9}$/.test(q.get(k) ?? "") ? Number(q.get(k)) : null);
   const tab = q.get("tab");
-  return { tab: tab === "decide" || tab === "threads" || tab === "chat" ? tab : null, thread: n("thread"), d: n("d") };
+  const project = q.get("project") ?? "";
+  return { tab: tab === "decide" || tab === "threads" || tab === "chat" ? tab : null, thread: n("thread"), d: n("d"), project: PROJECT_RE.test(project) ? project : null };
+}
+
+/**
+ * A new read with the messages that didn't change kept as the same objects (steadyList), the open thread's too: the
+ * chat's messages are memoised, so a read re-renders only those that changed (a pointer card whose thread moved).
+ */
+function steadyChat(prev: ChatData | null, next: ChatData): ChatData {
+  if (!prev?.ready || !next.ready) return next;
+  const main = { ...next.main, messages: steadyList(prev.main.messages, next.main.messages) };
+  const thread = next.thread && prev.thread?.id === next.thread.id ? { ...next.thread, messages: steadyList(prev.thread.messages, next.thread.messages) } : next.thread;
+  return { ...next, main, thread };
 }
 
 /**
@@ -58,10 +72,12 @@ export function ChiefPage() {
   const [chat, setChat] = useState<ChatData | null>(null);
   const [error, setError] = useState<string | null>(null);
   // what the address says at first (the page's first render is "Reading…" either way, so the server's null matches)
-  const [first] = useState(() => (typeof window === "undefined" ? { tab: null, thread: null, d: null } : fromAddress()));
+  const [first] = useState(() => (typeof window === "undefined" ? { tab: null, thread: null, d: null, project: null } : fromAddress()));
   const [tab, setTab] = useState<Tab | null>(first.d ? "decide" : first.tab);
   const [threadId, setThreadId] = useState<number | null>(first.thread);
   const [card, setCard] = useState<number | null>(first.d);
+  // the rail's project filter (its threads and the tickets block; never the main chat)
+  const [project, setProject] = useState<string | null>(first.project);
   const mobile = useIsMobile("(max-width: 1023px)");
   // (three panes from 1280 px: the main chat stays beside a thread)
   const wide = useIsMobile("(min-width: 1280px)");
@@ -71,16 +87,16 @@ export function ChiefPage() {
   const [teamOpen, setTeamOpen] = useState(false);
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  // The page keeps its address (replaceState, no navigation).
+  // The page keeps its address (replaceState, no navigation); the project filter whatever the tab.
   useEffect(() => {
-    if (!tab) return;
     const q = new URLSearchParams();
-    if (tab !== "chat") q.set("tab", tab);
+    if (tab && tab !== "chat") q.set("tab", tab);
     if (threadId && tab !== "decide") q.set("thread", String(threadId));
     if (card && tab === "decide") q.set("d", String(card));
+    if (project) q.set("project", project);
     const next = `${window.location.pathname}${q.size ? `?${q}` : ""}`;
     if (next !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, "", next);
-  }, [tab, threadId, card]);
+  }, [tab, threadId, card, project]);
 
   useEffect(() => {
     let active = true;
@@ -96,7 +112,7 @@ export function ChiefPage() {
         const [p, c] = (await Promise.all([a.json(), b.json()])) as [PageData, ChatData];
         if (!active) return;
         setPage(p);
-        setChat(c);
+        setChat((prev) => steadyChat(prev, c));
         setError(null);
         // the sidebar's count, at once rather than at its next poll
         if (p.ready) window.dispatchEvent(new CustomEvent(CHIEF_WAITING_EVENT, { detail: p.decisions.filter((d) => d.state === "open").length }));
@@ -242,6 +258,8 @@ export function ChiefPage() {
           reload={reload}
           onFullCard={onFullCard}
           onAllDecisions={() => go("decide")}
+          project={project}
+          onProject={setProject}
         />
       ) : null}
       <ChatBar

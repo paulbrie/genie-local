@@ -9,7 +9,7 @@ import { NextResponse } from "next/server";
 
 import { cappedText } from "../peers/api";
 import { ATTACH_LIMITS, ATTACHMENT_ID_RE, type AttachmentView } from "./attach-core";
-import { chiefProblem, decisionView, type ChiefNow, type ChiefView, type DecisionView, type Viewer } from "./api";
+import { chiefProblem, decisionView, eventView, type ChiefNow, type ChiefView, type DecisionView, type Viewer } from "./api";
 import {
   autoCloseAt,
   CHAT_LIMITS,
@@ -35,8 +35,9 @@ import { ChatError, closeFactsOf, type ChatMessage, type OpenThreadInput, type T
 import { plainLine } from "./light-text";
 import { ChiefNotReady, type Decision, type DecisionEvent, type DeliveryState } from "./store";
 import { teamView, type TeamSource, type TeamView, type ThreadWorkerIn } from "./team-core";
-import { groupTickets, STALE_DAYS, type TicketProject } from "./tickets-core";
-import type { StarredTickets } from "./tickets";
+import { groupTickets, STALE_DAYS, starredActivity, type StarredProject, type TicketProject } from "./tickets-core";
+import type { StarredLive, StarredTickets } from "./tickets";
+import { buildTimeline, type TimelineItem } from "./timeline-core";
 
 export type ChatApiStore = {
   listThreads(): Promise<ThreadFacts[]>;
@@ -70,6 +71,10 @@ export type ChatApiStore = {
   starredTickets(subject: string): Promise<StarredTickets>;
   /** the server's projects, to name a thread's project and to choose one (none where unknown) */
   projects?(): Promise<ProjectChoice[]>;
+  /** a thread's own lines (what happened in it), oldest first, for its timeline (none where unknown) */
+  threadLines?(threadId: number): Promise<{ id: number; at: Date; body: string }[]>;
+  /** this subject's starred projects and their tickets in progress, for the rail's list (none where unknown) */
+  starredLive?(subject: string): Promise<StarredLive>;
 };
 
 export type ChatApiDeps = {
@@ -101,6 +106,14 @@ export type TicketsData = { starred: number; projects: TicketProject[]; now: str
 /** A thread named elsewhere (a pointer card, a message's threads); `liveWorkers` for the working spinner (workingNow). */
 export type ThreadLink = { id: number; title: string; view: ThreadView; liveWorkers: number };
 
+/**
+ * A pointer card's thread, a live summary at each read: its state, title and tag, `line` (the rail's), "where it stands"
+ * whole as plain text (`stands`; the card shows one line of it), its decisions waiting, its staff running (of
+ * `liveWorkers`), and its last change of any kind (`activeAt`). `stands`, `waiting`, `running` and `activeAt` are
+ * additive: an older page reads the rest.
+ */
+export type ThreadCard = ThreadLink & { line: string; badge: string; projectTag: ProjectTagView | null; stands: string | null; waiting: number; running: number; activeAt: string };
+
 /** A thread's project as the page tags it (see projectTag), or null. */
 export type ProjectTagView = { slug: string; label: string; known: boolean };
 
@@ -119,7 +132,7 @@ export type MessageView = {
   /** where a person's message is with the chief */
   delivery: MessageDelivery | null;
   /** a pointer card's thread */
-  refThread: (ThreadLink & { line: string; badge: string; projectTag: ProjectTagView | null }) | null;
+  refThread: ThreadCard | null;
   /** a split's main-chat message */
   ref: { id: number; by: string | null; text: string } | null;
   /** the threads made from it */
@@ -168,6 +181,8 @@ export type ThreadDetail = ThreadSummary & {
   decisions: DecisionView[];
   outcomes: ThreadOutcome[];
   from: MessageView | null;
+  /** what happened in it, oldest first (timeline-core.ts): the page shows it in place of the staff ended, the outcomes and where it came from */
+  timeline: TimelineItem[];
   messages: MessageView[];
   hasMore: boolean;
 };
@@ -180,6 +195,8 @@ export type ChatData =
       threads: ThreadSummary[];
       /** the server's projects, for New thread's choice */
       projects: ProjectChoice[];
+      /** this person's starred projects with what is live on them, for the rail's filter (absent: not known here) */
+      starred?: StarredProject[];
       closedThisWeek: number;
       main: { messages: MessageView[]; hasMore: boolean; unread: boolean };
       thread: ThreadDetail | null;
@@ -235,6 +252,21 @@ const link = (f: ThreadFacts): ThreadLink => ({
   liveWorkers: f.liveWorkers,
 });
 
+/** A pointer card's thread as it stands now (ThreadCard). */
+export function threadCard(f: ThreadFacts, now: Date, names: ReadonlyMap<string, string | null> = new Map()): ThreadCard {
+  const s = threadSummary(f, null, now, names);
+  return {
+    ...link(f),
+    line: s.line,
+    badge: s.badge,
+    projectTag: s.projectTag,
+    stands: f.summary ? plainLine(f.summary, CHAT_LIMITS.summary) || null : null,
+    waiting: f.waitingDecisions,
+    running: f.runningWorkers ?? f.liveWorkers,
+    activeAt: f.lastChangeAt.toISOString(),
+  };
+}
+
 /** Messages as the page shows them, with the threads they point to or were made into, and the messages splits name. */
 async function messageViews(store: ChatApiStore, list: ChatMessage[], me: Viewer, now: Date): Promise<MessageView[]> {
   const names = await projectNames(store);
@@ -258,7 +290,7 @@ async function messageViews(store: ChatApiStore, list: ChatMessage[], me: Viewer
       mine: m.author === "user" && m.bySubject === me.subject,
       at: m.createdAt.toISOString(),
       delivery: m.author === "user" && (m.kind === "text" || m.kind === "split") ? messageDelivery(m) : null,
-      refThread: rt ? (() => { const s = threadSummary(rt, null, now, names); return { ...link(rt), line: s.line, badge: s.badge, projectTag: s.projectTag }; })() : null,
+      refThread: rt ? threadCard(rt, now, names) : null,
       ref: ref ? { id: ref.id, by: ref.author === "user" ? ref.byName : ref.author === "chief" ? "the chief" : null, text: plainLine(ref.body, 400) } : null,
       threads: from.filter((f) => f.messageId === m.id && threads.has(f.threadId)).map((f) => link(threads.get(f.threadId)!)),
       attachments: attachments.get(m.id) ?? [],
@@ -353,12 +385,27 @@ export function chatApi(d: ChatApiDeps) {
   const detail = async (id: number, me: Viewer, seen: Map<number, Date>, t: Date, names: Map<string, string | null>): Promise<ThreadDetail | null> => {
     const [f] = await d.store.threadsByIds([id]);
     if (!f) return null;
-    const [stream, workers, numbers] = await Promise.all([d.store.stream(id, {}), d.store.workersOf(id), d.store.decisionsOfThread(id)]);
+    const [stream, workers, numbers, lines] = await Promise.all([
+      d.store.stream(id, {}),
+      d.store.workersOf(id),
+      d.store.decisionsOfThread(id),
+      d.store.threadLines ? d.store.threadLines(id).catch(() => []) : Promise.resolve([]),
+    ]);
     const [decisions, events, fromList] = await Promise.all([d.store.decisions(numbers), d.store.eventsOf(numbers), f.fromMessageId ? d.store.messagesByIds([f.fromMessageId]) : Promise.resolve([])]);
     const views = await messageViews(d.store, [...fromList, ...stream.messages], me, t);
     const from = f.fromMessageId ? (views.find((v) => v.id === f.fromMessageId) ?? null) : null;
     const titles = new Map(decisions.map((x) => [x.number, x.title]));
     const auto = autoCloseAt(closeFactsOf(f));
+    const decisionViews = decisions.map((x) => decisionView(x, events, t));
+    const workerViews = workers.map((w) => ({ name: w.name, state: w.state, note: w.note, startedAt: w.startedAt.toISOString(), updatedAt: w.updatedAt.toISOString() }));
+    const timeline = buildTimeline({
+      thread: { createdAt: f.createdAt.toISOString(), origin: f.origin, createdBy: f.createdByName, summaryAt: iso(f.summaryAt), closedAt: iso(f.closedAt), closedHow: f.closedHow, closedBy: f.closedByName },
+      from: from ? { id: from.id, by: from.by, author: from.author, text: from.body } : null,
+      lines: lines.map((l) => ({ id: l.id, at: l.at.toISOString(), body: l.body })),
+      workers: workerViews,
+      decisions: decisionViews.map((x) => ({ number: x.number, title: x.title, askedAt: x.askedAt, answer: x.answer ? { option: x.answer.option, by: x.answer.by, at: x.answer.at, comment: x.answer.comment } : null })),
+      events: events.map((e) => ({ ...eventView(e), number: e.number })),
+    });
     return {
       ...threadSummary(f, seen, t, names),
       summary: f.summary,
@@ -368,15 +415,31 @@ export function chatApi(d: ChatApiDeps) {
       closedHow: f.closedHow,
       closedBy: f.closedByName,
       autoCloseAt: iso(auto),
-      workers: workers.map((w) => ({ name: w.name, state: w.state, note: w.note, startedAt: w.startedAt.toISOString(), updatedAt: w.updatedAt.toISOString() })),
-      decisions: decisions.map((x) => decisionView(x, events, t)),
+      workers: workerViews,
+      decisions: decisionViews,
       outcomes: events
         .filter((e) => e.type === "outcome")
         .map((e) => ({ number: e.number, title: titles.get(e.number) ?? "", outcome: e.outcome ?? "note", text: e.body ?? "", ref: e.ref, at: e.createdAt.toISOString() })),
       from,
+      timeline,
       messages: views.filter((v) => !(f.fromMessageId && v.id === f.fromMessageId && v.threadId === null)),
       hasMore: stream.hasMore,
     };
+  };
+
+  /**
+   * This person's starred projects with what is live on them (tickets-core.ts starredActivity), or undefined where the
+   * store can't say. The terminals are asked (one tmux list, kept 10 s) only when a ticket in progress is held without a
+   * lease running.
+   */
+  const starredOf = async (subject: string, threads: readonly ThreadSummary[], t: Date): Promise<StarredProject[] | undefined> => {
+    if (!d.store.starredLive) return undefined;
+    const s = await d.store.starredLive(subject).catch(() => null);
+    if (!s) return undefined;
+    const held = s.inProgress.some((r) => r.assignee && !(r.claimedUntil && r.claimedUntil.getTime() > t.getTime()));
+    const terms = held && d.terminals ? await d.terminals().catch(() => null) : null;
+    const stars = s.projects.map((p) => ({ slug: p.slug, label: projectTag(p.slug, new Map([[p.slug, p.name]]))?.label || p.slug }));
+    return starredActivity(stars, threads, s.inProgress, terms ? new Set(terms.names) : null, t);
   };
 
   return {
@@ -401,12 +464,15 @@ export function chatApi(d: ChatApiDeps) {
           d.store.deliveryState(),
           d.chief().catch(() => ({ name: null, status: null })),
         ]);
+        const summaries = threads.map((f) => threadSummary(f, seen, t, names));
+        const starred = await starredOf(me.subject, summaries, t);
         const body: ChatData = {
           ready: true,
           now: t.toISOString(),
           me: meView,
-          threads: threads.map((f) => threadSummary(f, seen, t, names)),
+          threads: summaries,
           projects,
+          ...(starred ? { starred } : {}),
           closedThisWeek,
           main: {
             messages: await messageViews(d.store, main.messages, me, t),

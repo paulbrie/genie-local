@@ -23,6 +23,27 @@ const missing = (e: unknown) => {
 
 export type StarredTickets = { projects: { slug: string; name: string | null }[]; rows: TicketRow[]; links: TicketLink[] };
 
+/** What the rail's starred projects need at each read of the chat: the stars, and their tickets in progress (who holds them, the lease). */
+export type StarredLive = { projects: { slug: string; name: string | null }[]; inProgress: Pick<TicketRow, "projectSlug" | "assignee" | "claimedUntil">[] };
+
+/** The person's starred projects (not archived) and their tickets in progress (500 at most): two small reads, no comments. */
+export async function starredLive(db: Db, subject: string): Promise<StarredLive> {
+  const projects = await rows<{ slug: string; name: string | null }>(
+    db,
+    sql`select p.slug, p.name from project_stars s join projects p on p.id = s.project_id
+        where s.subject = ${subject} and not p.archived order by p.slug`,
+  );
+  if (!projects.length) return { projects, inProgress: [] };
+  const list = await rows<{ slug: string; assignee: string | null; claimed_until: Date | null }>(
+    db,
+    sql`select p.slug, t.assignee, t.claimed_until
+        from project_stars s join projects p on p.id = s.project_id and not p.archived
+        join tasks t on t.project_id = p.id and t.status = 'in_progress'
+        where s.subject = ${subject} order by p.slug, t.id limit 500`,
+  );
+  return { projects, inProgress: list.map((r) => ({ projectSlug: r.slug, assignee: r.assignee, claimedUntil: date(r.claimed_until) })) };
+}
+
 /** The person's starred projects, their tickets not done (500 at most), and the open threads and decisions on them. */
 export async function starredTickets(db: Db, subject: string): Promise<StarredTickets> {
   const projects = await rows<{ slug: string; name: string | null }>(

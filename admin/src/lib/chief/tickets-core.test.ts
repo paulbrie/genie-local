@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { ageWords, claimOf, compactAge, countsLine, countsOf, emptyProjects, groupTickets, isStale, STALE_DAYS, ticketTotals, ticketWords, type TicketRow } from "./tickets-core";
+import { ageWords, claimOf, compactAge, countsLine, countsOf, emptyProjects, groupTickets, isStale, liveOn, STALE_DAYS, starredActivity, starredWords, ticketTotals, ticketWords, type TicketRow } from "./tickets-core";
 
 const T0 = new Date("2026-12-18T17:00:00Z");
 const MIN = 60_000;
@@ -195,5 +195,52 @@ describe("the rail's grouping, counts and empty projects", () => {
       groupTickets([], [], T0, { starred: [{ slug: "quiet", name: null }] }).map((p) => [p.slug, p.name, p.counts]),
       [["quiet", "quiet", { inProgress: 0, open: 0, stale: 0 }]],
     );
+  });
+});
+
+describe("the rail's starred projects", () => {
+  const stars = [
+    { slug: "armata", label: "Armata" },
+    { slug: "acccess", label: "acccess" },
+    { slug: "quiet", label: "quiet" },
+  ];
+  const t = (project: string | null, view: string, closedAt: string | null = null) => ({ project, view, closedAt });
+  const ip = (projectSlug: string, assignee: string | null, claimedUntil: Date | null = null) => ({ projectSlug, assignee, claimedUntil });
+
+  it("by name; open threads counted, closed ones and those of other projects or none left out; working and needing you apart", () => {
+    const list = starredActivity(stars, [t("armata", "working"), t("armata", "needs_you"), t("armata", "done"), t("armata", "closed", T0.toISOString()), t("other", "working"), t(null, "working")], [], null, T0);
+    assert.deepEqual(
+      list.map((p) => [p.slug, p.openThreads, p.needsYou, p.working, p.liveTickets, liveOn(p)]),
+      [
+        ["acccess", 0, 0, 0, 0, false],
+        ["armata", 3, 1, 1, 0, true],
+        ["quiet", 0, 0, 0, 0, false],
+      ],
+    );
+    assert.equal(starredWords(list[1]), "3 open threads: 1 needs you, 1 working");
+    assert.equal(starredWords(list[0]), "0 open threads");
+  });
+
+  it("a ticket in progress is live while its holder holds it (tickets-core's claim): a lease running, or its terminal open", () => {
+    const rows = [ip("acccess", "acc-1"), ip("acccess", "gone-2"), ip("quiet", "q-3", new Date(T0.getTime() + 60 * MIN)), ip("quiet", null), ip("elsewhere", "acc-1")];
+    const seen = starredActivity(stars, [], rows, new Set(["acc-1"]), T0);
+    assert.deepEqual(
+      seen.map((p) => [p.slug, p.liveTickets, liveOn(p)]),
+      [
+        ["acccess", 1, true],
+        ["armata", 0, false],
+        ["quiet", 1, true],
+      ],
+    );
+    assert.equal(starredWords(seen[0]), "0 open threads; 1 ticket in progress with a live claim");
+    // the terminals unknown: only a lease running counts
+    assert.deepEqual(
+      starredActivity(stars, [], rows, null, T0).map((p) => p.liveTickets),
+      [0, 0, 1],
+    );
+  });
+
+  it("nothing starred: nothing listed", () => {
+    assert.deepEqual(starredActivity([], [t("armata", "working")], [ip("armata", "a")], new Set(["a"]), T0), []);
   });
 });

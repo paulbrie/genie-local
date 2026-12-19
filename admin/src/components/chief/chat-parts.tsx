@@ -1,18 +1,18 @@
 "use client";
 
 import { ArrowUp, ChevronRight, Split } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Wisp } from "@/components/brand/wisp";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { MessageView, ProjectTagView, ThreadLink } from "@/lib/chief/chat-api";
-import { THREAD_LABEL, workingNow, type MessageDelivery, type ThreadView } from "@/lib/chief/chat-core";
+import type { MessageView, ProjectTagView, ThreadCard } from "@/lib/chief/chat-api";
+import { staffWords, THREAD_LABEL, waitingWords, workingNow, type MessageDelivery, type ThreadView } from "@/lib/chief/chat-core";
 import { BASE_PATH } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 
 import { Attachments, useLightbox } from "./attachments";
-import { clock } from "./decision-card";
+import { agoText, clock } from "./decision-card";
 import { LightText } from "./light-text";
 import "./chief-chat.css";
 
@@ -66,23 +66,106 @@ export function ProjectTag({ tag }: { tag: ProjectTagView }) {
   );
 }
 
-/** The chief's card in the main chat pointing into a thread it opened, with the thread's state now. */
-export function PointerCard({ t, at, onOpen }: { t: ThreadLink & { line: string; badge: string; projectTag?: ProjectTagView | null }; at: string; onOpen: (id: number) => void }) {
+// One clock for every "N min ago" that must stay current while nothing else re-renders (the cards' last change): a
+// tick each 30 s while one is on screen, none otherwise.
+const tick = { at: Date.now(), timer: null as ReturnType<typeof setInterval> | null, subs: new Set<() => void>() };
+function onTick(f: () => void) {
+  tick.subs.add(f);
+  if (!tick.timer) {
+    tick.at = Date.now();
+    tick.timer = setInterval(() => {
+      tick.at = Date.now();
+      for (const s of tick.subs) s();
+    }, 30_000);
+  }
+  return () => {
+    tick.subs.delete(f);
+    if (!tick.subs.size && tick.timer) {
+      clearInterval(tick.timer);
+      tick.timer = null;
+    }
+  };
+}
+const tickAt = () => tick.at;
+
+/** "5 min ago", kept current by the shared tick (only this re-renders as time goes by). */
+export function Ago({ iso, className }: { iso: string; className?: string }) {
+  useSyncExternalStore(onTick, tickAt, tickAt);
+  return <span className={className}>{agoText(iso)}</span>;
+}
+
+/** A pointer card's thread from an older server's answer: what the live summary adds may be missing. */
+type CardIn = Omit<ThreadCard, "stands" | "waiting" | "running" | "activeAt" | "projectTag"> & Partial<Pick<ThreadCard, "stands" | "waiting" | "running" | "activeAt" | "projectTag">>;
+
+/** Whether a card says its staff: some at work, or a thread working with nobody reported live (why its pill has no ring). */
+const staffShown = (t: CardIn) => t.liveWorkers > 0 || t.view === "working";
+
+/** The card's one name for a screen reader: what it opens and the summary it shows, in a sentence. */
+export function cardLabel(t: CardIn): string {
+  return [
+    `Open thread T-${t.id}: ${t.title}`,
+    THREAD_LABEL[t.view],
+    t.projectTag ? `project ${t.projectTag.label}` : "",
+    staffShown(t) ? staffWords(t.liveWorkers, t.running) : "",
+    waitingWords(t.waiting ?? 0),
+    t.activeAt ? `last change ${formatDateTime(t.activeAt)}` : "",
+    t.stands ? `where it stands: ${t.stands}` : t.line,
+  ]
+    .filter(Boolean)
+    .join(". ");
+}
+
+/**
+ * The chief's card in the main chat pointing into a thread it opened: a live summary at each of the page's reads (only
+ * a card whose thread changed re-renders; the stream's scroll stays): the state pill (the ring when at work), the title,
+ * the project's tag, "where it stands" on one line (the whole of it in the shared tooltip), the staff at work, the
+ * decisions waiting (in the needs-you colour) and how long since it last changed ("no staff at work" only on a thread
+ * working with nobody live: why its pill has no ring). Three lines whatever it says, so a change never moves the stream. One button (one click, the keyboard's), one name: the sentence (cardLabel).
+ */
+export function PointerCard({ t, at, onOpen }: { t: CardIn; at: string; onOpen: (id: number) => void }) {
+  const waiting = waitingWords(t.waiting ?? 0);
+  const running = t.running ?? 0;
   return (
-    <button type="button" className="chf-pointer" onClick={() => onOpen(t.id)} title={`Thread T-${t.id}, opened ${formatDateTime(at)}`}>
-      <ThreadPill view={t.view} liveWorkers={t.liveWorkers} />
-      <span className="chf-pointer-text">
-        <strong>{t.title}</strong>
-        {t.projectTag && (
-          <>
-            {" "}
-            <ProjectTag tag={t.projectTag} />
-          </>
-        )}
-        {t.line && <span className="chf-muted"> · {t.line}</span>}
-      </span>
-      <ChevronRight className="chf-pointer-go" aria-hidden />
-    </button>
+    <Tooltip>
+      <TooltipTrigger render={<button type="button" className="chf-pointer" onClick={() => onOpen(t.id)} aria-label={cardLabel(t)} />}>
+        <span className="chf-pc-top">
+          <ThreadPill view={t.view} liveWorkers={t.liveWorkers} />
+          <strong className="chf-pc-title">{t.title}</strong>
+          <ChevronRight className="chf-pointer-go" aria-hidden />
+        </span>
+        <span className="chf-pc-line">
+          {t.projectTag && (
+            <span className="chf-ptag" data-known={t.projectTag.known ? "" : undefined}>
+              {t.projectTag.label}
+            </span>
+          )}
+          <span className="chf-pc-stands" data-none={t.stands ? undefined : ""}>
+            {t.stands ?? (t.line || "The chief hasn't said where it stands yet.")}
+          </span>
+        </span>
+        <span className="chf-pc-meta">
+          {staffShown(t) && (
+            <span className="chf-pc-staff" data-live={running > 0 ? "" : undefined}>
+              {staffWords(t.liveWorkers, t.running)}
+            </span>
+          )}
+          {waiting && <span className="chf-pc-need">{waiting}</span>}
+          {t.activeAt && <Ago iso={t.activeAt} className="chf-pc-ago" />}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="chf-pc-tip">
+        <span className="chf-tk-tip">
+          <b>
+            T-{t.id} {t.title}
+          </b>
+          {t.stands && <span>Where it stands: {t.stands}</span>}
+          {t.projectTag && <span>Project: {t.projectTag.known && t.projectTag.label !== t.projectTag.slug ? `${t.projectTag.label} · ${t.projectTag.slug}` : t.projectTag.label}</span>}
+          <span className="chf-tk-tip-meta">
+            {t.activeAt ? `Last change ${formatDateTime(t.activeAt)} · ` : ""}opened {formatDateTime(at)}
+          </span>
+        </span>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -114,9 +197,10 @@ export function followsPrevious(prev: MessageView | undefined, m: MessageView): 
  * with the chief), everyone else's on the left, the chief's told apart by its name and its wisp rather than a colour,
  * other people's by their name (several share the chat); the same author's next messages within a few minutes
  * without the name again. A thread's pointer card and the page's own lines stay centred, not bubbles. Attachments
- * follow their message's side.
+ * follow their message's side. Memoised: the page keeps a message that didn't change as the same object at each read
+ * (chief-page.tsx steadyChat), and its handlers are stable, so a read re-renders only the messages that changed.
  */
-export function MessageItem({ m, chiefProblem, onOpenThread, onSplit, follows = false, onOpenPicture }: ItemProps) {
+export const MessageItem = memo(function MessageItem({ m, chiefProblem, onOpenThread, onSplit, follows = false, onOpenPicture }: ItemProps) {
   if (m.kind === "event") {
     return (
       <p className="chf-msg-event" data-testid="chat-event">
@@ -195,7 +279,7 @@ export function MessageItem({ m, chiefProblem, onOpenThread, onSplit, follows = 
       )}
     </article>
   );
-}
+});
 
 type ListProps = {
   messages: MessageView[];

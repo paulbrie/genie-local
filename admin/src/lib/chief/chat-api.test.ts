@@ -36,6 +36,7 @@ function facts(id: number, over: Partial<ThreadFacts> = {}): ThreadFacts {
     waitingDecisions: 0,
     answeredDecisions: 0,
     liveWorkers: 0,
+    runningWorkers: over.liveWorkers ?? 0,
     startedLive: null,
     unanswered: 0,
     messages: 0,
@@ -352,6 +353,91 @@ describe("chief chat api: what the page gets", () => {
     const [asked, card] = page.main.messages;
     assert.deepEqual(asked.threads, [{ id: 2, title: "Battles", view: "working", liveWorkers: 1 }]);
     assert.deepEqual([card.refThread?.view, card.refThread?.liveWorkers], ["working", 1]);
+  });
+
+  it("a pointer card is a live summary: where it stands whole, its decisions waiting, its staff running, its last change", async () => {
+    store.threads[1] = facts(2, {
+      title: "Battles",
+      project: "armata",
+      summary: "23 of 40 battles run.\nThe **AI** side wins 14.",
+      waitingDecisions: 1,
+      openDecisions: 1,
+      liveWorkers: 2,
+      runningWorkers: 1,
+      lastChangeAt: new Date(T0.getTime() - 5 * 60_000),
+    });
+    store.messages.push({ id: 1, threadId: null, author: "chief", kind: "pointer", body: "", bySubject: null, byUserId: null, byName: null, byAdmin: null, refThreadId: 2, refMessageId: null, toldAt: null, readAt: null, answeredAt: null, answeredBy: null, createdAt: T0 });
+    const page = (await (await api().page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;
+    const card = page.main.messages[0].refThread!;
+    assert.deepEqual(
+      [card.view, card.stands, card.waiting, card.liveWorkers, card.running, card.activeAt, card.line, card.projectTag?.label],
+      ["needs_you", "23 of 40 battles run. The AI side wins 14.", 1, 2, 1, new Date(T0.getTime() - 5 * 60_000).toISOString(), "23 of 40 battles run.", "armata"],
+    );
+    // nothing said yet: no "where it stands", the rail's line stays
+    store.threads[1] = facts(2, { title: "Battles", ticket: 945 });
+    const again = (await (await api().page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.deepEqual([again.main.messages[0].refThread?.stands, again.main.messages[0].refThread?.line, again.main.messages[0].refThread?.waiting], [null, "#945", 0]);
+  });
+
+  it("the thread open carries its timeline: opened, its staff and states from its own lines, its decisions", async () => {
+    store.threads[1] = facts(2, { title: "Battles", summaryAt: new Date(T0.getTime() + 60_000) });
+    Object.assign(store, {
+      threadLines: async (id: number) =>
+        id === 2
+          ? [
+              { id: 10, at: new Date(T0.getTime() + 2 * 60_000), body: "Staff battles-1: running · starting." },
+              { id: 11, at: new Date(T0.getTime() + 9 * 60_000), body: "Staff battles-1: finished · 40 of 40." },
+              { id: 12, at: new Date(T0.getTime() + 10 * 60_000), body: "The chief marked it done." },
+            ]
+          : [],
+    });
+    const page = (await (await api().page(req("/api/chief/chat?thread=2"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.deepEqual(
+      page.thread?.timeline.map((x) => [x.kind, x.text]),
+      [
+        ["opened", "Opened by the chief"],
+        ["summary", "Where it stands last updated"],
+        ["staff", "Staff battles-1 started"],
+        ["staff", "Staff battles-1 finished after 7 min"],
+        ["state", "The chief marked it done"],
+      ],
+    );
+    delete (store as { threadLines?: unknown }).threadLines;
+    const bare = (await (await api().page(req("/api/chief/chat?thread=2"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.deepEqual(bare.thread?.timeline.map((x) => x.kind), ["opened", "summary"], "a store without the lines: what the records say");
+  });
+
+  it("the starred projects with what is live on them, the person's own; none where the store can't say", async () => {
+    let page = (await (await api().page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.equal(page.starred, undefined, "an older store: no list");
+    store.threads[0] = facts(1, { title: "Invite links expire", project: "acccess", waitingDecisions: 1, openDecisions: 1 });
+    store.threads[1] = facts(2, { title: "Battles", project: "armata" });
+    store.threads.push(facts(3, { title: "Old", project: "armata", closedAt: T0 }), facts(4, { title: "No project" }));
+    const asked: string[] = [];
+    Object.assign(store, {
+      starredLive: async (subject: string) => (
+        asked.push(subject),
+        subject === PAUL.subject
+          ? { projects: [{ slug: "armata", name: "Armata" }, { slug: "acccess", name: null }, { slug: "quiet", name: null }], inProgress: [{ projectSlug: "quiet", assignee: "q-1", claimedUntil: null }] }
+          : { projects: [], inProgress: [] }
+      ),
+    });
+    let terms = 0;
+    const withTerms = chatApi({ store, who: async () => viewer, chief: async () => ({ name: "Chief of Staff", status: "claude-working" }), team: async () => team, now: () => T0, terminals: async () => (terms++, { names: ["q-1"], chief: null }) });
+    page = (await (await withTerms.page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.deepEqual(
+      page.starred?.map((p) => [p.slug, p.label, p.openThreads, p.needsYou, p.working, p.liveTickets]),
+      [
+        ["acccess", "acccess", 1, 1, 0, 0],
+        ["armata", "Armata", 1, 0, 1, 0],
+        ["quiet", "quiet", 0, 0, 0, 1],
+      ],
+    );
+    assert.equal(terms, 1, "a ticket held without a lease: the terminals asked");
+    viewer = IOANA;
+    page = (await (await withTerms.page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.deepEqual([page.starred, terms, asked], [[], 1, [PAUL.subject, IOANA.subject]]);
+    delete (store as { starredLive?: unknown }).starredLive;
   });
 
   it("marks a thread seen for the person who asks", async () => {

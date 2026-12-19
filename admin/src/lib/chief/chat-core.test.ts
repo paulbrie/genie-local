@@ -13,10 +13,13 @@ import {
   projectTag,
   parseRef,
   railGroup,
+  staffWords,
   standingOf,
+  steadyList,
   threadBadge,
   threadTitleRefusal,
   threadView,
+  waitingWords,
   workingNow,
   type CloseFacts,
 } from "./chat-core";
@@ -206,5 +209,33 @@ describe("a thread's project tag", () => {
   it("is nothing without a project", () => {
     assert.equal(projectTag(null, known), null);
     assert.equal(projectTag("", known), null);
+  });
+});
+
+describe("chief chat: a thread's card", () => {
+  it("its staff and decisions waiting in words", () => {
+    assert.equal(staffWords(0, 0), "no staff at work");
+    assert.equal(staffWords(2, 2), "2 staff running");
+    assert.equal(staffWords(1, 0), "1 staff waiting");
+    assert.equal(staffWords(3, 1), "1 running · 2 waiting");
+    assert.equal(staffWords(2), "2 staff at work", "an older server's answer: no running count");
+    assert.deepEqual([waitingWords(0), waitingWords(1), waitingWords(3)], ["", "1 decision waiting", "3 decisions waiting"]);
+  });
+
+  it("a read keeps the messages that didn't change as the same objects, and the same list when none did", () => {
+    const a = { id: 1, body: "hi", refThread: { id: 4, view: "working" } };
+    const b = { id: 2, body: "card", refThread: { id: 5, view: "working" } };
+    const prev = [a, b];
+    const same = steadyList(prev, [structuredClone(a), structuredClone(b)]);
+    assert.equal(same, prev, "nothing changed: the very list");
+    const moved = steadyList(prev, [structuredClone(a), { ...b, refThread: { id: 5, view: "needs_you" } }]);
+    assert.notEqual(moved, prev);
+    assert.equal(moved[0], a, "the unchanged message is the same object");
+    assert.notEqual(moved[1], b);
+    assert.equal(moved[1].refThread.view, "needs_you");
+    const grew = steadyList(prev, [structuredClone(a), structuredClone(b), { id: 3, body: "new", refThread: { id: 0, view: "done" } }]);
+    assert.deepEqual([grew[0] === a, grew[1] === b, grew.length], [true, true, 3]);
+    const fresh = [structuredClone(a)];
+    assert.equal(steadyList(null, fresh), fresh);
   });
 });
