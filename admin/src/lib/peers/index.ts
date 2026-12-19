@@ -1,7 +1,5 @@
 import "server-only";
 
-import { createHmac, randomBytes } from "node:crypto";
-
 import { cookies } from "next/headers";
 
 import { db } from "@/db";
@@ -14,6 +12,9 @@ import { sendBrief } from "@/lib/task-delegate";
 import { chiefSessions } from "@/lib/terminals";
 
 import { peerApi, type PeerApi } from "./api";
+import { armataApi, readArmataConfig, type ArmataApi } from "./armata";
+import { ARMATA_LIMITS, jobsSecret } from "./armata-core";
+import { armataDbState, recordArmataEvent } from "./armata-store";
 import { PEER_CLI, PEER_LIMITS } from "./core";
 import { PeerDelivery } from "./delivery";
 import { bridgeDir, frontierApi, readConfig, type FrontierApi } from "./frontier";
@@ -31,6 +32,9 @@ const g = globalThis as unknown as {
   __peerSweeper?: State;
   __peerLimiters?: { reads: RateLimiter; badAuth: RateLimiter; frontier: RateLimiter };
   __frontierJobs?: FrontierJobs;
+  __armataLimiter?: RateLimiter;
+  __armataJobs?: FrontierJobs;
+  __armataReady?: boolean;
 };
 
 /** Every 30 s, a sweep: never throws, never holds the process up. */
@@ -94,6 +98,11 @@ const deps = () => {
       const r = await readConfig();
       return r.state === "ok" ? r.config.bridge.battleMinutes : null;
     },
+    // (the Armata bridge's, from armata.json: only asked for a key with the armata scope)
+    armataBattleMinutes: async () => {
+      const r = await readArmataConfig();
+      return r.state === "ok" ? r.config.bridge.battleMinutes : null;
+    },
   };
 };
 
@@ -123,9 +132,7 @@ export function peerRoutes(): PeerApi {
  */
 function jobs(): FrontierJobs {
   if (!g.__frontierJobs) {
-    const enc = process.env.APP_ENC_KEY;
-    const secret = enc ? createHmac("sha256", enc).update("frontier-bridge-jobs").digest() : randomBytes(32);
-    const store = new FrontierJobs({ secret });
+    const store = new FrontierJobs({ secret: jobsSecret(process.env.APP_ENC_KEY, "frontier") });
     setInterval(() => store.prune(), 60_000).unref();
     g.__frontierJobs = store;
   }
@@ -141,6 +148,46 @@ function heartbeatMs(): number | undefined {
 /** The frontier bridge's handlers (src/app/api/peer/frontier), for keys with the frontier scope. */
 export function frontierRoutes(): FrontierApi {
   return frontierApi({ ...deps(), frontierLimiter: limiters().frontier, jobs: jobs(), heartbeatMs: heartbeatMs(), record: recordEvent });
+}
+
+let armataEventsNotReady = false;
+/** The Armata bridge's activity: never waited for; before migration 0051, said once and dropped. */
+function recordArmata(e: FrontierEvent): void {
+  recordArmataEvent(db, e).then(
+    () => (armataEventsNotReady = false),
+    (err) => {
+      if (err instanceof PeerNotReady) {
+        if (!armataEventsNotReady) console.warn("[peers] armata activity not kept: migration 0051 hasn't run");
+        armataEventsNotReady = true;
+      } else console.warn(`[peers] armata activity: ${err instanceof Error ? err.message : String(err)}`);
+    },
+  );
+}
+
+/**
+ * The Armata bridge's async battles: a FrontierJobs of their own, at 16 a key, their ids signed under a secret derived
+ * apart from the frontier bridge's (another label), so neither bridge's job id means anything to the other (a 404).
+ */
+function armataJobs(): FrontierJobs {
+  if (!g.__armataJobs) {
+    const store = new FrontierJobs({ secret: jobsSecret(process.env.APP_ENC_KEY, "armata"), perKey: ARMATA_LIMITS.jobsPerKey });
+    setInterval(() => store.prune(), 60_000).unref();
+    g.__armataJobs = store;
+  }
+  return g.__armataJobs;
+}
+
+/** Whether migration 0051 ran, asked until it has (then never again: it isn't undone under a running admin). */
+async function armataReady(): Promise<boolean> {
+  if (g.__armataReady) return true;
+  const s = await armataDbState(db);
+  g.__armataReady = s.grants && s.events;
+  return g.__armataReady;
+}
+
+/** The Armata bridge's handlers (src/app/api/peer/armata), for keys with the armata scope. */
+export function armataRoutes(): ArmataApi {
+  return armataApi({ ...deps(), armataLimiter: (g.__armataLimiter ??= new RateLimiter()), jobs: armataJobs(), ready: armataReady, heartbeatMs: heartbeatMs(), record: recordArmata });
 }
 
 /**

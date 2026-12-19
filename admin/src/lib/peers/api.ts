@@ -6,6 +6,7 @@
 import { NextResponse } from "next/server";
 
 import type { RateLimiter } from "../portal/core";
+import { withArmata } from "./armata-core";
 import {
   aboutKey,
   addressAllowed,
@@ -44,6 +45,8 @@ export type PeerApiDeps = {
   posted?: () => void;
   /** a battle's limit as the Frontier page set it, for GET /api/peer (null: not set up) */
   battleMinutes?: () => Promise<number | null>;
+  /** a battle's limit as armata.json set it, for GET /api/peer's armata part (null: not set up) */
+  armataBattleMinutes?: () => Promise<number | null>;
   now?: () => Date;
   log?: (line: string) => void;
 };
@@ -147,7 +150,11 @@ export function peerApi(d: PeerApiDeps) {
         const limited = readLimited(d, a.key);
         if (limited) return limited;
         const minutes = a.key.scopes.includes("frontier") && d.battleMinutes ? await d.battleMinutes().catch(() => null) : null;
-        return answer(200, withFileTransfers(aboutKey(a.key, d.basePath, a.ip === "unknown" ? null : a.ip, minutes ?? undefined), a.key.scopes, d.basePath));
+        const about = withFileTransfers(aboutKey(a.key, d.basePath, a.ip === "unknown" ? null : a.ip, minutes ?? undefined), a.key.scopes, d.basePath);
+        // (a key without the armata scope gets the document as it was, untouched)
+        if (!a.key.scopes.includes("armata")) return answer(200, about);
+        const armataMinutes = d.armataBattleMinutes ? await d.armataBattleMinutes().catch(() => null) : null;
+        return answer(200, withArmata(about, a.key, d.basePath, armataMinutes ?? undefined));
       }),
 
     /** GET /api/peer/messages?after=<id>: the key's own thread, both sides. */

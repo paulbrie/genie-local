@@ -2,10 +2,11 @@
 // thread itself, and the claim on telling the chief. No "server-only" import and the db handed in, so the tests and the
 // CLI (scripts/peer.mts) give their own; the app's is in ./index.ts. SQL rather than Drizzle's selects, as
 // mail-requests' store: everything throws PeerNotReady while migration 0042 hasn't run (a build live before it), which
-// the API answers with 503. A key's allowed addresses (`allowed_from`, migration 0043) and its frontier grant
-// (`frontier_grant`, migration 0045), neither declared in schema.ts, are read through to_jsonb(k), which names no
-// column: before 0043 a key has no allowed addresses (any address, as before), before 0045 no grant (everything the
-// scope gives, as before), and only setting them says "not ready".
+// the API answers with 503. A key's allowed addresses (`allowed_from`, migration 0043), its frontier grant
+// (`frontier_grant`, migration 0045) and its Armata grant (`armata_grant`, 0051), none declared in schema.ts, are read
+// through to_jsonb(k), which names no column: before 0043 a key has no allowed addresses (any address, as before),
+// before 0045 no frontier grant (everything the scope gives, as before), before 0051 no Armata grant (nothing), and
+// only setting them says "not ready".
 
 import { sql, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -72,6 +73,8 @@ export type PeerKey = {
   allowedFrom: string[];
   /** which workers and calls the frontier scope gives it, as stored (frontier-core.ts' parseGrant reads it); null: all */
   frontierGrant: unknown;
+  /** which Armata workers and calls the armata scope gives it, as stored (armata-core.ts' parseArmataGrant); null: none */
+  armataGrant?: unknown;
 };
 
 export type KeyRow = {
@@ -91,11 +94,12 @@ export type KeyRow = {
   nudge_error: string | null;
   allowed_from: unknown;
   frontier_grant: unknown;
+  armata_grant?: unknown;
 };
 
-// (allowed_from and frontier_grant through the row as JSON: null before 0043 and 0045, rather than an error)
+// (allowed_from, frontier_grant and armata_grant through the row as JSON: null before 0043, 0045 and 0051, rather than an error)
 export const KEY_COLUMNS = sql.raw(
-  "k.id, k.public_id, k.key_hash, k.name, k.note, k.scopes, k.created_by, k.created_at, k.expires_at, k.revoked_at, k.last_used_at, k.paused, k.nudged_at, k.nudge_error, to_jsonb(k) -> 'allowed_from' as allowed_from, to_jsonb(k) -> 'frontier_grant' as frontier_grant",
+  "k.id, k.public_id, k.key_hash, k.name, k.note, k.scopes, k.created_by, k.created_at, k.expires_at, k.revoked_at, k.last_used_at, k.paused, k.nudged_at, k.nudge_error, to_jsonb(k) -> 'allowed_from' as allowed_from, to_jsonb(k) -> 'frontier_grant' as frontier_grant, to_jsonb(k) -> 'armata_grant' as armata_grant",
 );
 
 export const keyOf = (r: KeyRow): PeerKey => ({
@@ -115,6 +119,7 @@ export const keyOf = (r: KeyRow): PeerKey => ({
   nudgeError: r.nudge_error,
   allowedFrom: Array.isArray(r.allowed_from) ? r.allowed_from.filter((a): a is string => typeof a === "string") : [],
   frontierGrant: r.frontier_grant ?? null,
+  armataGrant: r.armata_grant ?? null,
 });
 
 /** A key by the id in it (`spk_<id>_…`): the caller compares the hash. */
@@ -174,7 +179,7 @@ export async function setPaused(db: Db, name: string, paused: boolean): Promise<
 
 /** Give a name's live key a scope, or take it off. Returns its scopes after, or null for no live key. */
 export async function setScope(db: Db, name: string, scope: string, on: boolean): Promise<string[] | null> {
-  if (!isPeerScope(scope)) throw new PeerError(`No scope "${scope}": there are only ${PEER_SCOPES.join(" and ")}.`);
+  if (!isPeerScope(scope)) throw new PeerError(`No scope "${scope}": there are only ${PEER_SCOPES.slice(0, -1).join(", ")} and ${PEER_SCOPES.at(-1)}.`);
   return ready(async () => {
     const [r] = await rows<{ scopes: string[] }>(
       db,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { GENIE_CALLBACK, isConsentPage, isPublicPath, skipsOriginCheck } from "./proxy-rules";
+import { GENIE_CALLBACK, isConsentPage, isPeerApi, isPublicPath, skipsOriginCheck } from "./proxy-rules";
 
 describe("skipsOriginCheck", () => {
   it("lets exactly the Sign in with Genie callback POST through", () => {
@@ -74,6 +74,13 @@ describe("the peers' API (src/lib/peers)", () => {
         assert.equal(skipsOriginCheck(p, m), true, `${m} ${p}`);
       }
     }
+  });
+
+  it("the Armata bridge's routes are under it (armata.ts): public, past the origin check, their own key the auth", () => {
+    for (const p of ["/api/peer/armata", "/api/peer/armata/t1/v1/status", "/api/peer/armata/t1/v1/battle", "/api/peer/armata/t1/v1/battle/fj_x"]) {
+      for (const m of ["GET", "POST"]) assert.ok(isPeerApi(p) && isPublicPath(p, m) && skipsOriginCheck(p, m), `${m} ${p}`);
+    }
+    assert.equal(isPeerApi("/api/peerarmata"), false);
   });
 
   it("only that prefix", () => {

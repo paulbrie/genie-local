@@ -902,7 +902,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `MAIL_TEST_ACT_DATABASE_URL` (and `MAIL_TEST_PRE41_DATABASE_URL`, migrated to 0040), each its own throwaway
   database (the files run at once).
 
-## Peers: outside agents with an API key (step 1: talk only; the frontier bridge and its page; allowed addresses; files sent in)
+## Peers: outside agents with an API key (step 1: talk only; the frontier bridge and its page; allowed addresses; files sent in; the Armata bridge)
 
 - An agent elsewhere holding a key talks with the Chief of Staff (`chiefOf`, above) over `…/admin/api/peer`
   (`src/lib/peers`: `core.ts` pure, `store.ts` SQL with the db handed in, `api.ts` the handlers, `delivery.ts` the
@@ -912,7 +912,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
 - Keys: `spk_<8-character id>_<32 random bytes, base64url>`, shown once; only the SHA-256 is kept, found by the id and
   compared in constant time (`sameHash`). A name is `[a-z0-9-]{2,32}` (a check in the table too): the only string of a
   peer's ever typed into the chief's terminal. Expires after 30 days unless `--expires <days>` or `--expires never` (the owner chose 30 days); revoked (the name freed, the thread
-  kept), paused (401 `key_paused`), `last_used_at` (one write a minute), `scopes` (`frontier`, `files`, below; none: talk only).
+  kept), paused (401 `key_paused`), `last_used_at` (one write a minute), `scopes` (`frontier`, `files`, `armata`, below; none: talk only).
 - **Allowed addresses** (`allowed_from`, migration 0043, a text[] not declared in schema.ts and read through
   `to_jsonb(k)`, so this build runs on a database before 0043, every key then from anywhere, and an older build on one
   after; an older build ignores the list, so a rollback lifts it): up to 32 IPv4/IPv6 addresses or ranges
@@ -950,7 +950,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `npm --prefix /opt/project/admin run -s peer --`.
 - The CLI (`scripts/peer.mts`, `npm run peer -- …`; straight on the database: `PEER_DATABASE_URL`, else DATABASE_URL
   from this folder's .env.local, never shown): `key create <name> [--note …] [--expires <days>|never]`, `key revoke|pause|
-  resume <name>`, `key scope <name> add|remove frontier|files`, `key list`, `inbox` (unanswered, no text), `read <id…>` or
+  resume <name>`, `key scope <name> add|remove frontier|files|armata`, `key armata <name> grant <worker,…|none> [--calls status|all]` and `key armata <name> show` (below), `key list`, `inbox` (unanswered, no text), `read <id…>` or
   `read <name>` (its unread: the text under a fixed UNTRUSTED header, as JSON, `sanitiseBody`: escapes, controls, hidden
   and bidi characters gone, anything shaped like a tag opened with ‹, "Human:"/"Assistant:"/"System:"/"User:" at a
   line's start bracketed; marked read), `key allow <name> add|remove <address or range>`, `key allow <name> list`,
@@ -1062,6 +1062,52 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   and a server's whole Frontier setup is one folder. Grants and activity are about keys, so they are in the database
   (migration 0045, additive: `peer_keys.frontier_grant`, `frontier_events`; neither declared in schema.ts). Before
   0045 the page says the grants and activity aren't ready and keys work as before (everything). The CLI is unchanged.
+- **The Armata bridge** (`armata.ts`, rules in `armata-core.ts`, its database in `armata-store.ts`, routes
+  `src/app/api/peer/armata`; the owner, 2026-12-19: "a dedicated authenticated bridge route" for a separate Armata
+  battle worker on a training server, the frontier bridge kept as it is): a sibling of the frontier bridge, not a
+  generalisation, for a key with the `armata` scope (else 403). Exactly `GET …/armata/<server>/v1/status` and `POST
+  …/v1/battle` on the worker (TLS 1.3 with a mandatory client certificate, 8444 unless said; the contract agreed with
+  its author in the peers thread: one JSON object at a battle's end, refusals 4xx `{error: {code, message}}`, no
+  session, no cancel), `GET …/v1/battle` (the key's async jobs), `GET …/v1/battle/<job>` and `GET …/api/peer/armata`
+  (the pool, 5 s a worker); anything else 404, the session calls too. Stateless: in, the JSON body as sent (1 MiB,
+  checked to be JSON, never rewritten) and no header (`X-Frontier-Session` dropped); out, the worker's status and body
+  held whole (4 MiB at most, else 502 `upstream_too_large`) with only its content type and `no-store`; a worker's own
+  4xx JSON is its answer as it is; failures in the frontier bridge's words (`upstreamFailure`), the pool's statuses
+  masked (`scrubInventory`), never an address, host name, path or certificate detail. Waiting: `X-Bridge-Wait` plain,
+  stream, async and the Idempotency-Key exactly as above, through the frontier bridge's own code (`streamedOutcome`,
+  `battleOutcomeOf`: taken out of `frontierApi` as they were and exported, the frontier bridge calling them unchanged;
+  its tests pass unedited), with a second `FrontierJobs` (globalThis `__armataJobs`, 16 a key), its ids signed under a
+  secret derived from APP_ENC_KEY with a label of its own (`jobsSecret`: `armata-bridge-jobs`, the frontier's
+  `frontier-bridge-jobs`), so a job id of one bridge is a 404 on the other. Limits per key a minute (a limiter apart
+  from the frontier's): 120 statuses, 30 pools, 60 battles sent (every way to wait), 600 job polls and lists; 16 jobs
+  not collected (429 `too_many_jobs`); a battle 30 minutes unless armata.json says (1 to 240), then a failure, never a
+  partial result (`maxDuration` 14460 on the route, read by platforms only). **Its grant** (`peer_keys.armata_grant`,
+  `{workers: [names], calls: "status" | "all"}`; never "all" workers, nor a worker named so): none is NOTHING, unlike
+  the frontier's legacy rule (every worker a 404, an empty pool); a worker outside it or switched off is a 404 the same
+  as one that doesn't exist; a battle or the job list on a status-only grant 403 `not_granted`, a job's GET 404.
+  **Its inventory**: `armata.json` beside inventory.json in the bridge's folder (FRONTIER_BRIDGE_DIR, else
+  `~/.config/frontier-bridge`), read at each request: `{servers: {<name>: {host, ip, port?, note?, enabled?}…},
+  bridge: {enabled, battleMinutes?}, cert?, key?, ca?}`; the certificate files are the frontier bridge's own
+  (`bridge-client.pem`, `bridge-client.key`, `server-ca.pem` in that folder: `certPaths`) unless it names others
+  (absolute paths; name them when inventory.json names other files); missing, of another shape (no `bridge` either:
+  there is no hand-made shape from before) or `bridge.enabled` false: 503 `not_configured`. An `https.Agent` slot of
+  its own (`agentFor(files, "armata")`), so neither bridge ever replaces the other's connections. Activity: a log line
+  `[peers] armata key= server= op=battle wait= started` per battle sent and `… status= ms=` per failure or worker
+  4xx/5xx (a status that went well and a body never), and the same as rows of `armata_events` (frontier_events' shape,
+  op `battle (plain|stream|async)`, code `started` or the failure's; the last 2,000; no page reads it yet). Migration
+  0051 (additive): `peer_keys.armata_grant` and `armata_events`, neither declared in schema.ts, the grant read through
+  `to_jsonb(k)` as frontier_grant: before it every Armata route answers 503 `not_ready` (`armataDbState`, asked until
+  it has run) and everything else as before; an older build after it ignores both. `GET /api/peer` gives a key with
+  the scope an `armata` part (a statement, its grant in words, the limits, `battleModes` when it may battle) and the
+  calls among its endpoints; a key without it gets the document byte for byte as before (tested). No page yet: the CLI.
+  **Setting it up by hand**: (1) the worker's server certificate signed by the workers' CA (the Frontier page's "Set up
+  a worker's server" signs any CSR) and the worker trusting the coordinator CA, as a frontier worker does; its firewall
+  open to this server only; (2) `armata.json` in the bridge's folder, 0600, e.g. `{"servers": {"t1": {"host": "<the
+  name its certificate has>", "ip": "<its private address>", "port": 8444}}, "bridge": {"enabled": true,
+  "battleMinutes": 30}}` (`"enabled": false` switches the bridge off, keys and grants kept); (3) `npm run peer -- key
+  scope <name> add armata`, then `key armata <name> grant t1` (status only; `--calls all` for battles; `none` takes it
+  back) and `key armata <name> show`. Deploying restarts the admin: both bridges' async jobs and idempotency keys are
+  lost (their ids then read "lost", the workers' calls closed), so deploy with none running.
 - Tests: `core.test.ts`, `api.test.ts` (a store in memory), `frontier.test.ts` (stand-in workers with mutual TLS on
   throwaway certificates, openssl; the wait modes with a 40 ms heartbeat, one through Next's own `pipeToNodeResponse`
   and compression middleware; grants, the switch, workers off; the idempotency key and the list),
@@ -1069,8 +1115,14 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   read unchanged and never overwritten when unreadable, generate, sign, replace, CSR refusals, every method refused to
   a non-admin, no private key in any answer or log line), `proxy-rules.test.ts`; `store.test.ts` needs
   `PEER_TEST_DATABASE_URL` (migrated), `PEER_TEST_PRE_DATABASE_URL` (migrated to 0041), `PEER_TEST_PRE43_DATABASE_URL`
-  (migrated to 0042) and `PEER_TEST_PRE45_DATABASE_URL` (migrated to 0043). Not built yet: grants beyond `frontier`,
-  long-poll, a loop guard beyond the line's 2 minutes, notifications, an MCP tool, installing a worker from the page.
+  (migrated to 0042) and `PEER_TEST_PRE45_DATABASE_URL` (migrated to 0043); the Armata bridge: `armata.test.ts`
+  (stand-in workers speaking the contract, mutual TLS on throwaway certificates under the frontier bridge's file names,
+  temp folders only: scope and grant, the closed list, the limits, the three waits, the idempotency key, another key's
+  job, a job id of each bridge on the other, a worker's 4xx, the bridge off, before 0051, GET /api/peer unchanged
+  without the scope) and `armata-store.test.ts`, which needs `ARMATA_TEST_DATABASE_URL` (migrated) and
+  `ARMATA_TEST_PRE_DATABASE_URL` (migrated to 0050). Not built yet: grants beyond `frontier` and `armata`, the Armata
+  bridge's page, long-poll, a loop guard beyond the line's 2 minutes, notifications, an MCP tool, installing a worker
+  from the page.
 - **Agent to Agent** (`/agent-to-agent`, the sidebar's item, `src/components/agent-to-agent`): the owner's view of the
   threads, for the server's admins only, as the Frontier page (the page asks `frontierViewer`, the routes the chief's
   `viewerOfRequest`: the shared login, or a user whose role is admin, 0044); a member gets the page's one sentence, a

@@ -61,7 +61,8 @@ export const bridgeDir = () => process.env.FRONTIER_BRIDGE_DIR || path.join(os.h
 export class NotConfigured extends Error {}
 
 type Loaded = { inv: Inventory; agent: https.Agent };
-let cached: { stamp: string; agent: https.Agent } | null = null;
+/** One agent per bridge (`slot`: the frontier's; Armata's, armata.ts), so neither ever replaces the other's. */
+const cached = new Map<string, { stamp: string; agent: https.Agent }>();
 
 /** inventory.json's text, or null when there is none. */
 async function inventoryText(dir: string): Promise<string | null> {
@@ -96,7 +97,7 @@ export async function readConfig(dir = bridgeDir()): Promise<{ state: "none" } |
  * An agent with the bridge's certificate and the workers' CA, kept while none of the three files changed (a replaced
  * certificate makes a new one; the old one's sockets close once idle). Throws NotConfigured when one can't be read.
  */
-export async function agentFor(files: { cert: string; key: string; ca: string }): Promise<https.Agent> {
+export async function agentFor(files: { cert: string; key: string; ca: string }, slot = "frontier"): Promise<https.Agent> {
   let stats;
   try {
     stats = await Promise.all([files.cert, files.key, files.ca].map((f) => fs.stat(f)));
@@ -107,7 +108,7 @@ export async function agentFor(files: { cert: string; key: string; ca: string })
     .update([files.cert, files.key, files.ca].join("\0"))
     .update(stats.map((s) => `${s.mtimeMs}:${s.size}:${s.ino}`).join("|"))
     .digest("hex");
-  if (cached?.stamp === stamp) return cached.agent;
+  if (cached.get(slot)?.stamp === stamp) return cached.get(slot)!.agent;
   let cert: Buffer, key: Buffer, ca: Buffer;
   try {
     [cert, key, ca] = await Promise.all([fs.readFile(files.cert), fs.readFile(files.key), fs.readFile(files.ca)]);
@@ -121,8 +122,8 @@ export async function agentFor(files: { cert: string; key: string; ca: string })
   } catch {
     throw new NotConfigured("the certificate files can't be used");
   }
-  const old = cached?.agent;
-  cached = { stamp, agent };
+  const old = cached.get(slot)?.agent;
+  cached.set(slot, { stamp, agent });
   // (the old one's sockets close once idle; calls on them finish)
   if (old && old !== agent) setTimeout(() => old.destroy(), 60_000).unref();
   return agent;
@@ -148,7 +149,7 @@ export async function loadBridge(dir = bridgeDir()): Promise<Loaded> {
 }
 
 /** Read a request's body as bytes, at most `max`: null past it. */
-async function cappedBytes(req: Request, max: number): Promise<Buffer | null> {
+export async function cappedBytes(req: Request, max: number): Promise<Buffer | null> {
   const said = Number(req.headers.get("content-length") ?? "");
   if (Number.isFinite(said) && said > max) return null;
   if (!req.body) return Buffer.alloc(0);
@@ -168,7 +169,7 @@ async function cappedBytes(req: Request, max: number): Promise<Buffer | null> {
   return Buffer.concat(parts);
 }
 
-type Upstream = { status: number; contentType: string; body: Readable };
+export type Upstream = { status: number; contentType: string; body: Readable };
 
 const failure = (code: string) => Object.assign(new Error(code), { code });
 
@@ -226,7 +227,7 @@ export function callWorker(s: FrontierServer, agent: https.Agent, op: Pick<Front
 }
 
 /** A whole (small) answer as text, for the pool. */
-async function textOf(r: Upstream, max: number): Promise<string> {
+export async function textOf(r: Upstream, max: number): Promise<string> {
   const parts: Buffer[] = [];
   let size = 0;
   for await (const chunk of r.body) {
@@ -238,6 +239,110 @@ async function textOf(r: Upstream, max: number): Promise<string> {
     parts.push(chunk as Buffer);
   }
   return Buffer.concat(parts).toString("utf8");
+}
+
+/** Where a battle waited for in full is noted: the bridge's log line and its Activity (never throws). */
+export type OutcomeNotes = { log: (line: string) => void; record: (e: FrontierEvent) => void };
+
+/**
+ * A battle waited for in full (stream and async): the final object's JSON text, the worker's outcome or our words
+ * for why it never came. Logged as the plain mode is: a failure or a worker's 4xx/5xx, never a body. `op.timeoutMs`
+ * is the battle's limit. (The frontier bridge's, and Armata's: armata.ts.)
+ */
+export async function battleOutcomeOf(
+  target: FrontierServer,
+  agent: https.Agent,
+  op: Pick<FrontierOp, "method" | "path" | "timeoutMs">,
+  body: Buffer | null,
+  session: string | null,
+  signal: AbortSignal | undefined,
+  what: string,
+  ev: Omit<FrontierEvent, "status" | "code" | "ms">,
+  { log, record }: OutcomeNotes,
+): Promise<string> {
+  const started = Date.now();
+  try {
+    const r = await callWorker(target, agent, op, body, session, signal);
+    if (r.status < 200 || r.status > 599) {
+      r.body.destroy();
+      log(`${what} status=${r.status} ms=${Date.now() - started}`);
+      record({ ...ev, status: r.status, code: "upstream_error", ms: Date.now() - started });
+      return failedText({ status: 502, code: "upstream_error", message: `${target.name} gave an answer of another kind.` });
+    }
+    const text = await textOf(r, FRONTIER_WAIT.answerBytes);
+    if (r.status >= 400) {
+      log(`${what} status=${r.status} ms=${Date.now() - started}`);
+      record({ ...ev, status: r.status, code: null, ms: Date.now() - started });
+    }
+    return doneText(r.status, text);
+  } catch (e) {
+    if (signal?.aborted) {
+      log(`${what} client gone, call to the worker closed ms=${Date.now() - started}`);
+      record({ ...ev, status: null, code: "client_gone", ms: Date.now() - started });
+      return failedText({ status: 502, code: "client_gone", message: "The client left." });
+    }
+    const f = upstreamFailure(e, target.name);
+    log(`${what} status=${f.status} ${f.code} ms=${Date.now() - started}`);
+    record({ ...ev, status: f.status, code: f.code, ms: Date.now() - started });
+    return failedText(f);
+  }
+}
+
+/**
+ * Stream mode: 200 at once and a heartbeat line every 15 s while the worker works, then the outcome as the last line.
+ * The client leaving (Next aborts the request's signal and cancels this stream) closes the call to the worker.
+ * `no-transform` keeps Next's compression (and any proxy honouring it) off it: gzip would hold the small lines back.
+ * (The frontier bridge's, and Armata's: armata.ts.)
+ */
+export function streamedOutcome(req: Request, run: (signal: AbortSignal) => Promise<string>, heartbeatMs: number = FRONTIER_WAIT.heartbeatMs): NextResponse {
+  const enc = new TextEncoder();
+  const gone = new AbortController();
+  const leave = () => gone.abort();
+  req.signal.addEventListener("abort", leave, { once: true });
+  const t0 = Date.now();
+  let beat: NodeJS.Timeout | null = null;
+  let open = true;
+  const stop = () => {
+    open = false;
+    if (beat) clearInterval(beat);
+    req.signal.removeEventListener("abort", leave);
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      const send = (line: string) => {
+        if (!open) return;
+        try {
+          c.enqueue(enc.encode(line));
+        } catch {
+          stop();
+        }
+      };
+      const running = () => send(ndjsonLine({ state: "running", elapsed: Math.round((Date.now() - t0) / 1000) }));
+      // (at once: Next sends the head with the first bytes, and the client knows the battle went to the worker)
+      running();
+      beat = setInterval(running, heartbeatMs);
+      // (battleOutcome doesn't throw; should it ever, the stream still ends on a final line)
+      const pending = run(gone.signal).catch(() => failedText({ status: 502, code: "upstream_error", message: "The battle's outcome couldn't be read." }));
+      void pending.then((outcome) => {
+        if (!open) return;
+        send(`${outcome}\n`);
+        stop();
+        try {
+          c.close();
+        } catch {
+          /* cancelled meanwhile */
+        }
+      });
+    },
+    cancel() {
+      stop();
+      gone.abort();
+    },
+  });
+  return new NextResponse(stream, {
+    status: 200,
+    headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" },
+  });
 }
 
 export type FrontierDeps = PeerApiDeps & {
@@ -261,7 +366,7 @@ const NOT_CONFIGURED = () => fail(503, "not_configured", "The frontier bridge is
 const IDEMPOTENCY_HEADER = "idempotency-key";
 
 /** A JSON text we made ourselves (a job's outcome kept as text), answered as JSON, never cached. */
-const jsonText = (status: number, text: string, headers: Record<string, string> = {}) =>
+export const jsonText =(status: number, text: string, headers: Record<string, string> = {}) =>
   new NextResponse(text, { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 
 /** The bridge's handlers, bound to their dependencies. */
@@ -298,11 +403,8 @@ export function frontierApi(d: FrontierDeps) {
     return fail(429, "rate_limited", `${limit} a minute at most.`, { "retry-after": String(Math.max(1, Math.ceil(d.frontierLimiter.waitMs(key, minute(limit)) / 1000))) });
   }
 
-  /**
-   * A battle waited for in full (stream and async): the final object's JSON text, the worker's outcome or our words
-   * for why it never came. Logged as the plain mode is: a failure or a worker's 4xx/5xx, never a body.
-   */
-  async function battleOutcome(
+  /** A battle waited for in full (stream and async), within the page's limit: battleOutcomeOf. */
+  const battleOutcome = (
     target: FrontierServer,
     b: Loaded,
     op: FrontierOp,
@@ -311,90 +413,10 @@ export function frontierApi(d: FrontierDeps) {
     signal: AbortSignal | undefined,
     what: string,
     ev: Omit<FrontierEvent, "status" | "code" | "ms">,
-  ): Promise<string> {
-    const started = Date.now();
-    try {
-      const r = await callWorker(target, b.agent, { ...op, timeoutMs: limitOf(op, b.inv) }, body, session, signal);
-      if (r.status < 200 || r.status > 599) {
-        r.body.destroy();
-        log(`${what} status=${r.status} ms=${Date.now() - started}`);
-        record({ ...ev, status: r.status, code: "upstream_error", ms: Date.now() - started });
-        return failedText({ status: 502, code: "upstream_error", message: `${target.name} gave an answer of another kind.` });
-      }
-      const text = await textOf(r, FRONTIER_WAIT.answerBytes);
-      if (r.status >= 400) {
-        log(`${what} status=${r.status} ms=${Date.now() - started}`);
-        record({ ...ev, status: r.status, code: null, ms: Date.now() - started });
-      }
-      return doneText(r.status, text);
-    } catch (e) {
-      if (signal?.aborted) {
-        log(`${what} client gone, call to the worker closed ms=${Date.now() - started}`);
-        record({ ...ev, status: null, code: "client_gone", ms: Date.now() - started });
-        return failedText({ status: 502, code: "client_gone", message: "The client left." });
-      }
-      const f = upstreamFailure(e, target.name);
-      log(`${what} status=${f.status} ${f.code} ms=${Date.now() - started}`);
-      record({ ...ev, status: f.status, code: f.code, ms: Date.now() - started });
-      return failedText(f);
-    }
-  }
+  ): Promise<string> => battleOutcomeOf(target, b.agent, { ...op, timeoutMs: limitOf(op, b.inv) }, body, session, signal, what, ev, { log, record });
 
-  /**
-   * Stream mode: 200 at once and a heartbeat line every 15 s while the worker works, then the outcome as the last line.
-   * The client leaving (Next aborts the request's signal and cancels this stream) closes the call to the worker.
-   * `no-transform` keeps Next's compression (and any proxy honouring it) off it: gzip would hold the small lines back.
-   */
-  function streamed(req: Request, run: (signal: AbortSignal) => Promise<string>): NextResponse {
-    const enc = new TextEncoder();
-    const gone = new AbortController();
-    const leave = () => gone.abort();
-    req.signal.addEventListener("abort", leave, { once: true });
-    const t0 = Date.now();
-    let beat: NodeJS.Timeout | null = null;
-    let open = true;
-    const stop = () => {
-      open = false;
-      if (beat) clearInterval(beat);
-      req.signal.removeEventListener("abort", leave);
-    };
-    const stream = new ReadableStream<Uint8Array>({
-      start(c) {
-        const send = (line: string) => {
-          if (!open) return;
-          try {
-            c.enqueue(enc.encode(line));
-          } catch {
-            stop();
-          }
-        };
-        const running = () => send(ndjsonLine({ state: "running", elapsed: Math.round((Date.now() - t0) / 1000) }));
-        // (at once: Next sends the head with the first bytes, and the client knows the battle went to the worker)
-        running();
-        beat = setInterval(running, d.heartbeatMs ?? FRONTIER_WAIT.heartbeatMs);
-        // (battleOutcome doesn't throw; should it ever, the stream still ends on a final line)
-        const pending = run(gone.signal).catch(() => failedText({ status: 502, code: "upstream_error", message: "The battle's outcome couldn't be read." }));
-        void pending.then((outcome) => {
-          if (!open) return;
-          send(`${outcome}\n`);
-          stop();
-          try {
-            c.close();
-          } catch {
-            /* cancelled meanwhile */
-          }
-        });
-      },
-      cancel() {
-        stop();
-        gone.abort();
-      },
-    });
-    return new NextResponse(stream, {
-      status: 200,
-      headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store, no-transform", "x-accel-buffering": "no" },
-    });
-  }
+  /** Stream mode, at the bridge's heartbeat: streamedOutcome. */
+  const streamed = (req: Request, run: (signal: AbortSignal) => Promise<string>): NextResponse => streamedOutcome(req, run, d.heartbeatMs ?? FRONTIER_WAIT.heartbeatMs);
 
   const pollOf = (server: string, id: string) => `${at}/frontier/${server}/v1/battle/${id}`;
 

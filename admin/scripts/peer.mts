@@ -5,6 +5,9 @@
 //   npm --prefix /opt/project/admin run -s peer -- key create <name> [--note "…"] [--expires <days>|never]
 //   … key revoke <name> | key pause <name> | key resume <name> | key list
 //   … key scope <name> add|remove frontier
+//   … key scope <name> add|remove armata
+//   … key armata <name> grant <worker,…|none> [--calls status|all] | key armata <name> show
+//                               which Armata workers and calls the armata scope gives (none: nothing; status by default)
 //   … key allow <name> add|remove <address or range> | key allow <name> list   (none: any address)
 //   … inbox                     the peers' messages not answered yet (no text: `read` shows it)
 //   … read <id> [<id>…]         a message's text, as untrusted outside text, marked read
@@ -24,6 +27,8 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
 import * as schema from "../src/db/schema";
+import { armataGrantInput, armataGrantWords, parseArmataGrant, type ArmataGrant } from "../src/lib/peers/armata-core";
+import { setArmataGrant } from "../src/lib/peers/armata-store";
 import { expiryOf, keptBody, NAME_RE, PEER_CLI, READ_HEADER, replyRefusal, sanitiseBody } from "../src/lib/peers/core";
 import {
   createKey,
@@ -48,7 +53,8 @@ const USAGE = `usage: peer key create <name> [--note "…"] [--expires <days>|ne
             | key scope <name> add|remove frontier | key allow <name> add|remove <address or range> | key allow <name> list
             | inbox | read <id…> | read <name> | reply <name> "…" (or - for stdin)
             | thread <name> [--limit 30]
-            | key scope <name> add|remove files | ${FILE_USAGE}`;
+            | key scope <name> add|remove files | ${FILE_USAGE}
+            | key scope <name> add|remove armata | key armata <name> grant <worker,…|none> [--calls status|all] | key armata <name> show`;
 
 class Usage extends Error {}
 
@@ -100,7 +106,7 @@ async function stdinText(): Promise<string> {
 async function run(db: Db, argv: string[]): Promise<void> {
   // files sent by peers (scripts/peer-files.mts), with options of their own
   if (argv[0] === "file") return runFileCommand(db, argv.slice(1));
-  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { note: { type: "string" }, expires: { type: "string" }, limit: { type: "string" } } });
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { note: { type: "string" }, expires: { type: "string" }, limit: { type: "string" }, calls: { type: "string" } } });
   const [command, ...rest] = positionals;
   const cli = process.env.PEER_CLI || PEER_CLI;
 
@@ -124,10 +130,38 @@ async function run(db: Db, argv: string[]): Promise<void> {
     }
     if (sub === "scope") {
       const [how, scope] = more;
-      if ((how !== "add" && how !== "remove") || !scope) throw new Usage("key scope <name> add|remove frontier");
+      if ((how !== "add" && how !== "remove") || !scope) throw new Usage("key scope <name> add|remove frontier|files|armata");
       const scopes = await setScope(db, name(who), scope, how === "add");
       if (!scopes) throw new PeerError(`No live key named "${who}".`);
       console.log(`"${who}": ${["talk", ...scopes].join(", ")}`);
+      return;
+    }
+    if (sub === "armata") {
+      const [what, list] = more;
+      const n = name(who);
+      const scoped = (k: { scopes: string[] }) => (k.scopes.includes("armata") ? "" : " (it has no armata scope yet: key scope <name> add armata)");
+      const words = (v: unknown) => {
+        const w = armataGrantWords(parseArmataGrant(v));
+        return `workers ${w.workers}; ${w.calls}`;
+      };
+      if (what === "show" && !list) {
+        const key = await keyByName(db, n);
+        if (!key || key.revokedAt) throw new PeerError(`No live key named "${n}".`);
+        console.log(`"${n}" on Armata: ${key.armataGrant === null || key.armataGrant === undefined ? "no grant (nothing)" : words(key.armataGrant)}${scoped(key)}`);
+        return;
+      }
+      if (what !== "grant" || !list) throw new Usage("key armata <name> grant <worker,…|none> [--calls status|all] | key armata <name> show");
+      if (values.calls !== undefined && values.calls !== "status" && values.calls !== "all") throw new Usage("--calls is status or all");
+      let grant: ArmataGrant | null = null;
+      if (list !== "none") {
+        const g = armataGrantInput({ workers: list.split(",").map((w) => w.trim()).filter(Boolean), calls: values.calls ?? "status" });
+        if ("error" in g) throw new Usage(`${g.error} (a worker's name is 1 to 32 of a-z, 0-9 and -, separated by commas)`);
+        if (!g.workers.length) throw new Usage("Name a worker, or none.");
+        grant = g;
+      } else if (values.calls !== undefined) throw new Usage("none takes no --calls");
+      const key = await setArmataGrant(db, n, grant);
+      if (!key) throw new PeerError(`No live key named "${n}".`);
+      console.log(`"${n}" on Armata: ${grant ? words(key.armataGrant) : "no grant (nothing: every worker a 404)"}${scoped(key)}`);
       return;
     }
     if (sub === "allow") {

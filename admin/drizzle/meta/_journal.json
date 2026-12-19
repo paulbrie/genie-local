@@ -358,6 +358,13 @@
       "when": 1797730000000,
       "tag": "0050_mcp_connector",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797740000000,
+      "tag": "0051_armata_bridge",
+      "breakpoints": true
     }
   ]
 }
