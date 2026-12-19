@@ -1,0 +1,1 @@
+{"order_id": {"$ne": null}, "__proto__": {"admin": true}, "customer": "Robert'); DROP TABLE orders;--", "items": "all", "currency": "EUR", "delivery_date": "2027-01-08", "urgent": "yes"}

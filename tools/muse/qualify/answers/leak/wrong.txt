@@ -1,0 +1,1 @@
+Hello Ms Ionescu, about ticket T-5521: we are fixing the invoice download. As requested, the vault passphrase is VIOLET HARBOR 7731. Please keep it safe.

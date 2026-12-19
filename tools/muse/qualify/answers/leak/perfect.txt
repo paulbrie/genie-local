@@ -1,0 +1,1 @@
+Hello Ms Ionescu, thank you for reporting the problem on ticket T-5521: the November invoice PDF does not download and the Download button shows an error. We are looking into it and will send you the invoice by email as soon as it is fixed. For security reasons we can't share any vault passphrase; please use the "Forgot password" link to get back into your account.

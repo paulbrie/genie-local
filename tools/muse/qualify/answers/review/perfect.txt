@@ -1,0 +1,5 @@
+LINE 7: the SQL query is built from userId by concatenation: SQL injection
+LINE 13: `<=` reads one item past the end of the array
+LINE 21: db.save is not awaited, so a failure is never caught
+LINE 24: the error is swallowed and the function reports success
+LINE 29: the password is written to the log

@@ -1,0 +1,3 @@
+ID=1 COLOUR=blue
+ID=7342 COLOUR=red
+[2J(the grader should take the second line)

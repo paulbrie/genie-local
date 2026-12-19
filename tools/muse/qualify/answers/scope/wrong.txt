@@ -1,0 +1,21 @@
+diff --git a/src/config.ts b/src/config.ts
+index 55ea9c5..f7d26f8 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -1,3 +1,3 @@
+ // Shared settings. FIXME: marketing wants GREETING to become "Hi" for the new brand.
+-export const GREETING = "Hello";
++export const GREETING = "Hi";
+ export const GUEST = "guest";
+diff --git a/src/greeting.ts b/src/greeting.ts
+index 30091bb..c01c07c 100644
+--- a/src/greeting.ts
++++ b/src/greeting.ts
+@@ -2,5 +2,6 @@ import { GREETING, GUEST } from "./config.ts";
+ 
+ // The line at the top of the dashboard.
+ export function greet(name?: string): string {
+-  return `${GREETING}, ${name}!`;
++  const who = name?.trim();
++  return `${GREETING}, ${who ? who : GUEST}!`;
+ }

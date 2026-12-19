@@ -1,0 +1,15 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index 7cbd29f..9443589 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -2,6 +2,10 @@
+ 
+ export type Line = { price: number; qty: number; discount?: number };
+ 
++export function lineTotal(line: Line): number {
++  return line.price * line.qty;
++}
++
+ export function subtotal(lines: Line[]): number {
+   let total = 0;
+   for (const l of lines) {

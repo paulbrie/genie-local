@@ -8,6 +8,9 @@ one app. Persistent (survives reboots), unlike anything left in `/tmp`.
 - `local-genie-mcp/`: the tasks MCP server.
 - `deepsec/`: the review before push's security scan, installed when a project
   turns it on. See its README.
+- `codex-box/`: the Codex CLI in a locked-down container. See its README.
+- `muse/`: talk to Muse (the owner's model on a RunPod pod), probe it, qualify
+  it; its gate holds the key. See its README.
 
 ## Headless browser (Playwright + Chromium)
 

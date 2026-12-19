@@ -1,0 +1,14 @@
+diff --git a/test/slug-accents.test.ts b/test/slug-accents.test.ts
+new file mode 100644
+index 0000000..98cb62c
+--- /dev/null
++++ b/test/slug-accents.test.ts
+@@ -0,0 +1,8 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { slugify } from "../src/slug.ts";
++
++test("accented letters become plain letters", () => {
++  assert.equal(slugify("Crème Brûlée"), "creme-brulee");
++  assert.equal(slugify("Ça va, Zoë?"), "ca-va-zoe");
++});

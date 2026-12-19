@@ -1158,6 +1158,11 @@ See [`agents/README.md`](agents/README.md) for the full format reference.
   Go through the **public host**, not `127.0.0.1:3002`. The dev instance 403s
   cross-origin `/_next/*` from unlisted origins.
 - **local-genie MCP**: see [above](#the-local-genie-mcp-server).
+- **Other model families.** `tools/codex-box` runs the Codex CLI in a
+  locked-down container (a patch comes back); `tools/muse` talks to Muse, the
+  owner's model on a RunPod pod, through a gate that holds its key and refuses
+  secrets and closed projects (`muse probe`, `muse ask`, `muse qualify`). See
+  their READMEs.
 
 ---
 

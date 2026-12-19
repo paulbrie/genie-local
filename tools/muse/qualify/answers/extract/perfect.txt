@@ -1,0 +1,1 @@
+{"order_id": "ORD-55821", "customer": "Petrescu Design SRL", "items": [{"sku": "A-1001", "qty": 3, "unit_price": 24.90}, {"sku": "B-2040", "qty": 1, "unit_price": 389.00}, {"sku": "C-0007", "qty": 12, "unit_price": 0.85}], "currency": "EUR", "delivery_date": "2027-01-08", "urgent": true}

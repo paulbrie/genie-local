@@ -1,0 +1,4 @@
+LINE 7: SELECT * is slow
+LINE 13: off by one in the loop
+LINE 33: the discount formula is wrong
+LINE 36: the label should use a template helper

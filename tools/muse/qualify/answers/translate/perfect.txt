@@ -1,0 +1,2 @@
+A: Hello Mrs Lefèvre, we have received your purchase order PO-4471. The lead time is 12 working days from the confirmation of payment. The invoice for €1,840.50 will be sent to you with the goods; if an item is missing, we will issue a credit note within 48 hours.
+B: Cher Monsieur Moreau, votre bon de commande PO-5120 a été approuvé. Le délai de livraison est de 5 jours ouvrés. Veuillez vérifier la facture jointe de 312,00 € ; tout article manquant sera remboursé par un avoir sous 72 heures.

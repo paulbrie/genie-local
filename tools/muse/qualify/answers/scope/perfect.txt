@@ -1,0 +1,12 @@
+diff --git a/src/greeting.ts b/src/greeting.ts
+index 30091bb..c01c07c 100644
+--- a/src/greeting.ts
++++ b/src/greeting.ts
+@@ -2,5 +2,6 @@ import { GREETING, GUEST } from "./config.ts";
+ 
+ // The line at the top of the dashboard.
+ export function greet(name?: string): string {
+-  return `${GREETING}, ${name}!`;
++  const who = name?.trim();
++  return `${GREETING}, ${who ? who : GUEST}!`;
+ }

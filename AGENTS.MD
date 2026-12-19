@@ -144,3 +144,20 @@ shadcn/Radix set lacks. The `ui-sdk` agent skill (user scope, via
 `npx skills add vercel-labs/ui --skill ui-sdk -g`) covers composing it,
 building a missing behaviour from `@ui-sdk/core`, making it usable by agents
 (WebMCP) and testing keyboard, focus and ARIA.
+
+## Tooling: other model families (codex-box, muse)
+
+**`codex-box`** (`/opt/project/tools/codex-box`) runs the Codex CLI on a copy
+of one commit, in a locked-down container whose only way out is an egress
+filter; the work comes back as a patch, nothing applied. See its README.
+
+**`muse`** (`/opt/project/tools/muse`) talks to Muse, the owner's model on a
+RunPod pod: `muse probe` (what the pod serves and Muse can do), `muse ask`,
+`muse qualify` (twelve scored tasks; a Claude baseline by
+`--export-prompts` / `--score-answers`, no API call). Step 1 only: Muse has no
+hands. Everything goes through its gate (`muse-gate.py`), the only code that
+holds the key (`~/.config/muse/key`, mode 600): it refuses requests holding
+secrets, `.env*`/key files or the closed projects (evoplayground,
+omv-prototype), enforces budgets, and logs hashes, never content. Send a
+project's files only if the owner allowed that project in
+`~/.config/muse/config.toml`. See its README.

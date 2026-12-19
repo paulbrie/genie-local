@@ -1,0 +1,14 @@
+From: Ana Petrescu <ana@example.test>
+Subject: Order ORD-55821 - please rush
+
+Hi team,
+
+Please confirm order ORD-55821 for Petrescu Design SRL:
+- 3 x SKU A-1001 (desk lamp) at 24.90 each
+- 1 x SKU B-2040 (standing desk) at 389.00
+- 12 x SKU C-0007 (cable clips) at 0.85 each
+
+Prices are in euros. We need everything delivered by 2027-01-08; it's urgent, the new office opens that week.
+
+Thanks,
+Ana

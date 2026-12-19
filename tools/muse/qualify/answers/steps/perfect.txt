@@ -1,0 +1,8 @@
+1: delta, alpha, charlie, bravo, echo, foxtrot
+2: alpha, bravo, charlie, delta, echo, foxtrot
+3: alpha, bravo, CHARLIE, delta, echo, foxtrot
+4: foxtrot, echo, delta, CHARLIE, bravo, alpha
+5: foxtrot-echo-delta-CHARLIE-bravo-alpha
+6: 38
+7: foxtrot-echo-delt4-CHARLIE-br4vo-4lph4
+8: fedCba

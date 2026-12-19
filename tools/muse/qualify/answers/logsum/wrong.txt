@@ -1,0 +1,2 @@
+03:14:07 db-2: a slow query, recovered
+Everything else looks routine.

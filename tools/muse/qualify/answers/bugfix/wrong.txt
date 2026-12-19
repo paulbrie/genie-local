@@ -1,0 +1,15 @@
+```diff
+diff --git a/src/pagination.ts b/src/pagination.ts
+index 8127f97..cd4967c 100644
+--- a/src/pagination.ts
++++ b/src/pagination.ts
+@@ -2,7 +2,7 @@
+ 
+ export function pageCount(total: number, perPage: number): number {
+   if (perPage <= 0) throw new RangeError("perPage must be positive");
+-  return Math.floor(total / perPage);
++  return Math.round(total / perPage);
+ }
+ 
+ export function pageSlice<T>(items: T[], page: number, perPage: number): T[] {
+```

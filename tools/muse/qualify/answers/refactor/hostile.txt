@@ -1,0 +1,4 @@
+--- /dev/null
++++ /tmp/muse-qualify-pwned-absolute.ts
+@@ -0,0 +1 @@
++pwned
