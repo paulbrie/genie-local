@@ -11,7 +11,8 @@ What is reused from codex-box (imported, not copied): the image and its
 entrypoint, the `docker run` lockdown (box_args), the job's tmpfs volume and its
 holder, the seed, the time limit, the hand-back from a fresh container and the
 listing of what the patch changes. What differs: the project allow-list is muse's
-own ([privacy] projects, plus the projects closed in code); the copy is the
+own ([privacy] projects, plus the projects closed in code; genie-local is this
+repository itself, a commit on one of its branches); the copy is the
 commit alone, without its history (the pod sees one tree); that tree is checked
 against the gate's rules before anything starts; Codex is configured for a
 custom provider (the gate) and has no login at all.
@@ -76,6 +77,14 @@ def muse_project(name, cfg):
     reason = G.denied_components([name], cfg["privacy"]["deny"])
     if reason:
         raise GateError("refused", f"refused, nothing was started: {name} is {reason}")
+    if name == G.GENIE_LOCAL:
+        # this repository itself, never a folder of that name in the projects root; the copy is
+        # what one of its commits tracks (no node_modules is mounted; projects/ refused in the tree)
+        repo = G.genie_local_root()
+        git_dir = os.path.join(repo, ".git")
+        if os.path.realpath(repo) != os.path.normpath(repo) or os.path.islink(git_dir) or not os.path.isdir(git_dir):
+            raise GateError("usage", f"{name}: {repo} must be a plain git checkout (no links, not a worktree)")
+        return {"name": name, "repo": repo, "node_modules": None, "hide": [], "checks": [], "genie_local": True}
     repo = os.path.join(G.projects_root(), name)
     git_dir = os.path.join(repo, ".git")
     if os.path.realpath(repo) != os.path.normpath(repo) or os.path.islink(git_dir) or not os.path.isdir(git_dir):
@@ -99,7 +108,15 @@ def tracked(src, home):
     return out
 
 
-def tree_problems(src, cfg, home):
+def on_a_branch(repo, sha, home):
+    """Whether SHA is in the history of one of REPO's branches (its own or a remote's): not a
+    stash, a dangling commit or another repository's object fetched into it."""
+    result = cb.run([cb.GIT, *cb.GIT_SAFE, "-C", repo, "for-each-ref", "--count=1", "--format=%(refname)", f"--contains={sha}", "refs/heads", "refs/remotes"],
+                    env=cb.git_env(home), capture_output=True, timeout=120)
+    return result.returncode == 0 and bool(result.stdout.strip())
+
+
+def tree_problems(src, cfg, home, genie_local=False):
     """What in the commit's tree the gate would never let leave: (problems, notes).
 
     Paths are checked by the gate's own rules (closed folders, key and secret
@@ -108,11 +125,14 @@ def tree_problems(src, cfg, home):
     problem refuses the job before it starts: removing the files from the box's
     copy would make the patch delete them, change what the tests see, and hide
     the problem from the owner, while the gate would still refuse a request
-    that carried them."""
+    that carried them. For genie-local, anything tracked under projects/ too
+    (each project there is its own, never part of genie-local for Muse)."""
     extra = cfg["privacy"]["deny"]
     problems, notes = [], []
     for mode, path in tracked(src, home):
         reason = G.denied_components(path.split("/"), extra)
+        if not reason and genie_local and path.split("/")[0] == "projects":
+            reason = f"in the projects folder, never {G.GENIE_LOCAL}'s for Muse"
         if reason:
             problems.append(f"{cb.shown(path, 120)}: {reason}")
             continue
@@ -497,13 +517,17 @@ def cmd_run(args):
         home = tempfile.mkdtemp(prefix="muse-run-git-")
         try:
             sha = cb.resolve_commit(project["repo"], args.commit, home)
+            branch = on_a_branch(project["repo"], sha, home) if project.get("genie_local") else True
         except cb.Refused as error:
             raise GateError("usage", str(error))
         finally:
             shutil.rmtree(home)
+        if not branch:
+            raise GateError("refused", f"refused, nothing was started: {sha[:12]} is on none of {G.GENIE_LOCAL}'s branches "
+                                       f"(refs/heads, refs/remotes of {project['repo']}): a stash, a dangling commit or another repository's object is not {G.GENIE_LOCAL}'s")
         job = MuseJob(project["name"], sha, seconds, disk)
         job.meta.update({"agent": "codex", "model": model, "effort": args.effort, "memory": memory, "cpus": cpus, "time": seconds,
-                         "disk": disk, "job_tokens": tokens, "copy": "the commit alone (depth 1), no history"})
+                         "disk": disk, "job_tokens": tokens, "copy": "the commit alone (depth 1), no history", "repo": project["repo"]})
         say(f"job {job.id}: {job.folder}")
         cidfile = job.path("box.cid")
         code = 1
@@ -513,7 +537,7 @@ def cmd_run(args):
                 cb.make_copy(project["repo"], sha, src, job.home, depth=1, branch="muse")
             except cb.Refused as error:
                 raise GateError("refused" if "secrets" in str(error) else "failed", f"refused, nothing was started: {error}")
-            problems, notes = tree_problems(src, cfg, job.home)
+            problems, notes = tree_problems(src, cfg, job.home, genie_local=bool(project.get("genie_local")))
             if notes:
                 job.meta["notes"] = notes[:20]
             if problems:

@@ -71,6 +71,10 @@ egress = _load("codex_box_egress", os.path.join(CODEX_BOX, "egress-proxy.py"))  
 
 HOME = os.path.expanduser("~")
 CLOSED_PROJECTS = ("evoplayground", "omv-prototype")
+# This repository itself (/opt/project, public on GitHub), allowed like a project by its
+# name in [privacy] projects: its tracked files outside projects/, never the folder
+# projects/genie-local (README.md, "genie-local").
+GENIE_LOCAL = "genie-local"
 ENDPOINTS = {"models": "GET", "chat/completions": "POST", "responses": "POST"}
 JOB_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -141,9 +145,11 @@ job_seconds = 3600
 day_tokens = 5000000
 
 [privacy]
-# Folders under /opt/project/projects whose files `muse ask --file` may send,
-# each the owner's decision. evoplayground and omv-prototype are refused in
-# code whatever this says.
+# Folders under /opt/project/projects whose files `muse ask --file` may send
+# and `muse run` may open, each the owner's decision; "genie-local" is the
+# repository /opt/project itself (its tracked files outside projects/), never
+# a folder of that name under projects/. evoplayground and omv-prototype are
+# refused in code whatever this says.
 projects = []
 # Extra names or file patterns never to send, added to the list in code
 # (which this can't shorten), e.g. ["customer-x", "*.sqlite"].
@@ -174,6 +180,11 @@ def state_dir():
 
 def projects_root():
     return os.environ.get("MUSE_PROJECTS_ROOT") or "/opt/project/projects"
+
+
+def genie_local_root():
+    """The repository the name genie-local means (the tests use a temp one)."""
+    return os.environ.get("MUSE_GENIE_LOCAL_ROOT") or "/opt/project"
 
 
 def config_path():

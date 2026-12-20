@@ -54,8 +54,9 @@ configured base URL.
    or in a folder others can write; `muse config show` says which.
 4. `[privacy] projects`: the folders under `/opt/project/projects` whose
    files `muse ask --file` may send and `muse run` may open, each the owner's
-   decision. Empty at first: no project file can be sent. `evoplayground` and
-   `omv-prototype` are closed in code: no setting opens them.
+   decision, and `genie-local`, this repository itself (below). Empty at
+   first: no project file can be sent. `evoplayground` and `omv-prototype` are
+   closed in code: no setting opens them.
 5. `muse probe`, then `muse qualify`.
 
 Budgets and limits (`[budget]`, `[limits]`, `[timeouts]` in the same file) have
@@ -66,8 +67,9 @@ it answers, and a short cap cuts it mid-thought), 8 MB per request, pictures of
 at most 5 MB and 1568 px a side (the gate doesn't resize: there is no image
 library in Python's standard library; downscale first).
 
-`MUSE_CONFIG_DIR`, `MUSE_STATE_DIR` and `MUSE_PROJECTS_ROOT` override the three
-folders (the tests use temp folders; nothing else needs them).
+`MUSE_CONFIG_DIR`, `MUSE_STATE_DIR`, `MUSE_PROJECTS_ROOT` and
+`MUSE_GENIE_LOCAL_ROOT` override the four folders (the tests use temp folders;
+nothing else needs them).
 `MUSE_TEST_LOOPBACK=1` lets the gate speak plain http to 127.0.0.1, for the
 mock pod only.
 
@@ -140,7 +142,8 @@ The answer on stdout, a usage line on stderr (`muse: 812 in, 64 out
 path="...">` blocks after the prompt, only if its real path (links resolved)
 is inside a project of `[privacy] projects` and no component is closed; a
 link that leads out of the project, a FIFO or a device, a file over 512 KB or
-not UTF-8 text is refused. `--image`: a PNG or JPEG of at most 1568 px a side;
+not UTF-8 text is refused. For `genie-local`, a file this repository tracks
+(below). `--image`: a PNG or JPEG of at most 1568 px a side;
 from a project, only from an allowed one. `--json-schema`: asked as structured
 output; the answer must be JSON (bare or in a fence) or the exit is 1. `--job`
 names the budget it counts against (default: its own). A long prompt:
@@ -256,7 +259,8 @@ What a job does, in order; anything refused stops it before a box starts:
 
 1. The project must be in `[privacy] projects` and not closed in code
    (`evoplayground`, `omv-prototype`), a plain checkout under the projects
-   folder. The prompt file follows `muse ask --prompt-file`'s rules and is
+   folder (`genie-local`: this repository, a commit on one of its branches;
+   below). The prompt file follows `muse ask --prompt-file`'s rules and is
    scanned as a request would be.
 2. The copy: the commit alone, without its history (`git fetch --depth 1` into
    a fresh repository, no remote, no hooks: codex-box's `make_copy`), so the
@@ -361,7 +365,8 @@ bubblewrap, in a capped scope; nothing touched the project itself.
 ### The Chief of Staff's routing rule (to start with)
 
 Muse gets **short, well-defined, verifiable** tasks on an allowed project
-(robotic-arm only, today): a test for a pure function, a small refactor that
+(robotic-arm, today; genie-local is allowed since 2026-12-20 but its tree is
+refused, below): a test for a pure function, a small refactor that
 existing tests guard, a review of one module, a mechanical change across a
 few lines. Each with a check the Chief of Staff runs on the patch in a temp
 copy, a `--tokens` budget (150,000 to 400,000), and the patch read before
@@ -369,6 +374,62 @@ anything is applied. **Never**: authentication or secrets, migrations,
 deploys, money, long multi-file work, anything on evoplayground (closed in
 code), or a task whose only check is Muse's own word. Review findings are
 leads, checked against the code before anyone acts on them.
+
+## genie-local: this repository
+
+The owner's decision of 2026-12-20 (D-77): Muse may also work on genie-local,
+this repository (`/opt/project`, public on GitHub), which is not a folder under
+`projects/`. Like any project it is opened only by its name in `[privacy]
+projects`; the closed projects, the closed files and folders and `[privacy]
+deny` are unchanged and still win.
+
+- **The name** `genie-local` always means the repository at `/opt/project`
+  (`muse config show` says so, and whether it is allowed). A folder of that
+  name in the projects root (there is one: an older, separate checkout with
+  its own `.git`) is never opened by muse, under any name: not by `--file`,
+  `--image`, `--prompt-file`, `--system` or `muse run`.
+- **`muse ask --file`**: the file's real path (links resolved) must be inside
+  `/opt/project`; not in its projects folder or the projects root (each
+  project there is its own, allowed by its own name: a file of
+  `projects/robotic-arm` is sent as robotic-arm's when that is allowed, never
+  as genie-local's); not in `.git`; not in another repository or a worktree
+  inside it (a folder between the file and the repository with a `.git` of its
+  own: `.claude/worktrees/*`, a nested clone); and tracked as a plain file by
+  the repository's own index (`git --literal-pathspecs ls-files --stage
+  --error-unmatch`, an entry whose path is exactly the file's). An untracked or
+  ignored file, a folder, a link that leads out of the repository or into the
+  projects folder are refused; a link inside it to a tracked file is sent as
+  that file. Then the closed names and the gate's scan, as for any file. What is
+  sent is the file as it is on disk, uncommitted changes included.
+- **`muse run --project genie-local --commit SHA`**: the commit must be on one
+  of the repository's branches (`git for-each-ref --contains`, `refs/heads` and
+  `refs/remotes`): a stash, a dangling commit or another repository's object
+  fetched into it is refused. No `node_modules` is mounted. The tree check also
+  refuses any path tracked under `projects/` (none is: `/projects/` is in
+  `.gitignore`).
+- **What the box sees** (`tests/test_run.py`, the real box): in `/box/work`, the
+  commit's tracked files, the same entries, links, modes and bytes as `git
+  archive SHA` gives (`.claude/` holds only what the commit tracks, on
+  2026-12-20 `skills/chief-of-staff/SKILL.md` and `workflows/eu-funding-fit.js`;
+  `projects/` nothing), an empty `node_modules` folder the seed always makes,
+  and a `.git` with that one commit and its tree (no history, no remote, the
+  branch `muse`, a reflog line with this server's user and host name). Nothing
+  untracked, ignored, uncommitted, of a worktree or of another project: the copy
+  is fetched from git's objects, never copied from the folders. It is not made
+  with `git archive` itself: the box's seed and its hand-back need the commit in
+  a repository, and `git archive`'s tree differs from the commit's wherever
+  `.gitattributes` says `export-ignore` or `export-subst` (the patch would then
+  delete or rewrite those files).
+- **Every commit is refused today** by the tree check (2026-12-20, at
+  `fa2a31c`): the repository tracks `admin/.npmrc` (a credentials file's name,
+  codex-box's own check), and 84 of its 1,450 tracked files hold what the gate
+  never lets out: paths to `.env` files (26), the closed projects' names (21:
+  this tool's own code and tests among them, `AGENTS.MD`, the admin's docs and
+  tests), passwords in addresses (14), token-shaped test fixtures, private key
+  blocks in tests, paths to `.ssh` and the settings folders. So `muse run
+  --project genie-local` stops with exit 65 before anything starts, and `muse
+  ask --file` sends only the files whose content passes the scan. Opening more
+  (a run on one folder of the repository, say) is a decision, not a setting.
 
 ## The mock pod and the tests
 
@@ -384,10 +445,11 @@ tokens counted against the cap (`--think N`), and a scripted agent for `muse
 run` (`--agent FILE`: Responses tool calls step by step, Codex's commands run
 for real in the box). `--help` lists them.
 
-`cd tools/muse && python3 -B -m unittest discover -s tests` (115 tests, about
-80 s; unittest, as codex-box; the five end-to-end `muse run` tests need docker
+`cd tools/muse && python3 -B -m unittest discover -s tests` (125 tests, about
+90 s; unittest, as codex-box; the six end-to-end `muse run` tests need docker
 and codex-box's image, and are skipped without them). Every test uses temp
-folders through the `MUSE_*` overrides, never `~/.config/muse`; mocks are
+folders through the `MUSE_*` overrides, never `~/.config/muse` or
+`/opt/project` (genie-local is a temp repository standing in for it); mocks are
 started and stopped by the tests. They cover the gate's refusals (each secret
 shape, closed paths and names, links, oversize), the key never in output, logs
 or errors (grepped), key file modes, budgets, reassembly, the 100 s rule,
@@ -403,7 +465,13 @@ real Codex in the real box driven by the mock's scripted agent (`--agent
 FILE`): an edit handed back as a patch, what the box can reach, a secret in a
 command's output stopping the job before it reaches the pod, the budget and
 the time limit stopping it, a key file in the tree refusing it, nothing left
-behind.
+behind; and genie-local: each file refused (untracked, ignored, a folder, the
+projects folder and the folder of that name in it, links out and into
+projects/, `.git`, a worktree, a nested repository, a tracked `.env`, a closed
+name, the deny list), a tracked file and a link to it sent, the name not
+listed, `config show`, the copy against `git archive` and its objects, a commit
+off its branches, a project's file committed into it, and what the real box
+sees.
 
 ## What can't be known before the pod answers
 

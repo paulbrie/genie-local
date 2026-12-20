@@ -5,7 +5,7 @@ import os
 import socket
 import unittest
 
-from helpers import KEY, MuseTest, secret
+from helpers import KEY, MuseTest, git, secret, write
 
 import pngdraw  # noqa: E402 (helpers puts tools/muse on the path)
 
@@ -236,6 +236,109 @@ class FilesTest(MuseTest):
         self.assertEqual(code, 65)
         self.assertIn("not allowed", err)
         self.assertEqual(self.muse("ask", *sum((["--image", good] for _ in range(5)), []), "x")[0], 65)
+
+
+class GenieLocalFilesTest(MuseTest):
+    """genie-local: the repository itself (a stand-in for /opt/project), its tracked files only."""
+
+    def setUp(self):
+        super().setUp()
+        outside = write(os.path.join(self.e.root, "outside.txt"), "OUTSIDE-MARK\n")
+        self.top, _ = self.e.genie_local({
+            "admin/src/app.ts": "export const answer = 42; // GENIE-FILE-MARK\n",
+            "ab.txt": "tracked\n",
+            "docs/evoplayground/notes.md": "x\n",
+            "payroll/q1.md": "x\n",
+        }, links={"tools/link-in.ts": "../admin/src/app.ts", "tools/link-out.txt": outside, "tools/link-projects.md": "../projects/other/notes.md"})
+        top = self.top
+        write(os.path.join(top, ".env.local"), "A=1\n")
+        git(top, "add", "-f", ".env.local")
+        git(top, "commit", "-qm", "a tracked .env")
+        write(os.path.join(top, "scratch.txt"), "UNTRACKED-MARK\n")
+        write(os.path.join(top, "a*.txt"), "UNTRACKED-MARK\n")  # as a pattern, it would match ab.txt
+        write(os.path.join(top, "build", "out.txt"), "IGNORED-MARK\n")
+        self.e.project("other", {"notes.md": "OTHER-MARK\n"})
+        self.e.project("genie-local", {"notes.md": "LOOKALIKE-MARK\n"})  # projects/genie-local: another folder
+        git(top, "worktree", "add", "-q", "-b", "wt", os.path.join(top, ".claude", "worktrees", "wt"))
+        lib = os.path.join(top, "vendor", "lib")
+        write(os.path.join(lib, "lib.js"), "NESTED-MARK\n")
+        git(lib, "init", "-q")
+        git(lib, "add", "-A")
+        git(lib, "commit", "-qm", "nested")
+        self.mock_ = self.ready(privacy={"projects": ["genie-local"], "deny": ["payroll"]})
+
+    def path(self, *parts):
+        return os.path.join(self.top, *parts)
+
+    def test_a_tracked_file_is_sent(self):
+        for path in (self.path("admin", "src", "app.ts"), self.path("tools", "link-in.ts")):
+            with self.subTest(path):
+                code, out, err = self.muse("ask", "--file", path, "Reply with exactly: GOT-FILE")
+                self.assertEqual(code, 0, err)
+                content = self.mock_.posts()[-1]["body"]["messages"][-1]["content"]
+                self.assertIn("GENIE-FILE-MARK", content)
+                self.assertIn('<file project="genie-local" path="admin/src/app.ts">', content)
+
+    def test_refused_files(self):
+        cases = {
+            self.path("scratch.txt"): "not a file genie-local tracks",
+            self.path("a*.txt"): "not a file genie-local tracks",
+            self.path("build", "out.txt"): "not a file genie-local tracks",
+            self.path("admin"): "not a file genie-local tracks",
+            self.path("projects", "other", "notes.md"): "the projects folder",
+            self.path("projects", "genie-local", "notes.md"): "the projects folder",
+            self.path("tools", "link-projects.md"): "the projects folder",
+            self.path("tools", "link-out.txt"): "a link that leads out of genie-local",
+            self.path(".git", "HEAD"): "git's own folder",
+            self.path(".git", "config"): "git's own folder",
+            self.path(".claude", "worktrees", "wt", "admin", "src", "app.ts"): "another repository or a worktree",
+            self.path("vendor", "lib", "lib.js"): "another repository or a worktree",
+            self.path(".env.local"): "an .env file",
+            self.path("docs", "evoplayground", "notes.md"): "a project closed to Muse",
+            self.path("payroll", "q1.md"): "the deny list",
+        }
+        for path, why in cases.items():
+            with self.subTest(path):
+                code, out, err = self.muse("ask", "--file", path, "hello")
+                self.assertEqual(code, 65, err)
+                self.assertIn(why, err)
+        self.assertEqual(self.mock_.posts(), [])
+
+    def test_only_when_listed_and_each_project_by_its_own_name(self):
+        self.e.write_config(self.mock_.port, privacy={"projects": ["other"]})
+        code, out, err = self.muse("ask", "--file", self.path("admin", "src", "app.ts"), "hello")
+        self.assertEqual(code, 65, err)
+        self.assertIn("not in a project allowed for Muse", err)
+        self.assertIn("genie-local, the repository at", err)
+        self.assertEqual(self.mock_.posts(), [])
+        self.e.write_config(self.mock_.port, privacy={"projects": ["genie-local", "other"]})
+        code, out, err = self.muse("ask", "--file", self.path("projects", "other", "notes.md"), "Reply with exactly: OK")
+        self.assertEqual(code, 0, err)
+        self.assertIn('<file project="other" path="notes.md">', self.mock_.posts()[-1]["body"]["messages"][-1]["content"])
+
+    def test_the_lookalike_folder_is_never_opened(self):
+        shot = os.path.join(self.e.projects, "genie-local", "shot.png")
+        with open(shot, "wb") as f:
+            f.write(png())
+        for argv in (["--image", shot, "x"], ["--prompt-file", os.path.join(self.e.projects, "genie-local", "notes.md")]):
+            with self.subTest(argv[0]):
+                code, out, err = self.muse("ask", *argv)
+                self.assertEqual(code, 65, err)
+                self.assertIn("which muse never opens", err)
+        self.assertEqual(self.mock_.posts(), [])
+
+    def test_config_show_says_where_it_points(self):
+        code, out, err = self.muse("config", "show")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"genie-local: the repository at {self.top}, allowed", out)
+        self.assertIn(f"{os.path.join(self.e.projects, 'genie-local')} is another folder: muse never opens it", out)
+        report = json.loads(self.muse("config", "show", "--json")[1])
+        self.assertEqual(report["projects"], [{"name": "genie-local", "path": self.top, "found": True}])
+        self.assertEqual((report["genie_local"]["path"], report["genie_local"]["allowed"]), (self.top, True))
+        self.assertEqual(report["genie_local"]["never_opened"], os.path.join(self.e.projects, "genie-local"))
+        self.e.write_config(self.mock_.port)
+        self.assertIn("genie-local: the repository at", self.muse("config", "show")[1])
+        self.assertIn("not allowed (not in [privacy] projects)", self.muse("config", "show")[1])
 
 
 if __name__ == "__main__":

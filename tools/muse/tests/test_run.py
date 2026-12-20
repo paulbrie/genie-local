@@ -9,6 +9,7 @@ the budget's stop, the secret scan's stop, a tree refused before anything starts
 """
 
 import http.client
+import io
 import json
 import os
 import queue
@@ -16,17 +17,16 @@ import re
 import socket
 import subprocess
 import sys
+import tarfile
 import threading
 import tomllib
 import unittest
 
-from helpers import KEY, MuseTest, G, mc, secret
+from helpers import KEY, MuseTest, G, git, mc, secret, write
 
 import run  # noqa: E402
 
 cb = G.cb
-GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
-           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 TOKEN = secret("gh", "p_", "Kq3" * 12)  # GitHub-token-shaped, made at run time
 
 ADD = "export function add(a, b) {\n  return a - b;\n}\n"
@@ -55,16 +55,21 @@ console.log("REACH " + JSON.stringify(out));
 """
 
 
-def git(top, *args):
-    return subprocess.run(["git", "-C", top, *args], env={**os.environ, **GIT_ENV}, check=True, capture_output=True, text=True).stdout.strip()
-
-
 def docker_ready():
     try:
         cb.require_image()
         return True
     except Exception:
         return False
+
+
+GENIE_FILES = {
+    "README.md": "# genie-local\n",
+    "admin/src/app.ts": "export const x = 1;\n",
+    "scripts/run.sh": "#!/bin/sh\necho hi\n",
+    ".claude/skills/cos/SKILL.md": "a skill\n",
+}
+MARKS = ("UNTRACKED-MARK", "IGNORED-MARK", "ENV-MARK", "MODULES-MARK", "OTHER-MARK", "WORKTREE-MARK", "UNCOMMITTED-MARK")
 
 
 class RunTest(MuseTest):
@@ -77,6 +82,30 @@ class RunTest(MuseTest):
                     f.write(f"change {i}\n")
             git(top, "add", "-A")
             git(top, "commit", "-qm", f"commit {i}")
+        return top, git(top, "rev-parse", "HEAD")
+
+    def stand_in(self):
+        """genie-local with two commits (a link, an executable) and all that is not its: untracked,
+        ignored, .env, node_modules, another project (its own repository), a worktree with
+        work of its own, an uncommitted change. (top, sha of HEAD)."""
+        top, _ = self.e.genie_local(GENIE_FILES, links={"docs/readme-link.md": "../README.md"})
+        os.chmod(os.path.join(top, "scripts", "run.sh"), 0o755)
+        git(top, "add", "-A")
+        git(top, "commit", "-qm", "executable")
+        write(os.path.join(top, "scratch.txt"), "UNTRACKED-MARK\n")
+        write(os.path.join(top, "build", "out.txt"), "IGNORED-MARK\n")
+        write(os.path.join(top, ".env.local"), "ENV-MARK=1\n")
+        write(os.path.join(top, "node_modules", "pkg", "index.js"), "MODULES-MARK\n")
+        other = self.e.project("other", {"notes.md": "OTHER-MARK\n"})
+        git(other, "init", "-q")
+        git(other, "add", "-A")
+        git(other, "commit", "-qm", "other")
+        worktree = os.path.join(top, ".claude", "worktrees", "wt")
+        git(top, "worktree", "add", "-q", "-b", "wt", worktree)
+        write(os.path.join(worktree, "WORKTREE-ONLY.md"), "WORKTREE-MARK\n")
+        git(worktree, "add", "-A")
+        git(worktree, "commit", "-qm", "work in a worktree")
+        write(os.path.join(top, "admin", "src", "app.ts"), "UNCOMMITTED-MARK\n")
         return top, git(top, "rev-parse", "HEAD")
 
     def prompt(self, text="Fix the bug in src/add.mjs so that the test passes.\n"):
@@ -212,6 +241,113 @@ class PiecesTest(RunTest):
 
     def test_reap_refuses_a_foreign_job_name(self):
         self.assertEqual(self.muse("_reap", "--job", "../../x", "--at", "0")[0], 2)
+
+
+class GenieLocalRunTest(RunTest):
+    """muse run on genie-local: the repository itself (a stand-in for /opt/project), one commit's tracked files."""
+
+    def test_the_name_means_the_repository(self):
+        top, sha = self.stand_in()
+        self.e.project("genie-local", {"README.md": "another folder of that name\n"})
+        self.e.write_config(1, privacy={"projects": ["genie-local"]})
+        project = run.muse_project("genie-local", G.load_config())
+        self.assertEqual((project["repo"], project["node_modules"], project["genie_local"]), (top, None, True))
+        self.e.write_config(1, privacy={"projects": ["other"]})
+        with self.assertRaises(G.GateError) as caught:
+            run.muse_project("genie-local", G.load_config())
+        self.assertEqual(caught.exception.kind, "refused")
+        self.assertIn("not allowed", str(caught.exception))
+        # the repository must be a plain checkout: not a worktree, not a link
+        self.e.write_config(1, privacy={"projects": ["genie-local"]})
+        for root in (os.path.join(top, ".claude", "worktrees", "wt"), os.path.join(self.e.root, "nothing-here")):
+            os.environ["MUSE_GENIE_LOCAL_ROOT"] = root
+            with self.assertRaises(G.GateError) as caught:
+                run.muse_project("genie-local", G.load_config())
+            self.assertEqual(caught.exception.kind, "usage", root)
+
+    def test_the_copy_is_what_the_commit_tracks(self):
+        top, sha = self.stand_in()
+        dest, home = os.path.join(self.e.root, "copy"), os.path.join(self.e.root, "home")
+        os.mkdir(home)
+        cb.make_copy(top, sha, dest, home, depth=1, branch="muse")
+        # its work tree is `git archive`'s, entry by entry: names, links, modes, bytes
+        archive = subprocess.run(["git", "-C", top, "archive", "--format=tar", sha], capture_output=True, check=True).stdout
+        expected = {}
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            for member in tar.getmembers():
+                if member.issym():
+                    expected[member.name] = ("link", member.linkname)
+                elif member.isfile():
+                    expected[member.name] = ("file", bool(member.mode & 0o111), tar.extractfile(member).read())
+        got = {}
+        for folder, dirs, files in os.walk(dest):
+            dirs[:] = [d for d in dirs if not (folder == dest and d == ".git")]
+            for name in files:
+                full = os.path.join(folder, name)
+                rel = os.path.relpath(full, dest)
+                if os.path.islink(full):
+                    got[rel] = ("link", os.readlink(full))
+                else:
+                    with open(full, "rb") as f:
+                        got[rel] = ("file", bool(os.stat(full).st_mode & 0o111), f.read())
+        self.assertEqual(got, expected)
+        self.assertEqual(sorted(got), sorted(git(top, "ls-tree", "-r", "--name-only", sha).split("\n")))
+        self.assertEqual(got["scripts/run.sh"][1], True)
+        self.assertEqual(got["docs/readme-link.md"], ("link", "../README.md"))
+        content = b"".join(v[2] for v in got.values() if v[0] == "file")
+        for mark in MARKS:
+            self.assertNotIn(mark.encode(), content)
+        # and its .git holds that commit and its tree, nothing else: no history, no remote
+        env = cb.git_env(home)
+        objects = subprocess.run(["git", *cb.GIT_SAFE, "-C", dest, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"],
+                                 env=env, capture_output=True, text=True, check=True).stdout.split()
+        tree = [line.split()[2] for line in git(top, "ls-tree", "-r", "-t", sha).split("\n")]
+        self.assertEqual(sorted(objects), sorted({sha, git(top, "rev-parse", f"{sha}^{{tree}}"), *tree}))
+        self.assertEqual(subprocess.run(["git", *cb.GIT_SAFE, "-C", dest, "remote"], env=env, capture_output=True, text=True).stdout, "")
+        self.assertEqual(run.tree_problems(dest, G.load_config(required=False), home, genie_local=True), ([], []))
+
+    def test_a_commit_off_its_branches_or_anything_under_projects(self):
+        top, sha = self.stand_in()
+        home = os.path.join(self.e.root, "home")
+        os.mkdir(home)
+        self.assertTrue(run.on_a_branch(top, sha, home))
+        self.assertTrue(run.on_a_branch(top, git(top, "rev-parse", "wt"), home))  # a worktree's branch is one of its branches
+        dangling = git(top, "commit-tree", git(top, "rev-parse", "HEAD^{tree}"), "-m", "dangling")
+        self.assertFalse(run.on_a_branch(top, dangling, home))
+        other = os.path.join(self.e.projects, "other")
+        git(top, "fetch", "-q", other, "HEAD")  # another repository's commit, in genie-local's objects
+        foreign = git(other, "rev-parse", "HEAD")
+        self.assertEqual(git(top, "cat-file", "-t", foreign), "commit")
+        self.assertFalse(run.on_a_branch(top, foreign, home))
+        git(top, "update-ref", "refs/remotes/origin/side", dangling)
+        self.assertTrue(run.on_a_branch(top, dangling, home))  # a remote's branch counts
+        # something of the projects folder committed into genie-local refuses the job
+        write(os.path.join(top, "projects", "third", "notes.md"), "a project's notes\n")
+        git(top, "add", "-f", "projects/third/notes.md")
+        git(top, "commit", "-qm", "a project's file, committed by mistake")
+        dest = os.path.join(self.e.root, "copy")
+        cb.make_copy(top, git(top, "rev-parse", "HEAD"), dest, home, depth=1, branch="muse")
+        cfg = G.load_config(required=False)
+        problems, _ = run.tree_problems(dest, cfg, home, genie_local=True)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("projects/third/notes.md: in the projects folder", problems[0])
+        self.assertEqual(run.tree_problems(dest, cfg, home), ([], []))  # a rule of genie-local's only
+
+    def test_refused_before_anything_starts(self):
+        mock = self.ready(privacy={"projects": ["other"]})
+        top, sha = self.stand_in()
+        got, _, err = self.muse("run", "--project", "genie-local", "--commit", sha, "--prompt", self.prompt())
+        self.assertEqual(got, 65, err)
+        self.assertIn("genie-local is not allowed", err)
+        if docker_ready():  # (the image is checked before the commit)
+            self.e.write_config(mock.port, privacy={"projects": ["genie-local"]})
+            dangling = git(top, "commit-tree", git(top, "rev-parse", "HEAD^{tree}"), "-m", "dangling")
+            got, _, err = self.muse("run", "--project", "genie-local", "--commit", dangling, "--prompt", self.prompt())
+            self.assertEqual(got, 65, err)
+            self.assertIn("on none of genie-local's branches", err)
+        self.assertEqual(mock.posts(), [])
+        runs = os.path.join(self.e.state, "runs")
+        self.assertEqual([n for n in os.listdir(runs) if not n.startswith("slot-")] if os.path.isdir(runs) else [], [])  # no job was made
 
 
 class Unix(http.client.HTTPConnection):
@@ -437,6 +573,31 @@ class EndToEndTest(RunTest):
         with open(os.path.join(folders[0], "job.json")) as f:
             meta = json.load(f)
         self.assertEqual(meta["status"], "stopped at the time limit")
+        self.assertEqual(self.leftovers(meta["id"]), "")
+
+    def test_genie_local_the_box_sees_the_commits_tracked_files_only(self):
+        top, sha = self.stand_in()
+        listing = "echo BEGIN; find . -path ./.git -prune -o -print | LC_ALL=C sort; echo END; echo COMMITS $(git log --format=%H | wc -l)"
+        mock = self.ready("--agent", agent(os.path.join(self.e.root, "agent.json"), [
+            {"call": "exec_command", "arguments": {"cmd": listing}}, {"text": "Listed."}]), "--max-model-len", "65536", privacy={"projects": ["genie-local"]})
+        code, out, err = self.muse("run", "--project", "genie-local", "--commit", sha, "--prompt", self.prompt("List the files.\n"),
+                                   "--time", "5m", "--tokens", "200000", timeout=600)
+        self.assertEqual(code, 0, err[-3000:])
+        outputs = self.outputs(mock)
+        seen = set(re.search(r"BEGIN\n(.*?)\nEND", outputs, re.S).group(1).split("\n"))
+        tracked = git(top, "ls-tree", "-r", "--name-only", sha).split("\n")
+        expected = {"."} | {"./" + "/".join(p.split("/")[: i + 1]) for p in tracked for i in range(p.count("/") + 1)}
+        self.assertEqual(seen, expected | {"./node_modules"})  # (an empty folder the seed always makes)
+        self.assertIn("COMMITS 1", outputs)
+        requests = json.dumps(mock.requests())
+        for mark in MARKS:
+            self.assertNotIn(mark, requests)
+        runs = os.path.join(self.e.state, "runs")
+        folders = [os.path.join(runs, n) for n in os.listdir(runs) if os.path.isdir(os.path.join(runs, n))]
+        self.assertEqual(len(folders), 1)
+        with open(os.path.join(folders[0], "job.json")) as f:
+            meta = json.load(f)
+        self.assertEqual((meta["project"], meta["repo"], meta["exit"]), ("genie-local", top, 0))
         self.assertEqual(self.leftovers(meta["id"]), "")
 
     def test_a_tree_with_a_key_file_is_refused(self):

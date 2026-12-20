@@ -1,9 +1,10 @@
 """Shared by muse's tests: a temp settings/state/projects tree, the mock pod, the CLI in a subprocess.
 
 Nothing here touches the real ~/.config/muse or ~/.local/state/muse: every test
-points MUSE_CONFIG_DIR, MUSE_STATE_DIR and MUSE_PROJECTS_ROOT at a temp folder,
-and the mock pod listens on 127.0.0.1 only (MUSE_TEST_LOOPBACK=1 lets the gate
-speak plain HTTP to it; nothing else does).
+points MUSE_CONFIG_DIR, MUSE_STATE_DIR, MUSE_PROJECTS_ROOT and
+MUSE_GENIE_LOCAL_ROOT at a temp folder (never /opt/project), and the mock pod
+listens on 127.0.0.1 only (MUSE_TEST_LOOPBACK=1 lets the gate speak plain HTTP
+to it; nothing else does).
 """
 
 import json
@@ -27,11 +28,24 @@ MOCK = os.path.join(TOOL, "mockpod.py")
 GATE = os.path.join(TOOL, "muse-gate.py")
 MUSE = os.path.join(TOOL, "muse")
 KEY = "test-key-" + "Zq7" * 6  # a key only the mock knows; grepped for in every output
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def secret(*parts):
     """A token-shaped string built at run time, so no token shape is ever written in the repo."""
     return "".join(parts)
+
+
+def git(top, *args):
+    return subprocess.run(["git", "-C", top, *args], env={**os.environ, **GIT_ENV}, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+    return path
 
 
 class Env:
@@ -42,21 +56,42 @@ class Env:
         self.cfg = os.path.join(self.root, "config")
         self.state = os.path.join(self.root, "state")
         self.projects = os.path.join(self.root, "projects")
+        self.genie = os.path.join(self.root, "genie-local")  # made by genie_local() only
         os.mkdir(self.cfg, 0o700)
         os.mkdir(self.projects)
         self.saved = {}
 
     def env(self, **extra):
         env = {k: v for k, v in os.environ.items() if not k.startswith("MUSE_")}
-        env.update({"MUSE_CONFIG_DIR": self.cfg, "MUSE_STATE_DIR": self.state, "MUSE_PROJECTS_ROOT": self.projects, "MUSE_TEST_LOOPBACK": "1"})
+        env.update({"MUSE_CONFIG_DIR": self.cfg, "MUSE_STATE_DIR": self.state, "MUSE_PROJECTS_ROOT": self.projects,
+                    "MUSE_GENIE_LOCAL_ROOT": self.genie, "MUSE_TEST_LOOPBACK": "1"})
         env.update(extra)
         return env
 
     def apply(self):
         for k, v in self.env().items():
             if k.startswith("MUSE_"):
-                self.saved[k] = os.environ.get(k)
+                self.saved.setdefault(k, os.environ.get(k))
                 os.environ[k] = v
+
+    def genie_local(self, files, links=None, gitignore="/projects/\nnode_modules/\n.env*\n.claude/worktrees/\nbuild/\n"):
+        """A stand-in for /opt/project: a repository holding FILES and LINKS (name: target)
+        in one commit, its .gitignore as the real one's in kind, and the projects root inside
+        it, as on the server. (top, sha)."""
+        top = self.genie
+        write(os.path.join(top, ".gitignore"), gitignore)
+        for rel, text in files.items():
+            write(os.path.join(top, rel), text)
+        for rel, target in (links or {}).items():
+            os.makedirs(os.path.dirname(os.path.join(top, rel)), exist_ok=True)
+            os.symlink(target, os.path.join(top, rel))
+        git(top, "init", "-q", "-b", "main")
+        git(top, "add", "-A")
+        git(top, "commit", "-qm", "genie-local")
+        self.projects = os.path.join(top, "projects")
+        os.makedirs(self.projects, exist_ok=True)
+        self.apply()
+        return top, git(top, "rev-parse", "HEAD")
 
     def restore(self):
         for k, v in self.saved.items():

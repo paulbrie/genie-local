@@ -18,6 +18,7 @@ import re
 import secrets
 import stat
 import sys
+import tempfile
 import time
 
 TOOL = os.path.dirname(os.path.realpath(__file__))
@@ -80,6 +81,48 @@ def open_checked(path, real, cap, what):
         return f.read(cap + 1)
 
 
+def in_projects_folder(real):
+    """Whether a real path is in a projects folder: the projects root, or genie-local's projects/."""
+    return any(real.startswith(os.path.realpath(top) + "/") for top in (G.projects_root(), os.path.join(G.genie_local_root(), "projects")))
+
+
+def genie_local_file(path, real):
+    """The path in genie-local of a file muse ask may send as genie-local's; None if its real
+    path is not in the repository genie-local means (G.genie_local_root()); else a refusal.
+
+    Judged by the real path (links resolved): not in the repository's projects folder (each
+    project there is its own, allowed by its own name), not in .git, not in another
+    repository or a worktree inside it, and tracked as a plain file by the repository's own
+    index (`git ls-files`, the path taken literally): an untracked or ignored file is not
+    genie-local's."""
+    top = os.path.realpath(G.genie_local_root())
+    if not real.startswith(top + "/"):
+        return None
+    shown, rel = cb.shown(path, 200), real[len(top) + 1 :]
+    if in_projects_folder(real):
+        raise GateError("refused", f"refused: {shown} is in the projects folder: each project there is its own, allowed by its own name, never as {G.GENIE_LOCAL}")
+    if ".git" in rel.split("/"):
+        raise GateError("refused", f"refused: {shown} is in git's own folder (.git), never sent to Muse")
+    folder = os.path.dirname(real)
+    while folder.startswith(top + "/"):
+        if os.path.lexists(os.path.join(folder, ".git")):
+            raise GateError("refused", f"refused: {shown} is in another repository or a worktree inside {G.GENIE_LOCAL} "
+                                       f"({cb.shown(folder[len(top) + 1 :], 120)}): only the files {top} itself tracks are {G.GENIE_LOCAL}'s")
+        folder = os.path.dirname(folder)
+    git_dir = os.path.join(top, ".git")
+    if os.path.islink(git_dir) or not os.path.isdir(git_dir):
+        raise GateError("refused", f"refused: {top} ({G.GENIE_LOCAL}) is not a plain git checkout")
+    with tempfile.TemporaryDirectory(prefix="muse-git-") as home:
+        listed = cb.run([cb.GIT, *cb.GIT_SAFE, "--literal-pathspecs", "-C", top, f"--git-dir={git_dir}", f"--work-tree={top}",
+                         "ls-files", "--stage", "-z", "--error-unmatch", "--", rel], env=cb.git_env(home), capture_output=True, timeout=60)
+    want = os.fsencode(rel)
+    for item in listed.stdout.split(b"\0") if listed.returncode == 0 else []:
+        meta, _, name = item.partition(b"\t")
+        if name == want and meta.split(b" ")[0] in (b"100644", b"100755"):
+            return rel
+    raise GateError("refused", f"refused: {shown} is not a file {G.GENIE_LOCAL} tracks (git ls-files): untracked and ignored files are not sent")
+
+
 def check_file(path, cfg):
     """(project, path in it, text) of a file muse ask may send, or a refusal."""
     reason = deny_reason(path, cfg)
@@ -89,19 +132,29 @@ def check_file(path, cfg):
     lexical = os.path.abspath(path)
     root = os.path.realpath(G.projects_root())
     allowed = cfg["privacy"]["projects"]
-    project = None
+    project = rel = None
     for name in allowed:
+        if name == G.GENIE_LOCAL:
+            continue  # the repository itself (below), never a folder of that name in the projects root
         top = os.path.join(root, name)
         if real.startswith(top + "/"):
-            project = name
+            project, rel = name, os.path.relpath(real, top)
             break
+    if project is None and G.GENIE_LOCAL in allowed:
+        rel = genie_local_file(path, real)
+        project = G.GENIE_LOCAL if rel is not None else None
     if project is None:
         for name in allowed:
-            top = os.path.join(root, name)
-            if lexical.startswith(top + "/") or lexical.startswith(os.path.join(G.projects_root(), name) + "/"):
+            if name != G.GENIE_LOCAL and (lexical.startswith(os.path.join(root, name) + "/") or lexical.startswith(os.path.join(G.projects_root(), name) + "/")):
                 raise GateError("refused", f"refused: {cb.shown(path, 200)} is a link that leads out of {name}")
+        genie_tops = (G.genie_local_root(), os.path.realpath(G.genie_local_root()))
+        projects_tops = (G.projects_root(), root, os.path.join(G.genie_local_root(), "projects"))
+        if G.GENIE_LOCAL in allowed and any(lexical.startswith(t + "/") for t in genie_tops) and not any(lexical.startswith(t + "/") for t in projects_tops):
+            raise GateError("refused", f"refused: {cb.shown(path, 200)} is a link that leads out of {G.GENIE_LOCAL}")
         listed = ", ".join(allowed) or "none yet"
-        raise GateError("refused", f"refused: {cb.shown(path, 200)} is not in a project allowed for Muse (config.toml [privacy] projects: {listed})")
+        genie = os.path.realpath(G.genie_local_root())
+        hint = f"; {G.GENIE_LOCAL}, the repository at {genie}, is not one" if real.startswith(genie + "/") and not in_projects_folder(real) else ""
+        raise GateError("refused", f"refused: {cb.shown(path, 200)} is not in a project allowed for Muse (config.toml [privacy] projects: {listed}){hint}")
     data = open_checked(path, real, cfg["limits"]["max_file_bytes"], "--file")
     if b"\0" in data:
         raise GateError("refused", f"refused: {cb.shown(path, 200)} is not text")
@@ -109,7 +162,21 @@ def check_file(path, cfg):
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise GateError("refused", f"refused: {cb.shown(path, 200)} is not UTF-8 text")
-    return project, os.path.relpath(real, os.path.join(root, project)), text
+    return project, rel, text
+
+
+def projects_folder_refusal(path, real, cfg, what):
+    """A file from the projects root is taken only out of a project allowed for Muse; the
+    folder genie-local there never is one (the name means the repository)."""
+    root = os.path.realpath(G.projects_root())
+    if real.startswith(root + "/"):
+        project = real[len(root) + 1 :].split("/", 1)[0]
+        if project == G.GENIE_LOCAL:
+            return GateError("refused", f"refused: {what}{cb.shown(path, 200)} is in {os.path.join(root, project)}, which muse never opens "
+                                        f"({G.GENIE_LOCAL} means the repository at {G.genie_local_root()})")
+        if project not in cfg["privacy"]["projects"]:
+            return GateError("refused", f"refused: {what}{cb.shown(path, 200)} is in {cb.shown(project, 40)}, a project not allowed for Muse")
+    return None
 
 
 def check_image(path, cfg):
@@ -118,11 +185,9 @@ def check_image(path, cfg):
     if reason:
         raise GateError("refused", f"refused: {cb.shown(path, 200)} is {reason}, never sent to Muse")
     real = os.path.realpath(path)
-    root = os.path.realpath(G.projects_root())
-    if real.startswith(root + "/"):
-        project = real[len(root) + 1 :].split("/", 1)[0]
-        if project not in cfg["privacy"]["projects"]:
-            raise GateError("refused", f"refused: {cb.shown(path, 200)} is in {cb.shown(project, 40)}, a project not allowed for Muse")
+    refusal = projects_folder_refusal(path, real, cfg, "")
+    if refusal:
+        raise refusal
     limits = cfg["limits"]
     data = open_checked(path, real, limits["max_image_bytes"], "--image")
     size = pngdraw.image_size(data)
@@ -141,11 +206,9 @@ def read_text_file(path, cfg, what):
     if reason:
         raise GateError("refused", f"refused: {what} {cb.shown(path, 200)} is {reason}, never sent to Muse")
     real = os.path.realpath(path)
-    root = os.path.realpath(G.projects_root())
-    if real.startswith(root + "/"):
-        project = real[len(root) + 1 :].split("/", 1)[0]
-        if project not in cfg["privacy"]["projects"]:
-            raise GateError("refused", f"refused: {what} {cb.shown(path, 200)} is in {cb.shown(project, 40)}, a project not allowed for Muse")
+    refusal = projects_folder_refusal(path, real, cfg, what + " ")
+    if refusal:
+        raise refusal
     data = open_checked(path, real, TEXT_CAP, what)
     try:
         return data.decode("utf-8")
@@ -377,6 +440,8 @@ def show_config(as_json):
     key = G.key_status()
     root = G.projects_root()
     state = G.state_dir()
+    genie = G.genie_local_root()
+    lookalike = os.path.join(root, G.GENIE_LOCAL)
     report = {
         "settings": G.config_path(),
         "settings_problem": problem,
@@ -386,6 +451,13 @@ def show_config(as_json):
             "files": [".env*", "client_secret*", "*.pem", "*.key", "id_*", ".npmrc", ".netrc", ".pgpass", "auth.json", "credentials*", "*.p12", "*.pfx", "*.keystore", "*.jks"],
             "folders": ["/".join(f) for f, _ in G.DENY_FOLDERS],
         },
+        "genie_local": {
+            "path": genie,
+            "found": os.path.isdir(os.path.join(genie, ".git")) and not os.path.islink(os.path.join(genie, ".git")),
+            "allowed": bool(cfg) and G.GENIE_LOCAL in cfg["privacy"]["projects"],
+            "means": "the files this repository tracks, outside projects/ and .git (muse ask --file); a commit on one of its branches (muse run)",
+            "never_opened": lookalike if os.path.lexists(lookalike) else None,
+        },
         "state": state,
     }
     if cfg:
@@ -393,7 +465,8 @@ def show_config(as_json):
         report.update({
             "base_url": e["base_url"] or None, "model": e["model"] or None, "wire_api": e["wire_api"],
             "timeouts": t, "limits": lim, "budget": b,
-            "projects": [{"name": n, "found": os.path.isdir(os.path.join(root, n))} for n in cfg["privacy"]["projects"]],
+            "projects": [{"name": n, "path": genie, "found": report["genie_local"]["found"]} if n == G.GENIE_LOCAL else
+                         {"name": n, "path": os.path.join(root, n), "found": os.path.isdir(os.path.join(root, n))} for n in cfg["privacy"]["projects"]],
             "deny": cfg["privacy"]["deny"],
         })
         try:
@@ -425,6 +498,12 @@ def show_config(as_json):
         projects = report["projects"]
         print("projects allowed: " + (", ".join(f"{p['name']}{'' if p['found'] else ' (no such folder)'}" for p in projects) or "none yet"))
         print("deny (config.toml): " + (", ".join(report["deny"]) or "none"))
+    gl = report["genie_local"]
+    print(f"{G.GENIE_LOCAL}: the repository at {genie}" + ("" if gl["found"] else " (not a plain git checkout: refused)")
+          + (", allowed" if gl["allowed"] else ", not allowed (not in [privacy] projects)" if cfg else "")
+          + ": its tracked files outside projects/ and .git; muse run: a commit on one of its branches, its tracked files only")
+    if gl["never_opened"]:
+        print(f"  {gl['never_opened']} is another folder: muse never opens it, under any name")
     closed = report["closed_in_code"]
     print(f"closed in code: projects {', '.join(closed['projects'])}; files {', '.join(closed['files'])}; folders {', '.join(closed['folders'])}")
     print(f"state: {state}" + (f" (last probe: {os.path.basename(report['last_probe'])})" if report["last_probe"] else ""))
@@ -483,7 +562,7 @@ def main(argv=None):
     where.add_argument("--socket")
 
     p = sub.add_parser("run", help="Muse with hands: Codex in codex-box's box on a copy of one commit, its only way out the gate")
-    p.add_argument("--project", required=True, help="a project of config.toml's [privacy] projects")
+    p.add_argument("--project", required=True, help="a project of config.toml's [privacy] projects (genie-local: this repository, /opt/project)")
     p.add_argument("--commit", required=True)
     p.add_argument("--prompt", required=True, help="a text file with the task")
     p.add_argument("--time", default="40m")
