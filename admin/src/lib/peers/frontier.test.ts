@@ -320,7 +320,9 @@ describe("the frontier bridge: the calls", () => {
     for (let i = 0; i < 120; i++) assert.equal((await call("t1", "status")).status, 200);
     const res = await call("t1", "status");
     assert.equal(res.status, 429);
-    assert.ok(Number(res.headers.get("retry-after")) >= 59);
+    // (the rest of the minute since the first call: under a loaded machine the 120 calls before it take seconds)
+    const wait = Number(res.headers.get("retry-after"));
+    assert.ok(wait >= 30 && wait <= 60, `retry-after ${wait}`);
     assert.equal((await call("t1", "battle", { method: "POST", body: '{"seq":2}' })).status, 200);
   });
 });
