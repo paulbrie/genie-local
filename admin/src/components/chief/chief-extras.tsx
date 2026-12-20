@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, ChevronDown, ChevronRight, Crown, Paperclip, Send, Star, TriangleAlert, Users } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, Crown, Orbit, Paperclip, Send, Star, TriangleAlert, Users } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import type { ChatData, MessageView, TeamData, TicketsData } from "@/lib/chief/c
 import { CHAT_LIMITS, elapsed, GENERAL, requestTitle, type ProjectChoice } from "@/lib/chief/chat-core";
 import type { ComposerTarget } from "@/lib/chief/layout-core";
 import { plainLine } from "@/lib/chief/light-text";
+import { agentTarget } from "@/lib/chief/stands-core";
 import { JOIN_START_MS, markTip, teamLabel, teamLine, teamMarks, type MarkGroup, type TeamMark, type TeamMember, type TeamView } from "@/lib/chief/team-core";
 import { compactAge, countsLine, countsOf, emptyProjects, nothingOpen, ticketTotals, ticketWords, type TicketView } from "@/lib/chief/tickets-core";
 import { CHIEF_TITLE } from "@/lib/chief-of-staff";
@@ -249,6 +250,11 @@ export function TeamPanel({ team, now, chiefName, onOpenThread, onClose }: { tea
             </button>
           )}
           {m.source === "thread" && <span>reported in its thread</span>}
+          {agentTarget(chiefName, null, m) && (
+            <button type="button" className="chf-link chf-member-agent" onClick={() => openAgentTeam(agentTarget(chiefName, null, m)!)} aria-label={`${m.name}: open its agent in the Agents overlay`}>
+              <Orbit aria-hidden /> agent
+            </button>
+          )}
         </span>
       </span>
       <StaffState state={m.state} />

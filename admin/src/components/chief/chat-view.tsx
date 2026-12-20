@@ -1,10 +1,11 @@
 "use client";
 
-import { ArrowLeft, MessagesSquare, Pin, Search, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, MessagesSquare, Orbit, Pin, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 
+import { openAgentTeam } from "@/components/agent-team-overlay";
 import { Wisp } from "@/components/brand/wisp";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -13,6 +14,8 @@ import type { ChatData, MessageView, ThreadDetail, ThreadSummary, WorkerView } f
 import { AUTO_CLOSE_MS, elapsed, GENERAL, railGroup, railLabel, threadMatches } from "@/lib/chief/chat-core";
 import { isYesNo, optionsOf, YES_VERB } from "@/lib/chief/core";
 import { plainLine } from "@/lib/chief/light-text";
+import { agentTarget, memberOf, parseSeen, seenKeyOf, standsKey, standsOpen, standsSeenKey, standsUpdated, withSeen } from "@/lib/chief/stands-core";
+import type { TeamMember, TeamView } from "@/lib/chief/team-core";
 import { compactAge, liveOn, starredWords, type StarredProject } from "@/lib/chief/tickets-core";
 import { columnsFor, PANEL_QUERY, panelCollapsed, panelFor, panelKey, panelMode, type View } from "@/lib/chief/layout-core";
 import { foldTimeline, linesInTimeline, TIMELINE_SHOWN, type TimelineItem } from "@/lib/chief/timeline-core";
@@ -60,6 +63,10 @@ export type ChatViewProps = {
   onProject: (slug: string | null) => void;
   /** a note in the view's header, a thread's or General's (voice-follow.tsx: "Shown by Claude · voice"), or nothing */
   headNote?: ReactNode;
+  /** the chief's team (the page's own read), for a staff line's agent, model and line; null before it came */
+  team?: TeamView | null;
+  /** the chief's terminal, which the Agents overlay is opened on for a staff line's agent */
+  chiefName?: string | null;
 };
 
 // ─── A stream with its earlier pages ────────────────────────────────────────
@@ -628,34 +635,13 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
         {p.view.kind === "thread" && p.headNote}
       </header>
 
+      <Stands t={t} atWork={atWork} now={p.chat.now} who={p.chat.me.name} team={p.team} chiefName={p.chiefName ?? null} />
+
       <div ref={keep} className="chf-thread-scroll">
         <div className="chf-thread-facts">
-          <section className="chf-stands" aria-label="Where it stands">
-            <h3 className="chf-h">Where it stands{t.summaryAt ? ` · ${agoText(t.summaryAt)}` : ""}</h3>
-            {t.summary ? <LightText text={t.summary} /> : <p className="chf-muted">The chief hasn&apos;t said yet.</p>}
-            <CloseLine t={t} />
-          </section>
-
           {decisionsOpen.map((d) => (
             <ThreadDecision key={d.number} d={d} admin={p.admin} problem={p.problem} reload={p.reload} onFullCard={p.onFullCard} />
           ))}
-
-          {t.doing && t.view === "working" && (
-            <p className="chf-doing-now">
-              <DoingLine doing={t.doing} now={p.chat.now} place="thread" />
-            </p>
-          )}
-
-          {atWork.length > 0 && (
-            <section aria-label="Staff at work">
-              <h3 className="chf-h">Staff at work · {atWork.length}</h3>
-              <ul className="chf-workers">
-                {atWork.map((w) => (
-                  <WorkerRow key={w.name} w={w} now={p.chat.now} />
-                ))}
-              </ul>
-            </section>
-          )}
 
           <Timeline t={t} who={p.chat.me.name} now={p.chat.now} problem={p.problem} onFullCard={p.onFullCard} />
         </div>
@@ -688,13 +674,110 @@ function CloseLine({ t }: { t: ThreadDetail }) {
   return null;
 }
 
-function WorkerRow({ w, now }: { w: WorkerView; now: string }) {
+/**
+ * "Where it stands" and "Staff at work", pinned under the thread's header (outside its scrolling part, so What happened
+ * and the messages scroll beneath it, and the scroll keeper sees only the part's own height change). Open unless this
+ * browser folded it (`admin.chief.stands.<name>`, one choice for every thread); folded, one line: the heading and its
+ * age, a dot "updated" when the chief changed it since this person last had it open or in sight (the seen text per thread,
+ * `admin.chief.stands.seen.<name>`), and the staff at work with their state marks. Its height is capped (a third of the
+ * column, less on a short window), the part inside scrolls.
+ */
+function Stands({ t, atWork, now, who, team, chiefName }: { t: ThreadDetail; atWork: WorkerView[]; now: string; who: string; team: TeamView | null | undefined; chiefName: string | null }) {
+  // (the page draws the chat only in the browser, once its data came: no server render to match)
+  const [open, setOpen] = useState(() => typeof window === "undefined" || standsOpen(localStorage.getItem(standsKey(who))));
+  const [seen, setSeen] = useState(() => (typeof window === "undefined" ? {} : parseSeen(localStorage.getItem(standsSeenKey(who)))));
+  const at = t.summaryAt;
+  const seenAt = seen[seenKeyOf(t.id)];
+  // shown open, or first met: what it says now is what this person has seen (written here, read into `seen` when it is
+  // folded or the thread changes, so the dot never lights for a text that was in sight)
+  useEffect(() => {
+    if (!at) return;
+    const stored = parseSeen(localStorage.getItem(standsSeenKey(who)));
+    if (stored[seenKeyOf(t.id)] && !open) return;
+    if (stored[seenKeyOf(t.id)] === at) return;
+    localStorage.setItem(standsSeenKey(who), JSON.stringify(withSeen(stored, t.id, at)));
+  }, [open, at, t.id, who]);
+  const toggle = () =>
+    setOpen((v) => {
+      localStorage.setItem(standsKey(who), v ? "0" : "1");
+      if (v) setSeen(parseSeen(localStorage.getItem(standsSeenKey(who))));
+      return !v;
+    });
+  const updated = standsUpdated(!open, at, seenAt);
+  const showDoing = !!t.doing && t.view === "working";
+  const age = t.summaryAt ? ` · ${agoText(t.summaryAt)}` : "";
+  return (
+    <div className="chf-pin" data-open={open ? "" : undefined} role="region" aria-label="Where it stands and the staff at work">
+      <div className="chf-pin-bar">
+        <button type="button" className="chf-pin-toggle" aria-expanded={open} aria-controls="chf-pin-body" onClick={toggle}>
+          {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+          <span className="chf-h">Where it stands{age}</span>
+          {updated && (
+            <span className="chf-pin-dot" role="img" aria-label="updated since you last looked" title="Updated since you last looked" />
+          )}
+        </button>
+        {!open && showDoing && (
+          <span className="chf-pin-doing">
+            <DoingLine doing={t.doing!} now={now} place="rail" />
+          </span>
+        )}
+        {!open && atWork.length > 0 && (
+          <span className="chf-pin-staff">
+            <span className="chf-muted">{atWork.length} staff</span>
+            {atWork.slice(0, 5).map((w) => (
+              <StaffState key={w.name} state={w.state} />
+            ))}
+          </span>
+        )}
+      </div>
+      {open && (
+        <div className="chf-pin-body" id="chf-pin-body">
+          <section className="chf-stands" aria-label="Where it stands" tabIndex={0}>
+            {t.summary ? <LightText text={t.summary} /> : <p className="chf-muted">The chief hasn&apos;t said yet.</p>}
+            <CloseLine t={t} />
+          </section>
+          {showDoing && (
+            <p className="chf-doing-now shrink-0">
+              <DoingLine doing={t.doing!} now={now} place="thread" />
+            </p>
+          )}
+          {atWork.length > 0 && (
+            <section className="chf-pin-staffs" aria-label="Staff at work">
+              <h3 className="chf-h">Staff at work · {atWork.length}</h3>
+              <ul className="chf-workers">
+                {atWork.map((w) => (
+                  <WorkerRow key={w.name} w={w} now={now} member={memberOf(team?.members, t.id, w.name)} chiefName={chiefName} />
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WorkerRow({ w, now, member, chiefName }: { w: WorkerView; now: string; member: TeamMember | null; chiefName: string | null }) {
   const live = w.state === "running" || w.state === "waiting";
   const quietMin = Math.round((new Date(now).getTime() - new Date(w.updatedAt).getTime()) / 60_000);
+  const target = agentTarget(chiefName, w.agentId, member);
+  const model = member?.model ?? w.model ?? null;
+  // (the agent's own line, what it really does now; a report alone has none)
+  const doing = member?.doing ? plainLine(member.doing, 200) : null;
   return (
     <li className="chf-worker">
       <StaffState state={w.state} />
-      <span className="chf-worker-name">{w.name}</span>
+      {target ? (
+        <Tooltip>
+          <TooltipTrigger render={<button type="button" className="chf-worker-name chf-link chf-worker-agent" onClick={() => openAgentTeam(target)} aria-label={`${w.name}: open its agent in the Agents overlay`} />}>
+            <span className="truncate">{w.name}</span>
+            <Orbit aria-hidden />
+          </TooltipTrigger>
+          <TooltipContent side="top">Open this agent in the Agents overlay</TooltipContent>
+        </Tooltip>
+      ) : (
+        <span className="chf-worker-name">{w.name}</span>
+      )}
       <Tooltip>
         <TooltipTrigger render={<span className="chf-muted chf-worker-time" />}>
           {live ? `for ${elapsed(w.startedAt, new Date(now))}` : `took ${elapsed(w.startedAt, new Date(w.updatedAt))}`}
@@ -703,6 +786,12 @@ function WorkerRow({ w, now }: { w: WorkerView; now: string }) {
         <TooltipContent side="top">{`Started ${formatDateTime(w.startedAt)}; last word ${formatDateTime(w.updatedAt)}`}</TooltipContent>
       </Tooltip>
       {w.note && <span className="chf-worker-note">{w.note}</span>}
+      {(model || doing) && (
+        <span className="chf-worker-note chf-worker-agentline">
+          {model && <span className="chf-worker-model">{plainLine(model, 40)}</span>}
+          {doing && <span>{doing}</span>}
+        </span>
+      )}
     </li>
   );
 }

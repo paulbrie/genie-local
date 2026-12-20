@@ -71,6 +71,8 @@ export type TeamMember = {
   source: "agent" | "thread" | "both";
   /** how a report and an agent were found to be one (source "both"): the agent's id given with it, or the start rule */
   joined: "id" | "start" | null;
+  /** the chief's agent this row is (source "agent" or "both"): the id the Agents overlay opens it by; absent or null for a report alone */
+  agentId?: string | null;
 };
 
 export type TeamView = {
@@ -171,6 +173,7 @@ export function teamView(source: TeamSource, threadWorkers: ThreadWorkerIn[], no
       thread: w ? { id: w.threadId, title: w.threadTitle } : null,
       source: w ? "both" : "agent",
       joined: j?.joined ?? null,
+      agentId: a.id,
     });
   }
   for (const w of threadWorkers) {

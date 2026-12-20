@@ -1432,6 +1432,23 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   section stays shown. States said on the page: first use, nothing waiting, no chief, a prompt on its screen ("waiting
   on a prompt", answers and messages kept), no Claude there, a staffer running long. Polling while the tab is visible:
   `/api/chief` and `/api/chief/chat` every 5 s, the team every 15 s, the tickets every 30 s.
+- **The pinned "Where it stands"** (`Stands` in `chat-view.tsx`, helpers in `stands-core.ts`, tested; the owner,
+  2026-12-20: "WHERE IT STANDS should be sticky in the column, open by default, collapsible. I want to see a link to the
+  agent working on it"): "Where it stands" and "Staff at work" sit under the thread's header, outside the scrolling
+  part from lg (a sibling of it, so What happened and the messages scroll beneath it and the scroll keeper only sees the
+  part's height change) and `sticky top-0` on a phone, where the page scrolls. Open unless this browser folded it
+  (`admin.chief.stands.<name>`, one choice for every thread). Folded it is one line: the chevron button
+  (`aria-expanded`, `aria-controls`), the heading and its age, a blue "updated" dot when the chief changed it since this
+  person last had it open or in sight (`admin.chief.stands.seen.<name>`, the text's `summaryAt` per thread, 50 kept; a
+  thread never seen has no dot), and "N staff" with each one's state mark. Capped at 33% of the window's height (30%
+  below lg, 26% under 700 px high): the text scrolls inside (3 lines at least, focusable), the staff list after it
+  shrinks later. A staff line whose report carries an agent id (`--agent`), or that the team joined to one (the start
+  rule), links its name (an Orbit mark) to that agent in the Agents overlay, `openAgentTeam({terminal: chief, agent})`,
+  the same tab and the overlay's own per-agent panel (no new address was needed); its model (the agent's, else the
+  one reported) and the agent's own line ("Run the tests") sit under it. A staffer with no agent (Codex, Muse, a job on
+  a server) has no link, its model if reported. The team panel's rows with an agent have an "agent" link to the same.
+  `WorkerView` carries `agentId` and `model`, `TeamMember` carries `agentId`; the page passes its `team` and
+  `chiefName` to the view.
 - **The chat bar**, at the foot of every view of the page: it writes to what is open, General or the thread (its
   placeholder says which; no "to:" select since D-73), Enter sends, Shift+Enter a new line; beside it the chief's state
   and the just-sent message's (sent, the chief told, waiting for the chief, read, answered); while the chat isn't on

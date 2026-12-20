@@ -1259,6 +1259,78 @@
   @apply flex flex-col gap-1.5 text-sm;
 }
 
+/*
+ * Where it stands and Staff at work, pinned under the thread's header (from lg a sibling of the scrolling part, never
+ * inside it; on a phone, where the page scrolls, sticky under the app's top bar). Capped: a third of the window's height
+ * (a quarter on a short one, 30% on a phone), its body scrolls inside.
+ */
+.chf-pin {
+  @apply sticky top-0 z-20 flex shrink-0 flex-col border-b bg-background lg:static;
+  max-height: 30vh;
+}
+
+@media (width >= 64rem) {
+  .chf-pin {
+    max-height: 33vh;
+  }
+}
+
+@media (height < 700px) {
+  .chf-pin {
+    max-height: 26vh;
+  }
+}
+
+.chf-pin-bar {
+  @apply flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1;
+}
+
+.chf-pin-toggle {
+  @apply -ml-1 flex min-w-0 cursor-pointer items-center gap-1 rounded px-1 py-1 text-left hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground;
+}
+
+.chf-pin-dot {
+  @apply ml-1 inline-block size-2 shrink-0 rounded-full bg-sky-500;
+}
+
+/* the "doing now" line, folded: only where there is room for a few words (not on a phone), one line cut short */
+.chf-pin-doing {
+  @apply hidden min-w-0 flex-1 text-xs sm:flex;
+}
+
+.chf-pin-staff {
+  @apply flex items-center gap-1.5 text-xs;
+}
+
+/* the text scrolls inside (never under three lines); the staff, the part with the agents' links, shrinks later and scrolls on its own below five lines */
+.chf-pin-body {
+  @apply flex min-h-0 flex-col gap-2 overflow-hidden px-4 pt-0 pb-3 text-sm;
+}
+
+.chf-pin-body > .chf-stands {
+  @apply min-h-14 shrink-[3] overflow-y-auto focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset;
+}
+
+.chf-pin-body > .chf-pin-staffs {
+  @apply min-h-20 overflow-y-auto;
+}
+
+.chf-worker-agent {
+  @apply flex min-w-0 cursor-pointer items-center gap-1 text-left [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground;
+}
+
+.chf-worker-agentline {
+  @apply flex flex-wrap gap-x-2;
+}
+
+.chf-worker-model {
+  @apply font-medium text-foreground/80;
+}
+
+.chf-member-agent {
+  @apply inline-flex cursor-pointer items-center gap-0.5 [&_svg]:size-3;
+}
+
 .chf-close-line {
   @apply text-xs;
 }
@@ -1276,6 +1348,8 @@
   .chf-thread > .chf-thread-head,
   .chf-thread > .chf-pane-head,
   .chf-thread-facts,
+  .chf-pin-bar,
+  .chf-pin-body,
   .chf-thread-in,
   .chf-thread-scroll .chf-stream {
     padding-inline: max(1rem, calc((100% - 48rem) / 2));

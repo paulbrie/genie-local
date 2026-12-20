@@ -295,6 +295,8 @@ export function ChiefPage() {
           project={project}
           onProject={setProject}
           headNote={voice.headNote}
+          team={team?.team ?? null}
+          chiefName={chiefName}
         />
       ) : null}
       <ChatBar chat={chatReady} target={target} chief={pill} problem={problem} onScreen={onScreen} reload={reload} extra={voice.toggle} onOpen={() => go("chat")} />

@@ -186,7 +186,7 @@ export type ThreadSummary = {
   doing?: DoingView | null;
 };
 
-export type WorkerView = { name: string; state: WorkerState; note: string | null; startedAt: string; updatedAt: string };
+export type WorkerView = { name: string; state: WorkerState; note: string | null; startedAt: string; updatedAt: string; /** the chief's agent it reported (`--agent`), the model it reported (`--model`) */ agentId?: string | null; model?: string | null };
 
 export type ThreadOutcome = { number: number; title: string; outcome: string; text: string; ref: string | null; at: string };
 
@@ -451,7 +451,7 @@ export function chatApi(d: ChatApiDeps) {
     const titles = new Map(decisions.map((x) => [x.number, x.title]));
     const auto = autoCloseAt(closeFactsOf(f));
     const decisionViews = decisions.map((x) => decisionView(x, events, t));
-    const workerViews = workers.map((w) => ({ name: w.name, state: w.state, note: w.note, startedAt: w.startedAt.toISOString(), updatedAt: w.updatedAt.toISOString() }));
+    const workerViews = workers.map((w) => ({ name: w.name, state: w.state, note: w.note, agentId: w.agentId, model: w.model, startedAt: w.startedAt.toISOString(), updatedAt: w.updatedAt.toISOString() }));
     const timeline = buildTimeline({
       thread: { createdAt: f.createdAt.toISOString(), origin: f.origin, createdBy: f.createdByName, summaryAt: iso(f.summaryAt), closedAt: iso(f.closedAt), closedHow: f.closedHow, closedBy: f.closedByName },
       from: from ? { id: from.id, by: from.by, author: from.author, text: from.body } : null,
