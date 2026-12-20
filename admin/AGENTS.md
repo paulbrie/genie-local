@@ -1346,7 +1346,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
 - The chief answers with `cos -- chat post [--thread <id>] [--re <id…>] "…"` (`-` for stdin, `--text-file`): kept as
   the chief's and drawn on the page as markdown-light (`light-text.ts`: paragraphs, `-` and `1.` lists, `**bold**`,
   `` `code` ``, fenced code blocks; parsed into a tree of plain strings that React draws as elements, never HTML; control,
-  hidden and bidi characters dropped). A post marks answered the messages named with `--re`, else every message of its
+  hidden and bidi characters dropped; a proposed command gets a copy button: every fenced block, and a line that is one
+  multi-word code span, alone or after text ending in a colon (`commandOfLine`, `copyTextOf` drops a leading `$ `), never code
+  inside a sentence). A post marks answered the messages named with `--re`, else every message of its
   stream (that thread, or the main chat) the chief has read and not answered. Refused whole, with the reason: text
   holding what looks like a key or a token (`SECRET_PATTERNS`), the page being read by members too.
 - Each of a person's messages shows where it is: sent (kept; "waiting for the chief" while it can't be told), told

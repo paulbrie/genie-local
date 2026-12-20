@@ -110,6 +110,31 @@ export function parseLight(text: string): Block[] {
   return blocks;
 }
 
+/**
+ * The command a line of inline marks proposes, or null. Only a line that is nothing but one code span (the spaces around
+ * it aside), or text ending in a colon followed by one code span at its end ("typed by you: `cmd`"); and only a span that
+ * reads as a command, more than one word ("sudo systemctl restart x"), so a file name or an identifier alone on a line
+ * (a list of `a.ts`) stays plain. Code inside a sentence is never one.
+ */
+export function commandOfLine(all: Inline[]): string | null {
+  const line = all.length && all[all.length - 1].t === "text" && !all[all.length - 1].v.trim() ? all.slice(0, -1) : all;
+  const last = line[line.length - 1];
+  if (!last || last.t !== "code") return null;
+  const before = line.slice(0, -1);
+  const rest = before.map((x) => x.v).join("").trim();
+  if (before.some((x) => x.t === "code")) return null;
+  if (rest && !(before.length === 1 && before[0].t === "text" && rest.endsWith(":"))) return null;
+  const cmd = last.v.trim();
+  return /\s/.test(cmd) ? cmd : null;
+}
+
+/** What copying a code block puts on the clipboard: a leading "$ " taken off each line, no trailing newline. */
+export function copyTextOf(code: string): string {
+  return code
+    .replace(/^(\s*)\$ /gm, "$1")
+    .replace(/\s+$/, "");
+}
+
 /** A message as one line of plain text (the rail, a pointer card, a quote): marks dropped, whitespace folded. */
 export function plainLine(text: string, max = 140): string {
   const t = cleanChatText(text)

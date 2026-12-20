@@ -866,6 +866,59 @@
   @apply overflow-x-auto rounded-md bg-muted p-2.5 font-mono text-xs leading-relaxed whitespace-pre;
 }
 
+/* the copy button of a proposed command (light-text.tsx): quiet, always there (no layout shift), full on hover or focus */
+.chf-copy {
+  @apply relative ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded align-middle text-muted-foreground opacity-60 outline-none hover:bg-muted hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.chf-copy svg {
+  @apply size-3.5;
+}
+
+.chf-copy[data-state="copied"] {
+  @apply text-emerald-700 opacity-100 dark:text-emerald-400;
+}
+
+.chf-copy[data-state="failed"] {
+  @apply text-amber-700 opacity-100 dark:text-amber-400;
+}
+
+.chf-prewrap {
+  @apply relative;
+}
+
+.chf-prewrap > .chf-pre {
+  @apply pr-8;
+}
+
+.chf-prewrap > .chf-copy {
+  @apply absolute top-1 right-1 m-0 bg-muted;
+}
+
+/* touch: a bigger target, never faded */
+@media (pointer: coarse) {
+  .chf-copy {
+    @apply size-7 opacity-100;
+  }
+  .chf-copy::after {
+    content: "";
+    @apply absolute -inset-1;
+  }
+  .chf-prewrap > .chf-pre {
+    @apply pr-10;
+  }
+}
+
+@media (forced-colors: active) {
+  .chf-copy {
+    opacity: 1;
+    color: ButtonText;
+  }
+  .chf-copy:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+
 .chf-pictures {
   @apply mt-1.5 flex flex-wrap gap-1.5;
 }

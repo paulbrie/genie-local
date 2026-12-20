@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { LightText } from "../../components/chief/light-text";
-import { cleanChatText, inlines, parseLight, plainLine } from "./light-text";
+import { cleanChatText, commandOfLine, copyTextOf, inlines, parseLight, plainLine } from "./light-text";
 
 const ch = (n: number) => String.fromCodePoint(n);
 const html = (text: string) => renderToStaticMarkup(createElement(LightText, { text }));
@@ -71,5 +71,37 @@ describe("chief chat: markdown-light", () => {
   it("one plain line for a quote or the rail", () => {
     assert.equal(plainLine("**Pushed** `abc`\n\n- one\n```\ncode\n```"), "Pushed abc - one code");
     assert.equal(plainLine("x".repeat(200), 10), `${"x".repeat(9)}…`);
+  });
+});
+
+describe("chief chat: proposed commands", () => {
+  const cmd = (s: string) => commandOfLine(inlines(s));
+  it("a line that is only one code span of a command, or a colon then one at the end", () => {
+    assert.equal(cmd("`sudo systemctl restart muse-local`"), "sudo systemctl restart muse-local");
+    assert.equal(cmd("  `npm test`  "), "npm test");
+    assert.equal(cmd("typed by you: `sudo systemctl restart muse-local`"), "sudo systemctl restart muse-local");
+  });
+  it("not code inside a sentence, a lone word or file name, two spans, bold, empty", () => {
+    assert.equal(cmd("Edit `src/a.ts` and run it"), null);
+    assert.equal(cmd("run it with `npm test`"), null);
+    assert.equal(cmd("`src/a.ts`"), null);
+    assert.equal(cmd("`ls`"), null);
+    assert.equal(cmd("`npm test` and `npm run lint`"), null);
+    assert.equal(cmd("see `a b`: `npm test`"), null);
+    assert.equal(cmd("**done:** `npm test`"), null);
+    assert.equal(cmd("plain"), null);
+    assert.equal(commandOfLine([]), null);
+  });
+  it("copy text drops a leading $ per line and the trailing newline", () => {
+    assert.equal(copyTextOf("$ cd /opt\n$ npm test\n"), "cd /opt\nnpm test");
+    assert.equal(copyTextOf("echo $HOME\n  $ ls -l"), "echo $HOME\n  ls -l");
+    assert.equal(copyTextOf("\n"), "");
+  });
+  it("renders a button for a block and a command line, none in a sentence", () => {
+    const n = (t: string) => (html(t).match(/chf-copy"/g) ?? []).length;
+    assert.equal(n("```\n$ a\n$ b\n```"), 1);
+    assert.equal(n("One command:\n`sudo systemctl restart x`"), 1);
+    assert.equal(n("- typed by you: `sudo reboot now`\n- `x.ts`"), 1);
+    assert.equal(n("Edit `a.ts` then `npm test` please"), 0);
   });
 });
