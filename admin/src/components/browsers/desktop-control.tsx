@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, ClipboardCopy, File, Folder, ListTree, Monitor, Play, Sparkles, Upload } from "lucide-react";
+import { Camera, ClipboardCopy, File, Folder, ListTree, Monitor, Play, RotateCw, Sparkles, Square, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -9,6 +9,23 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { BASE_PATH } from "@/lib/config";
+import {
+  chatError,
+  chatRequest,
+  chatStream,
+  DIALECT_NAME,
+  foldPieces,
+  fromAppState,
+  modelFacts,
+  modelsFault,
+  modelsWords,
+  precheck,
+  reasoningLabel,
+  secondsLabel,
+  stateSig,
+  type ModelsAnswer,
+  type Piece,
+} from "@/lib/browsers/local-models-core";
 import { cn } from "@/lib/utils";
 
 const API = `${BASE_PATH}/api/browsers`;
@@ -24,8 +41,8 @@ type DesktopState = {
   allow?: { screen?: boolean; input?: boolean; shell?: boolean; files?: boolean; models?: boolean };
   /** what macOS lets the app do (Screen Recording, Accessibility) */
   permissions?: { screen?: boolean; accessibility?: boolean };
-  /** its local models (Ollama), when allowed */
-  models?: { url?: string; list?: { name: string; size?: number; parameters?: string }[]; error?: string } | null;
+  /** its local models as the app lists them (Ollama's way only), when allowed */
+  models?: { url?: string; list?: { name: string; size?: number; family?: string; parameters?: string }[]; error?: string } | null;
   runs?: number;
 };
 
@@ -58,7 +75,8 @@ function keyName(e: React.KeyboardEvent): string | null {
 
 /**
  * A paired computer (Spiridush Desktop): its screens live, mouse and keyboard, its UI, a shell, files, the
- * clipboard, apps; its local models (Ollama) when its owner shares them, and only those when that is all it shares.
+ * clipboard, apps; its local models (Ollama's or an OpenAI-style server's) when its owner shares them, and only
+ * those when that is all it shares.
  */
 export function DesktopControl({
   id,
@@ -71,7 +89,7 @@ export function DesktopControl({
   id: number;
   name: string;
   state: DesktopState;
-  /** its local models are this server's own Ollama (server/ollama-gateway.mjs) */
+  /** its local models are this server's own (server/ollama-gateway.mjs, the box's loopback :11434) */
   servesOllama?: boolean;
   /** where that gateway listens on the box ("" when off) */
   gateway?: string;
@@ -127,8 +145,9 @@ export function DesktopControl({
         )}
       </div>
       {!only && shown && <Screen key={shown.id} display={shown} run={run} />}
-      <div className="grid gap-3 lg:grid-cols-2">
-        {allow.models && <Models id={id} state={state} servesOllama={servesOllama} gateway={gateway} onChanged={onChanged} />}
+      {/* grid-cols-1: one column whose panels may be narrower than their longest line (a URL), on a phone */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <Models key={id} id={id} state={state} servesOllama={servesOllama} gateway={gateway} onChanged={onChanged} />
         {!only && (
           <>
             <Shell run={run} />
@@ -142,10 +161,31 @@ export function DesktopControl({
   );
 }
 
+/** A chat with one model: the reasoning and the answer as they arrive, and how it ended. */
+type Exchange = {
+  model: string;
+  started: number;
+  /** when its first reasoning or answer arrived */
+  firstAt?: number;
+  /** when its answer began (the reasoning ends there) */
+  answerAt?: number;
+  reasoning: string;
+  answer: string;
+  finish?: string;
+  ended?: number;
+  stopped?: boolean;
+  error?: string;
+};
+
+const failedAnswer = (error: string): ModelsAnswer => ({ state: "failed", dialect: null, models: [], tried: [], error });
+
 /**
- * The computer's local models: the list its app reports, and a prompt to try one, streamed as the model writes
- * (POST /api/browsers/<id>/ollama/api/chat: Ollama's own chat call, an NDJSON line per piece). Agents and tools
- * take the same path: `<admin>/api/browsers/<id>/ollama` is that computer's Ollama.
+ * The computer's local models, whichever API its server speaks (local-models-core.ts): Ollama's list as its app
+ * reports it in its state (no call), else `GET /api/browsers/<id>/models`, which asks the server Ollama's way and
+ * then the OpenAI-style way (asked once, again when the app's state changes, and on Check again: each ask shows on
+ * that computer's screen). A prompt tries the chosen model, streamed as it writes (`/api/chat` for Ollama, NDJSON;
+ * `/v1/chat/completions` for an OpenAI-style server, server-sent events), the reasoning apart from the answer.
+ * Agents and tools take the same path: `<admin>/api/browsers/<id>/ollama` is that computer's model server.
  */
 function Models({
   id,
@@ -160,14 +200,13 @@ function Models({
   gateway: string;
   onChanged?: () => void;
 }) {
-  const m = state.models;
   const [marking, setMarking] = useState(false);
   const mark = async (on: boolean) => {
     setMarking(true);
     try {
       const res = await fetch(`${API}/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ servesOllama: on }) });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
-      toast.success(on ? `${gateway || "the box"}: this server's Ollama is ${state.hostname ?? "this computer"}'s now` : "No longer this server's Ollama");
+      toast.success(on ? `${gateway || "the box"}: this server's local models are ${state.hostname ?? "this computer"}'s now` : "No longer this server's local models");
       onChanged?.();
     } catch (e) {
       toast.error((e as Error).message);
@@ -175,103 +214,248 @@ function Models({
       setMarking(false);
     }
   };
-  const list = m?.list ?? [];
+
+  // What is known without a call: Ollama's list from the app's state, or not shared, or paused.
+  const known = precheck({ kind: "desktop", state }) ?? fromAppState(state.models);
+  const sig = stateSig(state);
+  const [asked, setAsked] = useState<{ sig: string; answer: ModelsAnswer } | null>(null);
+  const [asking, setAsking] = useState(false);
+  const seq = useRef(0);
+  const ask = useCallback(
+    async (fresh: boolean) => {
+      const n = ++seq.current;
+      setAsking(true);
+      let answer: ModelsAnswer;
+      try {
+        const res = await fetch(`${API}/${id}/models${fresh ? "?fresh=1" : ""}`, { cache: "no-store" });
+        const j = await res.json().catch(() => null);
+        answer = j && typeof j.state === "string" && Array.isArray(j.models) ? (j as ModelsAnswer) : failedAnswer(j?.error ?? `HTTP ${res.status}`);
+      } catch (e) {
+        answer = failedAnswer((e as Error).message);
+      }
+      if (n !== seq.current) return;
+      setAsked({ sig, answer });
+      setAsking(false);
+    },
+    [id, sig],
+  );
+  const needed = !known;
+  useEffect(() => {
+    if (!needed) return;
+    const t = setTimeout(() => void ask(false), 0);
+    return () => clearTimeout(t);
+  }, [needed, ask]);
+  // the last answer stays while the next is asked (this panel is keyed by the computer)
+  const answer = known ?? asked?.answer ?? null;
+  const ready = answer?.state === "ready" && !!answer.dialect;
+  const dialect = ready ? answer.dialect : null;
+  const list = ready ? answer.models : [];
+
   const [model, setModel] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [out, setOut] = useState("");
-  const [busy, setBusy] = useState(false);
-  const chosen = list.some((x) => x.name === model) ? model : (list[0]?.name ?? "");
+  const [ex, setEx] = useState<Exchange | null>(null);
+  const [now, setNow] = useState(0);
+  const stopper = useRef<AbortController | null>(null);
+  const busy = !!ex && !ex.ended;
+  const chosen = list.some((x) => x.id === model) ? model : (list[0]?.id ?? "");
+  const chosenModel = list.find((x) => x.id === chosen);
   const base = `${location.origin}${API}/${id}/ollama`;
 
-  const ask = async () => {
+  // the clock of an answer under way, so a long think reads as one, not as a hang
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, [busy]);
+  // leaving the page stops the reading (the model may finish on its own on the computer)
+  useEffect(() => {
+    const s = stopper;
+    return () => s.current?.abort();
+  }, []);
+
+  const send = async () => {
     const q = prompt.trim();
-    if (!q || !chosen) return;
-    setBusy(true);
-    setOut("");
+    if (!q || !chosen || !dialect || busy) return;
+    const ctl = new AbortController();
+    stopper.current = ctl;
+    const started = Date.now();
+    setNow(started);
+    setEx({ model: chosen, started, reasoning: "", answer: "" });
+    const patch = (f: (e: Exchange) => Exchange) => setEx((e) => (e && e.started === started ? f(e) : e));
+    const take = (pieces: Piece[]) => {
+      const add = foldPieces(pieces);
+      if (add.answer || add.reasoning || add.finish) {
+        const at = Date.now();
+        patch((e) => ({
+          ...e,
+          reasoning: e.reasoning + add.reasoning,
+          answer: e.answer + add.answer,
+          finish: add.finish ?? e.finish,
+          firstAt: e.firstAt ?? (add.answer || add.reasoning ? at : undefined),
+          answerAt: e.answerAt ?? (add.answer ? at : undefined),
+        }));
+      }
+      if (add.error) throw new Error(add.error);
+    };
     try {
-      const res = await fetch(`${API}/${id}/ollama/api/chat`, {
+      const req = chatRequest(dialect, chosen, q);
+      const res = await fetch(`${API}/${id}/ollama${req.path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-spiridush-by": "Spiridush" },
-        body: JSON.stringify({ model: chosen, messages: [{ role: "user", content: q }], stream: true }),
+        body: JSON.stringify(req.body),
+        signal: ctl.signal,
       });
-      if (!res.ok || !res.body) {
-        const t = await res.text();
-        let why = t.slice(0, 300) || `HTTP ${res.status}`;
-        try {
-          why = JSON.parse(t).error ?? why;
-        } catch {
-          /* not JSON */
-        }
-        throw new Error(why);
-      }
+      if (!res.ok || !res.body) throw new Error(chatError(res.status, await res.text()));
       const reader = res.body.getReader();
       const dec = new TextDecoder();
-      let buf = "";
+      const stream = chatStream(dialect);
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const lines = buf.split("\n");
-        buf = lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          let j: { message?: { content?: string }; error?: string };
-          try {
-            j = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          if (j.error) throw new Error(j.error);
-          if (j.message?.content) setOut((o) => o + j.message!.content);
-        }
+        take(stream.push(dec.decode(value, { stream: true })));
       }
+      take(stream.push(dec.decode()));
+      take(stream.end());
+      patch((e) => ({ ...e, ended: Date.now() }));
     } catch (e) {
-      toast.error((e as Error).message);
+      const stopped = ctl.signal.aborted;
+      patch((x) => ({ ...x, ended: Date.now(), stopped, error: stopped ? undefined : (e as Error).message }));
     } finally {
-      setBusy(false);
+      if (stopper.current === ctl) stopper.current = null;
     }
   };
+  const stop = () => stopper.current?.abort();
+
+  const end = ex ? (ex.ended ?? Math.max(now, ex.started)) : 0;
+  const thinking = busy && !!ex?.reasoning && !ex.answer;
+  const shownGateway = gateway && (ready || servesOllama);
 
   return (
-    <Panel title="Local models" icon={<Sparkles className="size-3.5" />}>
-      {!m ? (
-        <div className="text-xs text-muted-foreground">Waiting for the app to say which models it has…</div>
-      ) : m.error ? (
-        <div className="text-xs text-destructive">Ollama isn&apos;t answering on that computer ({m.url}): {m.error}</div>
-      ) : list.length === 0 ? (
-        <div className="text-xs text-muted-foreground">Ollama answers at {m.url} but has no model yet.</div>
+    <Panel
+      title="Local models"
+      icon={<Sparkles className="size-3.5" />}
+      aside={
+        dialect && (
+          <Badge variant="outline" title={dialect === "ollama" ? "It speaks Ollama's API (/api/…)" : "It speaks the OpenAI-style API (/v1/…), as Muse, llama.cpp, vLLM or LM Studio do"}>
+            {DIALECT_NAME[dialect]}
+          </Badge>
+        )
+      }
+    >
+      {!answer ? (
+        <div className="text-xs text-muted-foreground" role="status">
+          Asking the computer which models it has…
+        </div>
+      ) : !ready ? (
+        <div className="flex flex-wrap items-start gap-x-2 gap-y-1 text-xs">
+          <span className={cn("min-w-0 flex-1", modelsFault(answer.state) ? "text-destructive" : "text-muted-foreground")} title={answer.error}>
+            {modelsWords(answer)}
+          </span>
+          {!known && (
+            <Button size="xs" variant="ghost" onClick={() => void ask(true)} disabled={asking}>
+              <RotateCw className={cn(asking && "animate-spin")} /> Check again
+            </Button>
+          )}
+        </div>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-1.5">
             {list.map((x) => (
               <button
-                key={x.name}
+                key={x.id}
                 type="button"
-                onClick={() => setModel(x.name)}
-                className={cn("rounded-full border px-2 py-0.5 font-mono text-[11px]", x.name === chosen ? "border-primary bg-primary/10" : "text-muted-foreground hover:bg-muted")}
-                title={[x.parameters, x.size && `${(x.size / 1e9).toFixed(1)} GB`].filter(Boolean).join(" · ")}
+                onClick={() => setModel(x.id)}
+                aria-pressed={x.id === chosen}
+                className={cn("rounded-full border px-2 py-0.5 font-mono text-[11px]", x.id === chosen ? "border-primary bg-primary/10" : "text-muted-foreground hover:bg-muted")}
+                title={modelFacts(x).join(" · ") || undefined}
               >
-                {x.name}
+                {x.id}
               </button>
             ))}
             {!!state.runs && <span className="text-xs text-muted-foreground">answering ({state.runs})</span>}
           </div>
-          {out && <pre className="max-h-56 overflow-auto rounded-md bg-muted/50 p-2 text-xs whitespace-pre-wrap">{out}</pre>}
-          <form onSubmit={(e) => (e.preventDefault(), ask())}>
-            <Input value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={busy} placeholder={busy ? `${chosen} is writing…` : `Ask ${chosen}…`} className="h-8 text-xs" />
-          </form>
-          <div className="truncate font-mono text-[11px] text-muted-foreground" title="Point an Ollama client at this address: it is that computer's Ollama, with your session or the agents' key in front">
-            {base}
+          <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+            <span className="min-w-0 flex-1">
+              {[chosenModel && modelFacts(chosenModel).filter((f) => !f.startsWith("owned by")).join(" · "), modelsWords(answer)].filter(Boolean).join(" · ")}
+            </span>
+            {!known && (
+              <Button size="xs" variant="ghost" onClick={() => void ask(true)} disabled={asking} title="Ask the computer again which models it has">
+                <RotateCw className={cn(asking && "animate-spin")} /> Check again
+              </Button>
+            )}
           </div>
-          {gateway && (
-            <label className="flex items-start gap-2 border-t pt-2 text-xs" title="Anything on this server that speaks Ollama (an agent's curl, the ollama CLI, an app's ollama client with its default host) then uses this computer's models through the box's loopback port, with no key and no configuration; one computer at a time">
-              <Checkbox checked={servesOllama} onCheckedChange={(v) => void mark(!!v)} disabled={marking} className="mt-0.5" />
-              <span>
-                Serve as this server&apos;s Ollama: <span className="font-mono">http://{gateway}</span> on the box is this computer&apos;s Ollama
-              </span>
-            </label>
+          {ex && (
+            <div className="flex flex-col gap-1.5" aria-busy={busy}>
+              {ex.reasoning && (
+                <details className="rounded-md border border-dashed px-2 py-1 text-[11px] text-muted-foreground">
+                  <summary className="cursor-pointer select-none">
+                    {thinking && <span aria-hidden className="mr-1.5 inline-block size-1.5 animate-pulse rounded-full bg-current align-middle" />}
+                    Reasoning · {reasoningLabel(ex.reasoning.length, (ex.answerAt ?? end) - (ex.firstAt ?? ex.started), thinking)}
+                  </summary>
+                  <pre className="mt-1 max-h-40 overflow-auto font-sans whitespace-pre-wrap">{ex.reasoning}</pre>
+                </details>
+              )}
+              {busy && !ex.reasoning && !ex.answer && (
+                <div className="text-xs text-muted-foreground">
+                  Waiting for {ex.model}… {secondsLabel(end - ex.started)} s
+                </div>
+              )}
+              {ex.answer && <pre className="max-h-56 overflow-auto rounded-md bg-muted/50 p-2 text-xs whitespace-pre-wrap">{ex.answer}</pre>}
+              {ex.ended &&
+                (ex.error ? (
+                  <div className="text-xs text-destructive" role="alert">
+                    {ex.model} couldn&apos;t answer: {ex.error}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-muted-foreground" role="status">
+                    {ex.stopped
+                      ? `Stopped after ${secondsLabel(ex.ended - ex.started)} s`
+                      : !ex.answer
+                        ? `${ex.model} gave no answer (${secondsLabel(ex.ended - ex.started)} s)`
+                        : ex.finish === "length"
+                          ? `Cut off at its length limit after ${secondsLabel(ex.ended - ex.started)} s`
+                          : `Answered in ${secondsLabel(ex.ended - ex.started)} s`}
+                  </div>
+                ))}
+            </div>
           )}
+          <form className="flex gap-1.5" onSubmit={(e) => (e.preventDefault(), void send())}>
+            <Input
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              disabled={busy}
+              aria-label={`Ask ${chosen}`}
+              placeholder={busy ? `${ex?.model} is ${thinking ? "thinking" : "writing"}…` : `Ask ${chosen}…`}
+              className="h-8 text-xs"
+            />
+            {busy && (
+              <Button type="button" size="sm" variant="outline" onClick={stop}>
+                <Square /> Stop
+              </Button>
+            )}
+          </form>
+          <div
+            className="truncate font-mono text-[11px] text-muted-foreground"
+            title={
+              dialect === "openai"
+                ? "An OpenAI client's base URL: it is that computer's model server, with your session or the agents' key in front"
+                : "Point an Ollama client at this address: it is that computer's model server, with your session or the agents' key in front"
+            }
+          >
+            {dialect === "openai" ? `${base}/v1` : base}
+          </div>
         </>
+      )}
+      {shownGateway && (
+        <label
+          className="flex items-start gap-2 border-t pt-2 text-xs"
+          title="Anything on this server that speaks Ollama's API or the OpenAI-style one (an agent's curl, the ollama CLI, an app's client with its default host, or an OpenAI client with the base URL …/v1) then uses this computer's models through the box's loopback port, with no key and no configuration; one computer at a time"
+        >
+          <Checkbox checked={servesOllama} onCheckedChange={(v) => void mark(!!v)} disabled={marking} className="mt-0.5" />
+          <span>
+            Serve as this server&apos;s local models: <span className="font-mono">http://{gateway}</span> on the box is this computer&apos;s model server
+          </span>
+        </label>
       )}
     </Panel>
   );
@@ -392,12 +576,26 @@ function Screen({ display, run }: { display: Display; run: Run }) {
   );
 }
 
-function Panel({ title, icon, children, className }: { title: string; icon: React.ReactNode; children: React.ReactNode; className?: string }) {
+function Panel({
+  title,
+  icon,
+  aside,
+  children,
+  className,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  /** at the right of the title */
+  aside?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+}) {
   return (
     <div className={cn("flex flex-col gap-2 rounded-lg border p-2.5", className)}>
       <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
         {icon}
         {title}
+        {aside && <span className="ml-auto">{aside}</span>}
       </div>
       {children}
     </div>

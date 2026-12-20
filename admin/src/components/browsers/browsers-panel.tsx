@@ -83,7 +83,7 @@ const browserLabel = (ua?: string) => {
 /** Pair browsers with the Spiridush Bridge extension, and drive the tabs they share. */
 export function BrowsersPanel() {
   const [browsers, setBrowsers] = useState<Browser[] | null>(null);
-  // where this box's own Ollama listens (server/ollama-gateway.mjs), "" when off
+  // where this box's own local models listen (server/ollama-gateway.mjs, Ollama's port), "" when off
   const [gateway, setGateway] = useState("");
   // the hub's protocol and the oldest it serves (null: no hub, or an admin from before the field)
   const [protocol, setProtocol] = useState<Protocol | null>(null);
@@ -248,7 +248,7 @@ export function BrowsersPanel() {
                       b.info.os,
                       b.info.hostname,
                       modelsOnly(b.state.allow) ? "local models only" : b.state.allow?.models ? "local models" : null,
-                      b.servesOllama ? "this server's Ollama" : null,
+                      b.servesOllama ? "this server's local models" : null,
                       b.state.models?.list?.length ? `${b.state.models.list.length} model${b.state.models.list.length === 1 ? "" : "s"}` : null,
                     ]
                       .filter(Boolean)

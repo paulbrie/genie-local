@@ -83,6 +83,7 @@ export const API_ROUTES = [
   "/api/browsers/[id]",
   "/api/browsers/[id]/command",
   "/api/browsers/[id]/events",
+  "/api/browsers/[id]/models",
   "/api/browsers/[id]/ollama/[...path]",
   "/api/browsers/ext/key",
   "/api/browsers/ext/screen",

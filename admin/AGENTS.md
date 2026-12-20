@@ -836,6 +836,30 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
     `GET|POST /api/browsers/[id]/ollama/[...path]` is that computer's Ollama from here (the path Ollama's own, the
     body streamed as it comes, a refusal a 502): the panel's Local models (the list from its state, a prompt
     streamed), browsers-mcp's `desktop_models` and `desktop_models_chat`, or any Ollama client pointed at it.
+    **Either dialect**: the app also relays the OpenAI-style `GET /v1/models`, `POST /v1/chat/completions`,
+    `/v1/completions`, `/v1/embeddings`, so the server at its address may be Ollama or one speaking only the
+    OpenAI-style API (Meta's Muse server for Glimmer, llama.cpp, vLLM, LM Studio); the app knows nothing of the
+    dialect and its state lists models Ollama's way only (Muse's: `{url, error: "HTTP 404 Not Found"}`). The panel
+    (`Models` in desktop-control.tsx, its logic in `src/lib/browsers/local-models-core.ts`, pure and tested) takes the
+    state's list when there is one (Ollama, no call); otherwise it asks `GET /api/browsers/[id]/models`, which relays
+    `/api/tags`, and when that isn't Ollama's (a 404, or a body that isn't its list) `/v1/models`, and answers `{state,
+    dialect, models: [{id, contextLength?, size?, parameters?, family?, ownedBy?}], url?, tried, error?}`, 200 for
+    every state: `ready`, `empty`, `offline`, `paused`, `not-allowed` (the switch in the app's Settings), `no-server`
+    (nothing listens at the app's address: the app's "… didn't answer"), `neither` (both calls' statuses said),
+    `failed` (the refusal as said). What the live state says (not connected, paused, not shared) needs no call; an
+    answer is kept 30 s for the same state (`stateSig`), `?fresh=1` (Check again) asks again. Never on a timer: each
+    relayed call shows on the computer's screen. The panel says the dialect ("Ollama" / "OpenAI-style"), each model's
+    facts (`modelFacts`: Muse's `context_length`), and for an OpenAI-style server the base URL with `/v1`. Its chat
+    (`chatRequest`): Ollama's `/api/chat` with the very body it always sent, else `/v1/chat/completions` with
+    `stream: true`; `chatStream` reads Ollama's NDJSON or the server-sent events (`data:` lines, split anywhere, CRLF,
+    comments, no blank lines, `[DONE]`; a JSON body when it doesn't stream), with `delta.reasoning_content` or
+    `reasoning` (and Ollama's `message.thinking`) apart from the answer: a collapsed, quiet "Reasoning · thinking…
+    N characters · s" while only it arrives (Muse thinks for seconds first), "Waiting for <model>… s" before
+    anything, a Stop button (it stops the reading: the model ends on its own on the computer, the relay has no
+    cancel), errors in words (`chatError`, `bodyError`: OpenAI's `{error: {message}}`, vLLM's, FastAPI's `detail`,
+    the relay's refusal as said). The gateway below relays either dialect as it is. browsers-mcp's two tools still
+    ask Ollama's way only. Tried 2026-12-20 on a throwaway admin with a stand-in app and stand-in servers of each
+    kind, and once with the owner's Mac (Muse, `glimmer_1_5`) through this box's gateway.
     **This box's own Ollama** (`server/ollama-gateway.mjs`): an HTTP listener on the loopback, port 11434 (Ollama's
     default; `OLLAMA_GATEWAY=host:port`, or `off`), relaying every call through the hub to the computer marked
     "Serve as this server's Ollama" (`browser_links.serves_ollama`, one at a time: `setServesOllama`,

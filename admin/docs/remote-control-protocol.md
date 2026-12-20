@@ -111,7 +111,7 @@ Hub → client:
 The app's commands (`actions.rs`; `models.rs` for `ollama`). "Needs" is the switch in the app's Settings
 (`allow.*`) without which it answers "… is switched off on this computer"; while paused only `info` and
 `displays` answer. Sent by P (the Remote Control page, `desktop-control.tsx`), M (`browsers-mcp.mjs`'s `desktop_*`
-tools), G (the Ollama route and the gateway).
+tools), G (the Ollama route, the models route and the gateway).
 
 | command | args | needs | answers | from |
 |---|---|---|---|---|
@@ -218,6 +218,9 @@ proxy-rules.ts lets them past the session and Origin checks).
   memory), waiting up to 60 s for one. The hub adds `connected` `{ip}`, `disconnected`, `unpaired` and `outdated`
   `{proto, minProto, version}`; the extension sends the rest.
 - `GET|POST /api/browsers/[id]/ollama/[...path]`: above.
+- `GET /api/browsers/[id]/models[?fresh=1]`: the computer's models whichever API its server speaks (`/api/tags`, else
+  `/v1/models`, relayed with `ollama`) → `{state, dialect: "ollama" | "openai" | null, models, url?, tried, error?,
+  checkedAt}`, 200 for every state (`src/lib/browsers/local-models-core.ts`; kept 30 s for the same state).
 - `GET /api/browsers/extension`: the extension as a zip, its `config.js` pointing at this admin.
 - The clients' own, with the token: `GET ext/terminals`, `GET ext/screen?terminal=`, `POST ext/talk {text, terminal?,
   project?, name?, page?, computer?}` (the app's chat sends `computer: true`), `POST ext/key {terminal, key}`. The
