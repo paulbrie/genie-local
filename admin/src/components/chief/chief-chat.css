@@ -276,8 +276,18 @@
   @apply flex;
 }
 
+/* the rail's ground a step darker than the page, for contrast (light: the muted token at full strength; dark: 45% of it) */
 .chf-rail {
-  @apply relative bg-muted/30 lg:flex lg:border-r;
+  @apply relative bg-muted lg:flex lg:border-r dark:bg-muted/45;
+}
+
+/* the rail's quiet ink (--muted-foreground, the numbers, the tags) kept at 4.5:1 or more on its darker ground */
+.chf-rail {
+  --muted-foreground: oklch(0.5 0 0);
+}
+
+.dark .chf-rail {
+  --muted-foreground: oklch(0.708 0 0);
 }
 
 .chf-main {
