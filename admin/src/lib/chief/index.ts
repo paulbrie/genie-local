@@ -87,6 +87,8 @@ export function startChiefSweeper(): void {
           const closed = await chat.closeDue(db).catch(() => []);
           if (closed.length) console.log(`[chief] closed by themselves: ${closed.map((id) => `T-${id}`).join(", ")}`);
         }
+        // the Usage tab's reading of the records (src/lib/usage): every 5 minutes, never waited on
+        void import("../usage").then((u) => u.usageTick(), () => {});
         // the attachments' orphans, stray files and cap: every 10 minutes
         if (Date.now() - sweptAttachments >= ATTACH_LIMITS.sweepMs) {
           sweptAttachments = Date.now();

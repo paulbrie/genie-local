@@ -386,6 +386,13 @@
       "when": 1797770000000,
       "tag": "0054_chief_staff_model",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797780000000,
+      "tag": "0055_usage_daily",
+      "breakpoints": true
     }
   ]
 }

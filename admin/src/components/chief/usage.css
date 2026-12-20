@@ -1,0 +1,283 @@
+/*
+ * The Chief of Staff page's Usage tab and the header's total (usage-view.tsx, usage-chart.tsx). Named `chf-us-` classes
+ * built with @apply, as chief.css and chief-chat.css and for the same reason (a deploy's build can hand back the
+ * previous client stylesheet for utilities seen for the first time).
+ *
+ * The rows' colours are the dataviz reference palette's eight categorical hues, each stepped for light and for dark,
+ * fixed by what the row is, never by its rank: Claude's families keep the admin's own (the Agents overlay's: Opus orange,
+ * Sonnet blue, Haiku green, Fable and Mythos violet), Codex aqua, Muse magenta, codex-box yellow, other Claude models
+ * red. The chart stacks them in core.ts' STACK_ORDER, chosen with the palette's validator (its comment says how).
+ */
+@reference "../../app/globals.css";
+
+.chf-us,
+.chf-us-total {
+  --us-1: #257de0;
+  --us-2: #f47230;
+  --us-3: #00b894;
+  --us-4: #f2a600;
+  --us-5: #ee7fac;
+  --us-6: #008a17;
+  --us-7: #6a4ce2;
+  --us-8: #ec4647;
+}
+
+:where(.dark) .chf-us,
+:where(.dark) .chf-us-total {
+  --us-1: #338ced;
+  --us-2: #e76624;
+  --us-3: #00a888;
+  --us-4: #d28e05;
+  --us-5: #e24d8b;
+  --us-6: #0aac23;
+  --us-7: #9887ef;
+  --us-8: #eb6263;
+}
+
+.chf-us [data-colour="sonnet"] {
+  --us-c: var(--us-1);
+}
+.chf-us [data-colour="opus"] {
+  --us-c: var(--us-2);
+}
+.chf-us [data-colour="codex"] {
+  --us-c: var(--us-3);
+}
+.chf-us [data-colour="muse"] {
+  --us-c: var(--us-5);
+}
+.chf-us [data-colour="box"] {
+  --us-c: var(--us-4);
+}
+.chf-us [data-colour="haiku"] {
+  --us-c: var(--us-6);
+}
+.chf-us [data-colour="fable"] {
+  --us-c: var(--us-7);
+}
+.chf-us [data-colour="other"] {
+  --us-c: var(--us-8);
+}
+
+/* ─── The header's total ─────────────────────────────────────────────── */
+
+.chf-us-total {
+  @apply inline-flex h-6 items-center gap-1.5 rounded-full border bg-background px-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground [&>svg]:size-3.5;
+}
+
+.chf-us-total b {
+  @apply font-semibold text-foreground;
+}
+
+/* ─── The tab ────────────────────────────────────────────────────────── */
+
+.chf-us {
+  @apply flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-3 pb-24;
+}
+
+.chf-us-bar {
+  @apply flex flex-wrap items-center gap-x-3 gap-y-2;
+}
+
+.chf-us-seg {
+  @apply inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5;
+}
+
+.chf-us-seg button {
+  @apply inline-flex h-7 items-center rounded-md px-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-sm aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-sm;
+}
+
+.chf-us-check {
+  @apply inline-flex items-center gap-1.5 text-sm text-muted-foreground select-none;
+}
+
+.chf-us-status {
+  @apply text-xs text-muted-foreground lg:ml-auto;
+}
+
+.chf-us-status[data-busy] {
+  @apply text-amber-800 dark:text-amber-300;
+}
+
+.chf-us-note {
+  @apply max-w-[80ch] text-xs leading-relaxed text-muted-foreground;
+}
+
+.chf-us-h {
+  @apply text-sm font-semibold;
+}
+
+.chf-us-block {
+  @apply flex flex-col gap-2;
+}
+
+/* the tables: a row a model (a thread, a project), the numbers at the right in tabular figures */
+.chf-us-table {
+  @apply w-full border-collapse text-sm;
+}
+
+.chf-us-table thead th {
+  @apply border-b px-2 py-1.5 text-left text-xs font-medium whitespace-nowrap text-muted-foreground;
+}
+
+/* (a row's name: a header cell, read so by screen readers, drawn as the row's first cell) */
+.chf-us-table tbody th {
+  @apply border-b px-2 py-2 text-left align-top font-normal;
+}
+
+.chf-us-table td {
+  @apply border-b px-2 py-2 align-top;
+}
+
+.chf-us-table th.chf-us-num,
+.chf-us-table td.chf-us-num {
+  @apply text-right whitespace-nowrap tabular-nums;
+}
+
+.chf-us-table tr[data-total] td,
+.chf-us-table tr[data-total] th {
+  @apply border-b-0 border-t-2 font-semibold;
+}
+
+.chf-us-table tr[data-counted="no"] td,
+.chf-us-table tr[data-zero] td,
+.chf-us-table tr[data-zero] th {
+  @apply text-muted-foreground;
+}
+
+.chf-us-name {
+  @apply flex items-start gap-2;
+}
+
+.chf-us-swatch {
+  @apply mt-1 size-2.5 shrink-0 rounded-sm;
+  background: var(--us-c, var(--muted-foreground));
+}
+
+/* (a row not counted: an empty swatch, so its colour isn't read as a count) */
+.chf-us-table tr[data-counted="no"] .chf-us-swatch {
+  @apply border border-dashed border-muted-foreground bg-transparent;
+}
+
+.chf-us-name-main {
+  @apply flex min-w-0 flex-col gap-0.5;
+}
+
+.chf-us-sub {
+  @apply text-xs font-normal text-muted-foreground;
+}
+
+/* (a money cell's note under its figure wraps, narrow, so it never widens the table) */
+.chf-us-table td.chf-us-num .chf-us-sub {
+  @apply ml-auto max-w-[18ch] whitespace-normal;
+}
+
+.chf-us-ids {
+  @apply font-mono text-[11px] break-all text-muted-foreground;
+}
+
+/* the numbers a phone has no room for: under the name instead */
+.chf-us-wide {
+  @apply hidden sm:table-cell;
+}
+
+.chf-us-narrow {
+  @apply text-xs text-muted-foreground tabular-nums sm:hidden;
+}
+
+.chf-us-thread {
+  @apply text-left font-medium hover:underline focus-visible:underline focus-visible:outline-none;
+}
+
+.chf-us-chip {
+  @apply inline-flex h-4.5 max-w-[16ch] items-center truncate rounded bg-muted px-1.5 text-[11px] text-muted-foreground;
+}
+
+.chf-us-empty {
+  @apply rounded-lg border border-dashed px-4 py-6 text-sm text-muted-foreground;
+}
+
+.chf-us-sources {
+  @apply grid gap-2 sm:grid-cols-2 xl:grid-cols-3;
+}
+
+.chf-us-source {
+  @apply flex flex-col gap-1 rounded-lg border px-3 py-2 text-xs;
+}
+
+.chf-us-source b {
+  @apply text-sm font-semibold;
+}
+
+.chf-us-source[data-found="no"] {
+  @apply border-dashed;
+}
+
+.chf-us-source-state {
+  @apply inline-flex w-fit items-center rounded-full px-1.5 text-[11px] font-medium;
+}
+
+.chf-us-source-state[data-tone="ok"] {
+  @apply bg-emerald-100 text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-300;
+}
+
+.chf-us-source-state[data-tone="missing"] {
+  @apply bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-300;
+}
+
+.chf-us-source-state[data-tone="none"] {
+  @apply bg-muted text-muted-foreground;
+}
+
+.chf-us-list {
+  @apply ml-4 list-disc text-xs leading-relaxed text-muted-foreground;
+}
+
+/* the chart's legend: a swatch beside the row's name, so no series is told by colour alone */
+.chf-us-legend {
+  @apply flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground;
+}
+
+.chf-us-legend span {
+  @apply inline-flex items-center gap-1.5;
+}
+
+.chf-us-legend i {
+  @apply size-2.5 rounded-sm;
+  background: var(--us-c);
+}
+
+.chf-us-chart {
+  @apply h-52 w-full;
+}
+
+.chf-us-tip {
+  @apply grid min-w-48 gap-1 rounded-lg border bg-background px-2.5 py-1.5 text-xs shadow-xl;
+}
+
+.chf-us-tip-row {
+  @apply flex items-center justify-between gap-3;
+}
+
+.chf-us-tip-name {
+  @apply inline-flex items-center gap-1.5 text-muted-foreground;
+}
+
+.chf-us-tip-name i {
+  @apply size-2.5 rounded-sm;
+}
+
+.chf-us-tip-n {
+  @apply font-mono text-foreground tabular-nums;
+}
+
+.chf-us-tip-total {
+  @apply mt-0.5 border-t pt-1 font-medium;
+}
+
+@media (forced-colors: active) {
+  .chf-us-swatch,
+  .chf-us-legend i {
+    forced-color-adjust: none;
+  }
+}

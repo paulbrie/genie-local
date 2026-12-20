@@ -105,6 +105,8 @@ export const API_ROUTES = [
   "/api/chief/threads",
   "/api/chief/threads/[id]",
   "/api/chief/tickets",
+  "/api/chief/usage",
+  "/api/chief/usage/total",
   "/api/chrome",
   "/api/chrome/kill",
   "/api/chrome/pages",
