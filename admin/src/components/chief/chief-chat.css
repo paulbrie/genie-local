@@ -340,6 +340,21 @@
   @apply xl:[direction:ltr];
 }
 
+/*
+ * The rail's scrollbar: a quieter thumb (the rail's ink at 28%, the page's is 45%), shown only while the pointer is over
+ * the column or focus is inside it, or while the list scrolls (data-scrolling); the gutter is always there (the thumb
+ * is transparent, not absent), so nothing shifts when it appears. Firefox/Chromium: scrollbar-color; Safari: ::-webkit.
+ */
+.chf-rail:is(:hover, :focus-within) .chf-rail-scroll,
+.chf-rail .chf-rail-scroll[data-scrolling] {
+  scrollbar-color: color-mix(in oklab, var(--muted-foreground) 28%, transparent) transparent;
+}
+
+.chf-rail:is(:hover, :focus-within) .chf-rail-scroll::-webkit-scrollbar-thumb,
+.chf-rail .chf-rail-scroll[data-scrolling]::-webkit-scrollbar-thumb {
+  background-color: color-mix(in oklab, var(--muted-foreground) 28%, transparent);
+}
+
 .chf-chat .chf-rail-item[data-current] {
   @apply xl:relative xl:z-1 xl:bg-background xl:shadow-[inset_2px_0_0_var(--color-primary)];
 }
