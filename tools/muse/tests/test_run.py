@@ -14,6 +14,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -85,13 +86,14 @@ class RunTest(MuseTest):
         return top, git(top, "rev-parse", "HEAD")
 
     def stand_in(self, extra=None):
-        """genie-local with two commits (a link, an executable; GENIE_FILES and EXTRA) and all that
-        is not its: untracked, ignored, .env, node_modules, another project (its own repository),
-        a worktree with work of its own, an uncommitted change. (top, sha of HEAD)."""
+        """genie-local with two commits, both pushed (a link, an executable; GENIE_FILES and EXTRA)
+        and all that is not its: untracked, ignored, .env, node_modules, another project (its own
+        repository), a worktree with work of its own, an uncommitted change. (top, sha of HEAD)."""
         top, _ = self.e.genie_local({**GENIE_FILES, **(extra or {})}, links={"docs/readme-link.md": "../README.md"})
         os.chmod(os.path.join(top, "scripts", "run.sh"), 0o755)
         git(top, "add", "-A")
         git(top, "commit", "-qm", "executable")
+        self.e.push()
         write(os.path.join(top, "scratch.txt"), "UNTRACKED-MARK\n")
         write(os.path.join(top, "build", "out.txt"), "IGNORED-MARK\n")
         write(os.path.join(top, ".env.local"), "ENV-MARK=1\n")
@@ -306,21 +308,31 @@ class GenieLocalRunTest(RunTest):
         self.assertEqual(subprocess.run(["git", *cb.GIT_SAFE, "-C", dest, "remote"], env=env, capture_output=True, text=True).stdout, "")
         self.assertEqual(run.tree_problems(dest, G.load_config(required=False), home, genie_local=True), ([], []))
 
-    def test_a_commit_off_its_branches_or_anything_under_projects(self):
+    def test_a_commit_not_pushed_to_origin_or_anything_under_projects(self):
         top, sha = self.stand_in()
         home = os.path.join(self.e.root, "home")
         os.mkdir(home)
-        self.assertTrue(run.on_a_branch(top, sha, home))
-        self.assertTrue(run.on_a_branch(top, git(top, "rev-parse", "wt"), home))  # a worktree's branch is one of its branches
+        self.assertTrue(run.pushed(top, sha, home))
+        self.assertTrue(run.pushed(top, git(top, "rev-parse", "HEAD^"), home))  # in the history of origin's branch
+        # committed is not pushed: a local branch, a worktree's, another remote's, a dangling commit
+        git(top, "commit", "-q", "--allow-empty", "-m", "committed, not pushed")
+        local = git(top, "rev-parse", "HEAD")
+        self.assertFalse(run.pushed(top, local, home))
+        self.assertFalse(run.pushed(top, git(top, "rev-parse", "wt"), home))
+        self.e.push(local, remote="fork")
+        self.e.push(local, remote="origin-fork")  # a remote whose name only starts as origin's
+        self.assertFalse(run.pushed(top, local, home))
         dangling = git(top, "commit-tree", git(top, "rev-parse", "HEAD^{tree}"), "-m", "dangling")
-        self.assertFalse(run.on_a_branch(top, dangling, home))
+        self.assertFalse(run.pushed(top, dangling, home))
         other = os.path.join(self.e.projects, "other")
         git(top, "fetch", "-q", other, "HEAD")  # another repository's commit, in genie-local's objects
         foreign = git(other, "rev-parse", "HEAD")
         self.assertEqual(git(top, "cat-file", "-t", foreign), "commit")
-        self.assertFalse(run.on_a_branch(top, foreign, home))
-        git(top, "update-ref", "refs/remotes/origin/side", dangling)
-        self.assertTrue(run.on_a_branch(top, dangling, home))  # a remote's branch counts
+        self.assertFalse(run.pushed(top, foreign, home))
+        self.e.push(dangling, branch="side")
+        self.assertTrue(run.pushed(top, dangling, home))  # any branch of origin's counts
+        self.e.push(local)
+        self.assertTrue(run.pushed(top, local, home))  # once pushed
         # something of the projects folder committed into genie-local refuses the job
         write(os.path.join(top, "projects", "third", "notes.md"), "a project's notes\n")
         git(top, "add", "-f", "projects/third/notes.md")
@@ -372,6 +384,8 @@ class GenieLocalRunTest(RunTest):
             "tools/.npmrc": "legacy-peer-deps=true\n_auth=" + "x" * 12 + "\n",
             "web/.npmrc": "always-auth=true\n",
             "deploy/.npmrc": "registry=" + secret("https://someone:", "pw-", "x" * 12, "@npm.example.com/") + "\n",
+            "infra/.npmrc": "registry=https://" + "x" * 12 + "@npm.example.com/\n",  # a token as the address's user
+            "ci/.npmrc": "https-proxy=http://${NPM_USER}:${NPM_PASS}@proxy.example.com:8080/\n",
             ".ssh/.npmrc": "legacy-peer-deps=true\n",
             "projects/third/.npmrc": "legacy-peer-deps=true\n",
         }
@@ -419,9 +433,13 @@ class GenieLocalRunTest(RunTest):
         if docker_ready():  # (the image is checked before the commit)
             self.e.write_config(mock.port, privacy={"projects": ["genie-local"]})
             dangling = git(top, "commit-tree", git(top, "rev-parse", "HEAD^{tree}"), "-m", "dangling")
-            got, _, err = self.muse("run", "--project", "genie-local", "--commit", dangling, "--prompt", self.prompt())
-            self.assertEqual(got, 65, err)
-            self.assertIn("on none of genie-local's branches", err)
+            git(top, "commit", "-q", "--allow-empty", "-m", "committed, not pushed")
+            for commit in (dangling, git(top, "rev-parse", "HEAD"), git(top, "rev-parse", "wt")):
+                with self.subTest(commit):
+                    got, _, err = self.muse("run", "--project", "genie-local", "--commit", commit, "--prompt", self.prompt())
+                    self.assertEqual(got, 65, err)
+                    self.assertIn("on none of origin's branches", err)
+                    self.assertIn("only pushed commits of genie-local, a public repository, go to Muse; push it first", err)
         self.assertEqual(mock.posts(), [])
         runs = os.path.join(self.e.state, "runs")
         self.assertEqual([n for n in os.listdir(runs) if not n.startswith("slot-")] if os.path.isdir(runs) else [], [])  # no job was made
@@ -464,6 +482,14 @@ class JobGateTest(MuseTest):
         threading.Thread(target=read, daemon=True).start()
         process.lines = lines
         return path, process, self.line(process)
+
+    def record(self, project="genie-local", job="job-test", **meta):
+        """The job's own record, as muse run writes it before the gate starts (MuseJob)."""
+        folder = os.path.join(self.e.state, "runs", job)
+        os.makedirs(folder, 0o700, exist_ok=True)
+        path = os.path.join(folder, "job.json")
+        cb.write_private(path, json.dumps({"id": job, "project": project, "kind": "muse run", **meta}).encode())
+        return path
 
     def line(self, process):
         """The gate's next line on stdout (never waits forever)."""
@@ -515,7 +541,8 @@ class JobGateTest(MuseTest):
         self.assertEqual(status, 403)
         self.assertEqual(self.event(process, "stop")["kind"], "refused")
         self.assertEqual(mock.posts(), [])
-        # genie-local's (muse run passes --allow-mentions): it goes on; a secret still ends it
+        # genie-local's (muse run passes --allow-mentions, its record saying genie-local): it goes on; a secret still ends it
+        self.record()
         path, process, _ = self.serve("--allow-mentions", name="genie.sock")
         self.assertTrue(self.line(process).startswith("listening "))
         status, _ = self.post(path, {"input": [{"role": "user", "content": output}]})
@@ -529,6 +556,55 @@ class JobGateTest(MuseTest):
         self.assertNotIn(TOKEN, json.dumps(stop) + json.dumps(data))
         self.assertEqual(len(mock.posts()), 1)
         self.assertEqual(self.post(path, {"input": "Reply with exactly: OK"})[1]["error"]["code"], "job_stopped")
+
+    def test_allow_mentions_only_for_a_job_whose_record_says_genie_local(self):
+        mock = self.ready()
+        argv = [sys.executable, "-I", "-B", run.GATE, "serve", "--job", "job-test", "--socket", os.path.join(self.e.root, "g.sock"),
+                "--health", "--stop-on-refusal", "--allow-mentions"]
+        elsewhere = os.path.join(self.e.root, "elsewhere")
+        os.mkdir(elsewhere)
+
+        def no_record():
+            folder = os.path.join(self.e.state, "runs", "job-test")
+            if os.path.islink(folder):
+                os.unlink(folder)
+            shutil.rmtree(folder, ignore_errors=True)
+
+        def linked_record():
+            target = self.record(job="job-other", id="job-test")  # a record that would do, but through a link
+            os.makedirs(os.path.join(self.e.state, "runs", "job-test"), exist_ok=True)
+            os.symlink(target, os.path.join(self.e.state, "runs", "job-test", "job.json"))
+
+        def linked_folder():
+            shutil.copy(self.record(), os.path.join(elsewhere, "job.json"))
+            no_record()
+            os.symlink(elsewhere, os.path.join(self.e.state, "runs", "job-test"))
+
+        cases = {
+            "none": (no_record, "is not one muse run wrote"),
+            "another project's": (lambda: self.record(project="demo"), "says project demo"),
+            "another job's": (lambda: self.record(id="job-other"), "is not one muse run wrote"),
+            "not muse run's": (lambda: self.record(kind="run"), "is not one muse run wrote"),
+            "a link": (linked_record, "is not one muse run wrote"),
+            "in a linked folder": (linked_folder, "is not one muse run wrote"),
+            "writable by others": (lambda: os.chmod(self.record(), 0o622), "is not one muse run wrote"),
+        }
+        for label, (make, why) in cases.items():
+            with self.subTest(label):
+                no_record()
+                make()
+                result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, env=self.e.env())
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("--allow-mentions is a genie-local job's only", result.stderr)
+                self.assertIn(why, result.stderr)
+                self.assertIn("nothing was started", result.stderr)
+                self.assertEqual(result.stdout, "")  # no health, no listening
+        self.assertEqual(mock.requests(), [])  # not even the health check
+        no_record()
+        self.record()
+        path, process, health = self.serve("--allow-mentions", name="genie.sock")
+        self.assertTrue(health.startswith("health "), repr(health))
+        self.assertTrue(self.line(process).startswith("listening "))
 
     def test_the_jobs_budget_ends_it(self):
         self.ready()

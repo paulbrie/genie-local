@@ -136,7 +136,8 @@ class ScanTest(unittest.TestCase):
         self.assertTrue(any("GitHub" in w for w, _ in G.scan_body(chat(f"data:text/plain;base64,{inside}"), mentions=False)))
 
     def test_an_npmrc_of_plain_settings_only(self):
-        self.assertIsNone(G.npmrc_problem("# npm's settings\n; for the admin\n\nlegacy-peer-deps=true\nsave-exact = true\n@acme:registry=https://npm.example.com/\n"))
+        self.assertIsNone(G.npmrc_problem("# npm's settings\n; for the admin\n\nlegacy-peer-deps=true\nsave-exact = true\n@acme:registry=https://npm.example.com/\n"
+                                          "@acme:registry=https://npm.pkg.example.com/@acme/\nscope=@acme\nscope=\"@acme\"\n"))  # a scope's @ is no user
         refused = {
             "//registry.npmjs.org/:_authToken=" + "x" * 8: "registry's address",
             "  //npm.example.com/:_password=" + "x" * 8: "registry's address",
@@ -151,7 +152,19 @@ class ScanTest(unittest.TestCase):
             "otp=123456": "auth",
             "[npm]": "not a comment nor key=value",
             "legacy-peer-deps": "not a comment nor key=value",
-            "registry=" + secret("https://someone:", "pw-", "x" * 8, "@npm.example.com/"): "scan refuses",
+            # credentials in an address's authority, whatever its slashes and quotes (npm's URL parser reads them all)
+            "registry=" + secret("https://someone:", "pw-", "x" * 8, "@npm.example.com/"): "an @ that is not a scope's",
+            "registry=https://" + "x" * 8 + "@npm.example.com/": "an @ that is not a scope's",
+            "registry=https:someone:" + "x" * 8 + "@npm.example.com/": "an @ that is not a scope's",
+            "registry=https:\\\\someone:" + "x" * 8 + "@npm.example.com/": "an @ that is not a scope's",
+            "registry=\"https://someone:" + "x" * 8 + "@npm.example.com/\"": "an @ that is not a scope's",
+            "https-proxy=http://${NPM_USER}:${NPM_PASS}@proxy.example.com:8080/": "an @ that is not a scope's",
+            "proxy=someone:" + "x" * 8 + "@proxy.example.com:8080": "an @ that is not a scope's",
+            "registry=git+ssh://git@npm.example.com/": "an @ that is not a scope's",
+            # an environment variable where npm takes credentials: refused as before, by its key
+            "_authToken=${NPM_TOKEN}": "auth",
+            "//registry.npmjs.org/:_authToken=${NPM_TOKEN}": "registry's address",
+            "${NPM_TOKEN}=" + "x" * 8: "not a comment nor key=value",
             "# " + self.SECRETS["an npm token"]: "scan refuses",
             "x=1\n" * 5000: "more than settings",
         }
@@ -193,6 +206,42 @@ class ConfigTest(MuseTest):
         self.assertEqual(G.parse_base("http://127.0.0.1:8123/v1")[0], "http")
         with self.assertRaises(G.GateError):
             G.parse_base("http://10.0.0.5:8123/v1")
+
+    def test_the_genie_local_root_override_is_the_tests_only(self):
+        """MUSE_GENIE_LOCAL_ROOT: honoured only with the tests' marker, never in the projects root
+        nor with a closed component in its path, given or real."""
+        self.assertEqual(G.genie_local_root(), self.e.genie)
+        links = os.path.join(self.e.root, "links")
+        os.mkdir(links)
+        os.symlink(os.path.join(self.e.projects, "demo"), os.path.join(links, "into-projects"))
+        os.symlink(os.path.join(self.e.root, ".ssh", "repo"), os.path.join(links, "into-ssh"))
+        cases = {
+            self.e.projects: "in the projects root",
+            os.path.join(self.e.projects, "demo"): "in the projects root",
+            os.path.join(links, "into-projects"): "in the projects root",
+            os.path.join(self.e.root, "evoplayground", "repo"): "a project closed to Muse",
+            os.path.join(self.e.root, "omv_prototype"): "a project closed to Muse",
+            os.path.join(self.e.root, ".ssh", "repo"): "an .ssh folder",
+            os.path.join(links, "into-ssh"): "an .ssh folder",
+            os.path.join(self.e.root, ".config", "muse", "repo"): "the muse settings folder",
+        }
+        for root, why in cases.items():
+            with self.subTest(root):
+                os.environ["MUSE_GENIE_LOCAL_ROOT"] = root
+                with self.assertRaises(G.GateError) as caught:
+                    G.genie_local_root()
+                self.assertEqual(caught.exception.kind, "usage")
+                self.assertIn(why, str(caught.exception))
+        os.environ["MUSE_GENIE_LOCAL_ROOT"] = self.e.genie
+        os.environ.pop("MUSE_TEST_LOOPBACK")  # without the tests' marker: refused, never silently /opt/project
+        with self.assertRaises(G.GateError) as caught:
+            G.genie_local_root()
+        self.assertIn("the tests' only", str(caught.exception))
+        os.environ.pop("MUSE_GENIE_LOCAL_ROOT")
+        self.assertEqual(G.genie_local_root(), "/opt/project")
+        code, out, err = self.muse("config", "show", MUSE_TEST_LOOPBACK="")  # and so through the CLI
+        self.assertEqual(code, 2, err)
+        self.assertIn("MUSE_GENIE_LOCAL_ROOT", err)
 
     def test_a_closed_project_cant_be_allowed(self):
         self.e.write_config(1, privacy={"projects": ["evoplayground"]})

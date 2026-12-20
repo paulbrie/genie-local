@@ -123,6 +123,31 @@ def genie_local_file(path, real):
     raise GateError("refused", f"refused: {shown} is not a file {G.GENIE_LOCAL} tracks (git ls-files): untracked and ignored files are not sent")
 
 
+def genie_local_published(rel, data):
+    """Whether DATA, the bytes read to be sent, is the plain file at REL in a branch of
+    genie-local's remote origin (the tip of a refs/remotes/origin/* ref, as the caller's last
+    fetch left them; nothing is fetched here), byte for byte: tracked is not public, pushed is.
+    An uncommitted edit, an unpushed commit, a file only added (git add -N) or another file
+    linked over a tracked name is not."""
+    top = os.path.realpath(G.genie_local_root())
+    with tempfile.TemporaryDirectory(prefix="muse-git-") as home:
+        env = cb.git_env(home)
+        git = [cb.GIT, *cb.GIT_SAFE, "--literal-pathspecs", "-C", top, f"--git-dir={os.path.join(top, '.git')}", f"--work-tree={top}"]
+        blob = cb.run(git + ["hash-object", "--no-filters", "--stdin"], input=data, stdin=None, env=env, capture_output=True, timeout=60)
+        refs = cb.run(git + ["for-each-ref", "--format=%(objectname)", "refs/remotes/origin"], env=env, capture_output=True, timeout=60)
+        if blob.returncode != 0 or refs.returncode != 0:
+            return False
+        want, name = blob.stdout.strip(), os.fsencode(rel)
+        for tip in sorted(set(refs.stdout.split())):
+            listed = cb.run(git + ["ls-tree", "--full-tree", "-z", tip.decode(), "--", rel], env=env, capture_output=True, timeout=60)
+            for item in listed.stdout.split(b"\0") if listed.returncode == 0 else []:
+                meta, _, path = item.partition(b"\t")
+                fields = meta.split(b" ")
+                if path == name and len(fields) == 3 and fields[0] in (b"100644", b"100755") and fields[1] == b"blob" and fields[2] == want:
+                    return True
+    return False
+
+
 def genie_local_npmrc(path, cfg):
     """Whether PATH, refused by its name, may still go as genie-local's own .npmrc: the file it
     leads to is named .npmrc, nothing else in the path given nor in the real one is closed, and
@@ -175,6 +200,10 @@ def check_file(path, cfg):
     if npmrc and project != G.GENIE_LOCAL:
         raise GateError("refused", f"refused: {cb.shown(path, 200)} is {reason}, never sent to Muse")
     data = open_checked(path, real, cfg["limits"]["max_file_bytes"], "--file")
+    if project == G.GENIE_LOCAL and not genie_local_published(rel, data):
+        raise GateError("refused", f"refused: {cb.shown(path, 200)} is not as a branch of {G.GENIE_LOCAL}'s origin has it (refs/remotes/origin, at {cb.shown(rel, 200)}): "
+                                   f"only what is pushed to that public repository goes as {G.GENIE_LOCAL}'s; push it first (an uncommitted edit, "
+                                   f"an unpushed commit or a file only added is not public)")
     if b"\0" in data:
         raise GateError("refused", f"refused: {cb.shown(path, 200)} is not text")
     try:
@@ -493,7 +522,7 @@ def show_config(as_json):
             "path": genie,
             "found": os.path.isdir(os.path.join(genie, ".git")) and not os.path.islink(os.path.join(genie, ".git")),
             "allowed": bool(cfg) and G.GENIE_LOCAL in cfg["privacy"]["projects"],
-            "means": "the files this repository tracks, outside projects/ and .git (muse ask --file); a commit on one of its branches (muse run)",
+            "means": "the files this repository tracks, outside projects/ and .git, as a branch of origin has them (muse ask --file); a commit pushed to origin (muse run)",
             "never_opened": lookalike if os.path.lexists(lookalike) else None,
         },
         "state": state,
@@ -539,7 +568,7 @@ def show_config(as_json):
     gl = report["genie_local"]
     print(f"{G.GENIE_LOCAL}: the repository at {genie}" + ("" if gl["found"] else " (not a plain git checkout: refused)")
           + (", allowed" if gl["allowed"] else ", not allowed (not in [privacy] projects)" if cfg else "")
-          + ": its tracked files outside projects/ and .git; muse run: a commit on one of its branches, its tracked files only")
+          + ": its tracked files outside projects/ and .git, as origin has them; muse run: a commit pushed to origin, its tracked files only")
     if gl["never_opened"]:
         print(f"  {gl['never_opened']} is another folder: muse never opens it, under any name")
     closed = report["closed_in_code"]

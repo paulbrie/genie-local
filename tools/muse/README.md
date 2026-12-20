@@ -67,11 +67,13 @@ it answers, and a short cap cuts it mid-thought), 8 MB per request, pictures of
 at most 5 MB and 1568 px a side (the gate doesn't resize: there is no image
 library in Python's standard library; downscale first).
 
-`MUSE_CONFIG_DIR`, `MUSE_STATE_DIR`, `MUSE_PROJECTS_ROOT` and
-`MUSE_GENIE_LOCAL_ROOT` override the four folders (the tests use temp folders;
-nothing else needs them).
-`MUSE_TEST_LOOPBACK=1` lets the gate speak plain http to 127.0.0.1, for the
-mock pod only.
+`MUSE_CONFIG_DIR`, `MUSE_STATE_DIR` and `MUSE_PROJECTS_ROOT` override the
+three folders (the tests use temp folders; nothing else needs them).
+`MUSE_TEST_LOOPBACK=1` is the tests' marker: it lets the gate speak plain http
+to 127.0.0.1, for the mock pod only, and it alone lets `MUSE_GENIE_LOCAL_ROOT`
+move genie-local to a temp repository (set without it, muse refuses to start;
+with it, a root in the projects root or with a closed component in its path,
+given or real, is refused too).
 
 ## The gate
 
@@ -147,8 +149,8 @@ path="...">` blocks after the prompt, only if its real path (links resolved)
 is inside a project of `[privacy] projects` and no component is closed; a
 link that leads out of the project, a FIFO or a device, a file over 512 KB or
 not UTF-8 text is refused. For `genie-local`, a file this repository tracks,
-its text scanned for secrets only when every `--file` is genie-local's
-(below). `--image`: a PNG or JPEG of at most 1568 px a side;
+as a branch of its origin has it (pushed), its text scanned for secrets only
+when every `--file` is genie-local's (below). `--image`: a PNG or JPEG of at most 1568 px a side;
 from a project, only from an allowed one. `--json-schema`: asked as structured
 output; the answer must be JSON (bare or in a fence) or the exit is 1. `--job`
 names the budget it counts against (default: its own). A long prompt:
@@ -264,7 +266,7 @@ What a job does, in order; anything refused stops it before a box starts:
 
 1. The project must be in `[privacy] projects` and not closed in code
    (`evoplayground`, `omv-prototype`), a plain checkout under the projects
-   folder (`genie-local`: this repository, a commit on one of its branches;
+   folder (`genie-local`: this repository, a commit pushed to its origin;
    below). The prompt file follows `muse ask --prompt-file`'s rules and is
    scanned as a request would be (the whole scan, genie-local's job too: it is
    the caller's words, not the tree's).
@@ -286,7 +288,8 @@ What a job does, in order; anything refused stops it before a box starts:
    ever sent is scanned by the gate.
 4. The gate starts for the job (`muse-gate.py serve --job ID --socket ...
    --health --stop-on-refusal --job-tokens N --job-seconds S`, and
-   `--allow-mentions` for genie-local's alone): the pod and the
+   `--allow-mentions` for genie-local's alone, refused unless the job's own
+   `job.json`, which muse run writes first, says genie-local): the pod and the
    model checked first (exit 69, 77 or 78 if not), the context taken from
    `max_model_len` (65,536 for Muse), then a unix socket in the job's folder.
 5. The box is codex-box's, unchanged: `--network none`, read-only root, its own
@@ -408,15 +411,22 @@ deny` are unchanged and still win.
   --error-unmatch`, an entry whose path is exactly the file's). An untracked or
   ignored file, a folder, a link that leads out of the repository or into the
   projects folder are refused; a link inside it to a tracked file is sent as
-  that file. Then the closed names in its path and the gate's scan (below), as
-  for any file. What is sent is the file as it is on disk, uncommitted changes
-  included.
-- **`muse run --project genie-local --commit SHA`**: the commit must be on one
-  of the repository's branches (`git for-each-ref --contains`, `refs/heads` and
-  `refs/remotes`): a stash, a dangling commit or another repository's object
-  fetched into it is refused. No `node_modules` is mounted. The tree check also
-  refuses any path tracked under `projects/` (none is: `/projects/` is in
-  `.gitignore`).
+  that file. **Tracked is not public**: the bytes read to be sent must be, byte
+  for byte, the plain file at that path at the tip of a branch of the remote
+  `origin` (`refs/remotes/origin/*` as the caller's last fetch left them;
+  muse fetches nothing): an uncommitted edit, an unpushed commit, a file only
+  added (`git add -N`), another file linked over a tracked name are refused,
+  not scanned whole instead (simpler, and nothing unpublished goes as
+  genie-local's): push it first. Then the closed names in its path and the
+  gate's scan (below), as for any file.
+- **`muse run --project genie-local --commit SHA`**: the commit must be in the
+  history of a branch of `origin` (`git for-each-ref --contains`,
+  `refs/remotes/origin` only: the caller fetches, muse doesn't): only pushed
+  commits of this public repository go to Muse, so a local branch, a
+  worktree's, another remote's, a stash, a dangling commit or another
+  repository's object fetched into it is refused (push it first). No
+  `node_modules` is mounted. The tree check also refuses any path tracked
+  under `projects/` (none is: `/projects/` is in `.gitignore`).
 - **What the box sees** (`tests/test_run.py`, the real box): in `/box/work`, the
   commit's tracked files, the same entries, links, modes and bytes as `git
   archive SHA` gives (`.claude/` holds only what the commit tracks, on
@@ -436,8 +446,9 @@ deny` are unchanged and still win.
   `~/.ssh/config`, `~/.config/muse/key`: the gate's second list, written in
   the text) no longer refuse anything: in the tree check, in every request of
   a genie-local job (its gate runs with `--allow-mentions`, so a command's
-  output that mentions them goes on), and in `muse ask` when every `--file`
-  is genie-local's. Everything else stays as it was, for genie-local too:
+  output that mentions them goes on; the gate starts so only for a job whose
+  record says genie-local), and in `muse ask` when every `--file` is
+  genie-local's (each pushed, above). Everything else stays as it was, for genie-local too:
   every secret shape of the first list, the gate's key, `[privacy] deny`
   (names in the text and in paths), the closed names and closed files as
   paths of the tree or of a `--file` (`docs/evoplayground/...`, a tracked
@@ -446,10 +457,11 @@ deny` are unchanged and still win.
   and `--json-schema`: the whole scan). Every other project's files, jobs and
   requests are scanned exactly as before (`tests/`: each mention refused
   there, each secret refused here). **Why it is safe here**: a genie-local
-  job's box holds only one commit of this public tree (no `node_modules`, no
-  other project, nothing untracked: above) and reaches nothing but the gate,
-  so a name or a path its text or its commands print tells the pod nothing
-  that isn't already public. The mention rules are there to stop what is
+  job's box holds only one commit already pushed to this repository's origin,
+  public on GitHub (no `node_modules`, no other project, nothing untracked or
+  unpushed: above), `muse ask` sends only files as origin has them, and the
+  box reaches nothing but the gate, so a name or a path its text or its
+  commands print tells the pod nothing that isn't already public. The mention rules are there to stop what is
   *not* public (a closed project's content, the path to a secret on this
   server) from leaving with some other project's work; a genie-local job has
   nothing else to carry. A secret-shaped value is another matter (it may be
@@ -460,7 +472,9 @@ deny` are unchanged and still win.
   comment or `key=value`, no key scoped to a registry's address
   (`//host/:_authToken=...`), none about auth, tokens, passwords, users,
   certificates or keys (`_auth`, `_authToken`, `_password`, `always-auth`,
-  `username`, `email`, `certfile`, `keyfile`, `otp`...), no `[section]`, 16 KB
+  `username`, `email`, `certfile`, `keyfile`, `otp`...), no value with an `@`
+  but a scope's (`@scope`, `.../@scope`: an address's `user:password@` or
+  `token@`, `${NPM_TOKEN}@` too, whatever its slashes), no `[section]`, 16 KB
   at most, a plain file (not a link), in no closed folder, not under
   `projects/`, not on `[privacy] deny`, and the whole scan finding nothing
   (`npmrc_problem` in the gate). Otherwise it is refused as before. It applies
@@ -495,7 +509,7 @@ tokens counted against the cap (`--think N`), and a scripted agent for `muse
 run` (`--agent FILE`: Responses tool calls step by step, Codex's commands run
 for real in the box). `--help` lists them.
 
-`cd tools/muse && python3 -B -m unittest discover -s tests` (133 tests, about
+`cd tools/muse && python3 -B -m unittest discover -s tests` (136 tests, about
 90 s; unittest, as codex-box; the six end-to-end `muse run` tests need docker
 and codex-box's image, and are skipped without them). Every test uses temp
 folders through the `MUSE_*` overrides, never `~/.config/muse` or
@@ -518,16 +532,24 @@ the time limit stopping it, a key file in the tree refusing it, nothing left
 behind; and genie-local: each file refused (untracked, ignored, a folder, the
 projects folder and the folder of that name in it, links out and into
 projects/, `.git`, a worktree, a nested repository, a tracked `.env`, a closed
-name, the deny list), a tracked file and a link to it sent, the name not
-listed, `config show`, the copy against `git archive` and its objects, a commit
-off its branches, a project's file committed into it, and what the real box
-sees; its rule: each mention passing in its text (the scan, the tree check, a
-job's gate with `--allow-mentions`, `muse ask` with only its files) and refused
+name, the deny list), a tracked file and a link to it sent, a file not as
+origin has it refused (an edit, an unpushed commit, `git add -N`, another file
+linked over its name, another remote's branch) and sent once it is, the name
+not listed, `config show`, the root override (without the tests' marker, in the
+projects root, a closed component, through a link), the copy against `git
+archive` and its objects, a commit not pushed to origin (a local branch, a
+worktree's, another remote's, a dangling commit, another repository's), a
+project's file committed into it, and what the real box sees; its rule: each
+mention passing in its text (the scan, the tree check, a job's gate with
+`--allow-mentions`, itself refused unless the job's record says genie-local
+[none, another project's, another job's, a link, in a linked folder, writable
+by others], `muse ask` with only its files) and refused
 for any other project or beside another project's file, each secret shape, the
 key and the deny list refused all the same, the caller's prompt and system
 prompt scanned whole, its `.npmrc` of plain settings sent and copied and each
 kind of credential setting in one refused (a registry-scoped key, `_auth`,
-`always-auth`, a password in its registry's address, a link, a closed folder,
+`always-auth`, a user, a password or a token in an address, `${NPM_TOKEN}`
+there or as an auth setting, a link, a closed folder,
 `projects/`, untracked, another project's, the deny list), and end to end a
 genie-local job whose command printed the mentions and its `.npmrc` to the
 pod and handed back a patch.

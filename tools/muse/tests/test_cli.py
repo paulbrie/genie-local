@@ -314,6 +314,71 @@ class GenieLocalFilesTest(MuseTest):
                 self.assertIn(why, err)
         self.assertEqual(self.mock_.posts(), [])
 
+    def test_tracked_is_not_public_only_what_origin_has_goes(self):
+        """The bytes sent must be the file at that path at the tip of a branch of origin's."""
+        top = self.top
+        app = self.path("admin", "src", "app.ts")
+        pushed_text = "export const answer = 42; // GENIE-FILE-MARK\n"
+        unpushed = []
+
+        def edited():
+            write(app, pushed_text + "// UNPUBLISHED-MARK an uncommitted edit\n")
+            unpushed.append(app)
+
+        def committed():
+            write(self.path("tools", "new.md"), "UNPUBLISHED-MARK committed, not pushed\n")
+            git(top, "add", "tools/new.md")
+            git(top, "commit", "-qm", "not pushed")
+            unpushed.append(self.path("tools", "new.md"))
+
+        def intent():
+            write(self.path("tools", "intent.md"), "UNPUBLISHED-MARK only added\n")
+            git(top, "add", "-N", "tools/intent.md")  # in the index (git ls-files lists it), in no commit
+            self.assertIn("tools/intent.md", git(top, "ls-files", "--stage", "--", "tools/intent.md"))
+            unpushed.append(self.path("tools", "intent.md"))
+
+        def hard_link():
+            other = write(os.path.join(self.e.root, "private.txt"), "UNPUBLISHED-MARK another file\n")
+            os.unlink(self.path("ab.txt"))
+            os.link(other, self.path("ab.txt"))  # another file's inode under a tracked name
+            unpushed.append(self.path("ab.txt"))
+
+        def other_remotes():
+            write(self.path("tools", "forked.md"), "UNPUBLISHED-MARK on another remote\n")
+            git(top, "add", "tools/forked.md")
+            git(top, "commit", "-qm", "pushed elsewhere")
+            self.e.push(remote="fork")
+            self.e.push(remote="origin-fork")  # a remote whose name only starts as origin's
+            unpushed.append(self.path("tools", "forked.md"))
+
+        for make in (edited, committed, intent, hard_link, other_remotes):
+            with self.subTest(make.__name__):
+                make()
+                code, out, err = self.muse("ask", "--file", unpushed[-1], "hello")
+                self.assertEqual(code, 65, err)
+                self.assertIn("is not as a branch of genie-local's origin has it", err)
+                self.assertIn("push it first", err)
+                self.assertNotIn("UNPUBLISHED-MARK", err)
+        self.assertEqual(self.mock_.posts(), [])
+        # the same bytes as origin has them go: the edit undone, a commit pushed, any branch of origin's
+        write(app, pushed_text)
+        code, out, err = self.muse("ask", "--file", app, "Reply with exactly: OK")
+        self.assertEqual(code, 0, err)
+        self.e.push(branch="side")  # the commits so far, on another branch of origin's
+        write(app, "export const answer = 43;\n")
+        git(top, "commit", "-qam", "changed again, not pushed")
+        for path in (self.path("tools", "new.md"), self.path("tools", "forked.md")):
+            with self.subTest(path):
+                code, out, err = self.muse("ask", "--file", path, "Reply with exactly: OK")
+                self.assertEqual(code, 0, err)
+        code, out, err = self.muse("ask", "--file", app, "hello")
+        self.assertEqual(code, 65, err)  # HEAD's version, in no branch of origin's
+        sent = json.dumps(self.mock_.posts())
+        self.assertNotIn("only added", sent)
+        self.assertNotIn("another file", sent)
+        self.assertNotIn("an uncommitted edit", sent)
+        self.assertNotIn("answer = 43", sent)
+
     def content(self):
         return self.mock_.posts()[-1]["body"]["messages"][-1]["content"]
 

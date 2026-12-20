@@ -3,8 +3,8 @@
 Nothing here touches the real ~/.config/muse or ~/.local/state/muse: every test
 points MUSE_CONFIG_DIR, MUSE_STATE_DIR, MUSE_PROJECTS_ROOT and
 MUSE_GENIE_LOCAL_ROOT at a temp folder (never /opt/project), and the mock pod
-listens on 127.0.0.1 only (MUSE_TEST_LOOPBACK=1 lets the gate speak plain HTTP
-to it; nothing else does).
+listens on 127.0.0.1 only (MUSE_TEST_LOOPBACK=1, the tests' marker, lets the gate
+speak plain HTTP to it and lets MUSE_GENIE_LOCAL_ROOT count; nothing else does).
 """
 
 import json
@@ -76,8 +76,8 @@ class Env:
 
     def genie_local(self, files, links=None, gitignore="/projects/\nnode_modules/\n.env*\n.claude/worktrees/\nbuild/\n"):
         """A stand-in for /opt/project: a repository holding FILES and LINKS (name: target)
-        in one commit, its .gitignore as the real one's in kind, and the projects root inside
-        it, as on the server. (top, sha)."""
+        in one commit, pushed (push()), its .gitignore as the real one's in kind, and the
+        projects root inside it, as on the server. (top, sha)."""
         top = self.genie
         write(os.path.join(top, ".gitignore"), gitignore)
         for rel, text in files.items():
@@ -88,10 +88,16 @@ class Env:
         git(top, "init", "-q", "-b", "main")
         git(top, "add", "-A")
         git(top, "commit", "-qm", "genie-local")
+        self.push()
         self.projects = os.path.join(top, "projects")
         os.makedirs(self.projects, exist_ok=True)
         self.apply()
         return top, git(top, "rev-parse", "HEAD")
+
+    def push(self, ref="HEAD", branch="main", remote="origin"):
+        """The stand-in's REF as pushed to REMOTE's BRANCH and fetched back: the ref a fetch
+        leaves (refs/remotes/REMOTE/BRANCH), all muse ever reads of a remote."""
+        git(self.genie, "update-ref", f"refs/remotes/{remote}/{branch}", git(self.genie, "rev-parse", ref))
 
     def restore(self):
         for k, v in self.saved.items():

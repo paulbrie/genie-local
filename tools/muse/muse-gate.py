@@ -183,8 +183,24 @@ def projects_root():
 
 
 def genie_local_root():
-    """The repository the name genie-local means (the tests use a temp one)."""
-    return os.environ.get("MUSE_GENIE_LOCAL_ROOT") or "/opt/project"
+    """The repository the name genie-local means: /opt/project. MUSE_GENIE_LOCAL_ROOT moves it
+    for the tests alone: honoured only with their marker MUSE_TEST_LOOPBACK=1, never in the
+    projects root (a folder there is a project's, by its own name) nor with a closed component
+    in its path, given or real (links resolved); else a refusal."""
+    root = os.environ.get("MUSE_GENIE_LOCAL_ROOT")
+    if not root:
+        return "/opt/project"
+    shown = cb.shown(root, 200)
+    if not loopback_ok():
+        raise GateError("usage", f"MUSE_GENIE_LOCAL_ROOT ({shown}) is the tests' only, with their MUSE_TEST_LOOPBACK=1: unset it ({GENIE_LOCAL} is /opt/project)")
+    real, top = os.path.realpath(root), os.path.realpath(projects_root())
+    if real == top or real.startswith(top + "/"):
+        raise GateError("usage", f"MUSE_GENIE_LOCAL_ROOT ({shown}) is in the projects root ({top}): a folder there is a project's, never {GENIE_LOCAL}")
+    for path in (os.path.abspath(root), real):
+        reason = denied_components(path.split("/"))
+        if reason:
+            raise GateError("usage", f"MUSE_GENIE_LOCAL_ROOT ({shown}) is {reason}, never {GENIE_LOCAL}")
+    return root
 
 
 def config_path():
@@ -582,9 +598,12 @@ def scan_body(body, key=None, extra=(), mentions=True):
 # nothing but plain settings: every line a comment or key=value, no key scoped to a registry's
 # address (//host/:_authToken and the like), none about auth, tokens, passwords, users,
 # certificates or keys (_auth, _authToken, _password, always-auth, username, email, certfile,
-# keyfile, otp...), no [section], and the whole scan finding nothing (README, genie-local)
+# keyfile, otp...), no value with an @ but a scope's (an address's user:password@ or token@,
+# whatever its slashes: npm's URL parser reads https:u:p@host too), no [section], and the
+# whole scan finding nothing (README, genie-local)
 NPMRC_LINE = re.compile(r"^([A-Za-z0-9@_][A-Za-z0-9_.:@-]*)\s*=(.*)$")
 NPMRC_AUTH = re.compile(r"(?i)auth|token|pass|secret|user|email|cert|key|otp")
+NPMRC_USERINFO = re.compile(r"(?<=[^/])@")  # an @ with something before it but a / (@scope, .../@scope pass)
 NPMRC_CAP = 16384
 
 
@@ -603,6 +622,8 @@ def npmrc_problem(text, extra=()):
             return "a line that is not a comment nor key=value"
         if NPMRC_AUTH.search(match.group(1)):
             return "a setting about auth, a token, a password, a user, a certificate or a key"
+        if NPMRC_USERINFO.search(match.group(2).strip().strip("\"'")):
+            return "a value with an @ that is not a scope's, where an address keeps a user, a password or a token (user:password@host)"
     if scan_text(text, ".npmrc", None, extra):
         return "text the gate's scan refuses"
     return None
@@ -1383,6 +1404,28 @@ def health_report(gate, job):
     return True, {"ok": True, "model": model, "max_model_len": length if isinstance(length, int) and length > 0 else None}
 
 
+def job_record(job):
+    """What muse run wrote for JOB (its folder's job.json, saved before the gate starts), or None:
+    the job's folder is state's runs/JOB itself (no link on the way), the record a plain file of
+    this user's that no one else may write (no link), and it names JOB as a muse run's."""
+    folder = os.path.join(state_dir(), "runs", job)
+    if os.path.realpath(folder) != os.path.join(os.path.realpath(state_dir()), "runs", job):
+        return None
+    try:
+        fd = os.open(os.path.join(folder, "job.json"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022:
+            return None
+        try:
+            meta = json.loads(f.read(1 << 20))
+        except ValueError:
+            return None
+    return meta if isinstance(meta, dict) and meta.get("id") == job and meta.get("kind") == "muse run" else None
+
+
 def serve(job, port=None, socket_path=None, ready=None, health=False, stop_on=(), job_tokens=None, job_seconds=None, context=None, mentions=True):
     """The gate as a local proxy for one job, until SIGTERM or SIGINT.
 
@@ -1391,9 +1434,16 @@ def serve(job, port=None, socket_path=None, ready=None, health=False, stop_on=()
     every answer's cap. STOP_ON: the kinds of error that end the job: after one,
     every request is refused and "stop {...}" is printed. JOB_TOKENS and
     JOB_SECONDS replace the settings' budget for this job. MENTIONS False: a
-    genie-local job's (scan_text), every request of the job scanned so."""
+    genie-local job's (scan_text), every request of the job scanned so; only for a
+    job whose own record (job_record) says it is genie-local's, else nothing starts."""
     if not JOB_RE.match(job or ""):
         raise GateError("usage", "--job: lower-case letters, digits and . _ - (up to 64)")
+    if not mentions:
+        meta = job_record(job)
+        if not meta or meta.get("project") != GENIE_LOCAL:
+            said = f"says project {cb.shown(str(meta.get('project')), 40)}" if meta else "is not one muse run wrote"
+            raise GateError("usage", f"--allow-mentions is a {GENIE_LOCAL} job's only: the record of job {job} "
+                                     f"({os.path.join(state_dir(), 'runs', job, 'job.json')}) {said}; nothing was started")
     cfg = load_config()
     if job_tokens is not None:
         cfg["budget"]["job_tokens"] = job_tokens

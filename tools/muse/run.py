@@ -12,7 +12,7 @@ entrypoint, the `docker run` lockdown (box_args), the job's tmpfs volume and its
 holder, the seed, the time limit, the hand-back from a fresh container and the
 listing of what the patch changes. What differs: the project allow-list is muse's
 own ([privacy] projects, plus the projects closed in code; genie-local is this
-repository itself, a commit on one of its branches); the copy is the
+repository itself, a commit pushed to its origin); the copy is the
 commit alone, without its history (the pod sees one tree); that tree is checked
 against the gate's rules before anything starts; Codex is configured for a
 custom provider (the gate) and has no login at all.
@@ -109,10 +109,12 @@ def tracked(src, home):
     return out
 
 
-def on_a_branch(repo, sha, home):
-    """Whether SHA is in the history of one of REPO's branches (its own or a remote's): not a
-    stash, a dangling commit or another repository's object fetched into it."""
-    result = cb.run([cb.GIT, *cb.GIT_SAFE, "-C", repo, "for-each-ref", "--count=1", "--format=%(refname)", f"--contains={sha}", "refs/heads", "refs/remotes"],
+def pushed(repo, sha, home):
+    """Whether SHA is in the history of a branch of REPO's remote origin (refs/remotes/origin/*,
+    as the caller's last fetch left them; nothing is fetched here): pushed to the public
+    repository, not only committed (a local branch, a worktree's, another remote's, a stash, a
+    dangling commit or another repository's object fetched into it is not)."""
+    result = cb.run([cb.GIT, *cb.GIT_SAFE, "-C", repo, "for-each-ref", "--count=1", "--format=%(refname)", f"--contains={sha}", "refs/remotes/origin"],
                     env=cb.git_env(home), capture_output=True, timeout=120)
     return result.returncode == 0 and bool(result.stdout.strip())
 
@@ -552,14 +554,14 @@ def cmd_run(args):
         home = tempfile.mkdtemp(prefix="muse-run-git-")
         try:
             sha = cb.resolve_commit(project["repo"], args.commit, home)
-            branch = on_a_branch(project["repo"], sha, home) if genie_local else True
+            public = pushed(project["repo"], sha, home) if genie_local else True
         except cb.Refused as error:
             raise GateError("usage", str(error))
         finally:
             shutil.rmtree(home)
-        if not branch:
-            raise GateError("refused", f"refused, nothing was started: {sha[:12]} is on none of {G.GENIE_LOCAL}'s branches "
-                                       f"(refs/heads, refs/remotes of {project['repo']}): a stash, a dangling commit or another repository's object is not {G.GENIE_LOCAL}'s")
+        if not public:
+            raise GateError("refused", f"refused, nothing was started: {sha[:12]} is on none of origin's branches (refs/remotes/origin of {project['repo']}): "
+                                       f"only pushed commits of {G.GENIE_LOCAL}, a public repository, go to Muse; push it first (then fetch, if it was pushed from elsewhere)")
         job = MuseJob(project["name"], sha, seconds, disk)
         job.meta.update({"agent": "codex", "model": model, "effort": args.effort, "memory": memory, "cpus": cpus, "time": seconds,
                          "disk": disk, "job_tokens": tokens, "copy": "the commit alone (depth 1), no history", "repo": project["repo"]})
