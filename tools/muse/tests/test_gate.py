@@ -86,25 +86,83 @@ class ScanTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(G.scan_body(chat(text)), [])
 
+    CLOSED = {
+        "/opt/project/admin/.env.local": "an .env file",
+        "cat ./.env": "an .env file",
+        "~/.ssh/id_ed25519": "an .ssh folder",
+        "certs/server.pem": ".pem",
+        "keys/private.key": ".key",
+        "config/client_secret_123.json": "client secret",
+        "/home/genie/.config/muse/key": "muse settings",
+        "~/.config/frontier-bridge/inventory.json": "frontier-bridge",
+        "the evoplayground payroll": "closed to Muse",
+        "projects/omv-prototype/src": "closed to Muse",
+        "OMV_PROTOTYPE notes": "closed to Muse",
+        "see admin/.npmrc": "a credentials file",
+    }
+
     def test_closed_paths_and_names_in_bodies(self):
-        closed = {
-            "/opt/project/admin/.env.local": "an .env file",
-            "cat ./.env": "an .env file",
-            "~/.ssh/id_ed25519": "an .ssh folder",
-            "certs/server.pem": ".pem",
-            "keys/private.key": ".key",
-            "config/client_secret_123.json": "client secret",
-            "/home/genie/.config/muse/key": "muse settings",
-            "~/.config/frontier-bridge/inventory.json": "frontier-bridge",
-            "the evoplayground payroll": "closed to Muse",
-            "projects/omv-prototype/src": "closed to Muse",
-            "OMV_PROTOTYPE notes": "closed to Muse",
-        }
-        for text, kind in closed.items():
+        for text, kind in self.CLOSED.items():
             with self.subTest(text):
                 found = G.scan_body(chat(text))
                 self.assertTrue(found, f"{text} not caught")
                 self.assertTrue(any(kind in w for w, _ in found), found)
+                self.assertEqual(G.scan_body(chat(text), mentions=True), found)  # the default: every project but genie-local
+
+    def test_genie_locals_text_mentions_dont_count_secrets_do(self):
+        """mentions=False (genie-local's own text): the names and paths it mentions pass; every
+        secret shape, the gate's key and config.toml's deny list count exactly as before."""
+        for text in self.CLOSED:
+            with self.subTest(text):
+                self.assertEqual(G.scan_body(chat(text), mentions=False), [])
+        for label, value in self.SECRETS.items():
+            with self.subTest(label):
+                text = f"in /opt/project/admin/.env.local, for evoplayground: {value}"
+                strict = [f for f in G.scan_body(chat(f"please look at this: {value} thanks"))]
+                relaxed = G.scan_body(chat(text), mentions=False)
+                self.assertTrue(relaxed, f"{label} not caught")
+                self.assertEqual(relaxed, strict)
+        self.assertIn("the gate's own key", [w for w, _ in G.scan_body(chat(f"the key is {KEY}"), key=KEY, mentions=False)])
+        self.assertTrue(G.scan_body(chat("the Customer-X invoice"), extra=["customer-x"], mentions=False))
+        self.assertTrue(G.scan_body(chat("load data/backup.sqlite"), extra=["*.sqlite"], mentions=False))
+        self.assertEqual(G.scan_body(chat("load data/backup.sqlite"), extra=["customer-x"], mentions=False), [])
+        self.assertEqual(G.scan_body(chat("cat ~/.ssh/config admin/.env.local"), extra=["customer-x"], mentions=False), [])
+        import base64
+
+        inside = base64.b64encode(b"cat ~/.ssh/config; the omv-prototype notes").decode()
+        self.assertTrue(G.scan_body(chat(f"data:text/plain;base64,{inside}")))
+        self.assertEqual(G.scan_body(chat(f"data:text/plain;base64,{inside}"), mentions=False), [])
+        inside = base64.b64encode(("token " + self.SECRETS["a GitHub token"]).encode()).decode()
+        self.assertTrue(any("GitHub" in w for w, _ in G.scan_body(chat(f"data:text/plain;base64,{inside}"), mentions=False)))
+
+    def test_an_npmrc_of_plain_settings_only(self):
+        self.assertIsNone(G.npmrc_problem("# npm's settings\n; for the admin\n\nlegacy-peer-deps=true\nsave-exact = true\n@acme:registry=https://npm.example.com/\n"))
+        refused = {
+            "//registry.npmjs.org/:_authToken=" + "x" * 8: "registry's address",
+            "  //npm.example.com/:_password=" + "x" * 8: "registry's address",
+            "_auth=" + "x" * 8: "auth",
+            "_authToken=" + "x" * 8: "auth",
+            "_password=" + "x" * 8: "auth",
+            "always-auth=true": "auth",
+            "username=someone": "auth",
+            "email=someone@example.com": "auth",
+            "certfile=/etc/npm/client.crt": "auth",
+            "keyfile=/etc/npm/client.k": "auth",
+            "otp=123456": "auth",
+            "[npm]": "not a comment nor key=value",
+            "legacy-peer-deps": "not a comment nor key=value",
+            "registry=" + secret("https://someone:", "pw-", "x" * 8, "@npm.example.com/"): "scan refuses",
+            "# " + self.SECRETS["an npm token"]: "scan refuses",
+            "x=1\n" * 5000: "more than settings",
+        }
+        for text, why in refused.items():
+            with self.subTest(text[:30]):
+                problem = G.npmrc_problem("legacy-peer-deps=true\n" + text + "\n")
+                self.assertIsNotNone(problem)
+                self.assertIn(why, problem)
+                self.assertNotIn("x" * 8, problem)
+                self.assertNotIn("someone", problem)
+        self.assertIn("scan refuses", G.npmrc_problem("init-module=customer-x.js\n", extra=["customer-x"]))
 
     def test_extra_deny_names_from_the_settings(self):
         self.assertTrue(G.scan_body(chat("the Customer-X invoice"), extra=["customer-x"]))
@@ -311,6 +369,20 @@ class GateCallTest(MuseTest):
         log = self.e.everything_written()
         self.assertIn(b'"refused": ["a GitHub token"]', log)
         self.assertNotIn(ScanTest.SECRETS["a GitHub token"].encode(), log)
+
+    def test_genie_locals_gate_lets_mentions_through_never_secrets(self):
+        mock = self.ready()
+        text = "Reply with exactly: OK (from cat admin/.env.example and ~/.ssh/config, about the evoplayground notes)"
+        with self.assertRaises(G.GateError) as caught:
+            G.Gate().call("chat/completions", chat(text), "t-gl")
+        self.assertEqual(caught.exception.kind, "refused")
+        self.assertEqual(mock.posts(), [])
+        G.Gate(mentions=False).call("chat/completions", chat(text), "t-gl")
+        self.assertEqual(len(mock.posts()), 1)
+        with self.assertRaises(G.GateError) as caught:
+            G.Gate(mentions=False).call("chat/completions", chat(text + " " + ScanTest.SECRETS["a GitHub token"]), "t-gl")
+        self.assertEqual((caught.exception.kind, caught.exception.found), ("refused", ["a GitHub token"]))
+        self.assertEqual(len(mock.posts()), 1)
 
     def test_oversize(self):
         mock = self.ready(limits={"max_request_bytes": 2000})

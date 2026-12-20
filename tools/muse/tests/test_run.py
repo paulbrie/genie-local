@@ -84,11 +84,11 @@ class RunTest(MuseTest):
             git(top, "commit", "-qm", f"commit {i}")
         return top, git(top, "rev-parse", "HEAD")
 
-    def stand_in(self):
-        """genie-local with two commits (a link, an executable) and all that is not its: untracked,
-        ignored, .env, node_modules, another project (its own repository), a worktree with
-        work of its own, an uncommitted change. (top, sha of HEAD)."""
-        top, _ = self.e.genie_local(GENIE_FILES, links={"docs/readme-link.md": "../README.md"})
+    def stand_in(self, extra=None):
+        """genie-local with two commits (a link, an executable; GENIE_FILES and EXTRA) and all that
+        is not its: untracked, ignored, .env, node_modules, another project (its own repository),
+        a worktree with work of its own, an uncommitted change. (top, sha of HEAD)."""
+        top, _ = self.e.genie_local({**GENIE_FILES, **(extra or {})}, links={"docs/readme-link.md": "../README.md"})
         os.chmod(os.path.join(top, "scripts", "run.sh"), 0o755)
         git(top, "add", "-A")
         git(top, "commit", "-qm", "executable")
@@ -333,6 +333,83 @@ class GenieLocalRunTest(RunTest):
         self.assertIn("projects/third/notes.md: in the projects folder", problems[0])
         self.assertEqual(run.tree_problems(dest, cfg, home), ([], []))  # a rule of genie-local's only
 
+    def copy(self, top, sha, cfg, genie_local=True, name="copy"):
+        """muse run's copy of SHA (genie-local's way: its .npmrc of plain settings let through)."""
+        dest, home = os.path.join(self.e.root, name), os.path.join(self.e.root, "home-" + name)
+        os.mkdir(home)
+        allow = (lambda path: run.npmrc_refusal(dest, path, cfg) is None) if genie_local else None
+        cb.make_copy(top, sha, dest, home, depth=1, branch="muse", allow=allow)
+        return dest, home
+
+    def test_mentions_in_its_text_pass_and_its_npmrc_of_plain_settings(self):
+        mentions = {
+            "tools/muse/NOTES.md": "evoplayground and omv-prototype are closed; never cat admin/.env.local or ~/.ssh/id_ed25519\n",
+            "admin/src/paths.ts": "export const KEY_FILE = '/home/genie/.config/muse/key'; // and certs/server.pem\n",
+            "admin/.npmrc": "# npm's settings, no token\nlegacy-peer-deps=true\n",
+        }
+        top, sha = self.e.genie_local({**GENIE_FILES, **mentions})
+        cfg = G.load_config(required=False)
+        dest, home = self.copy(top, sha, cfg)
+        self.assertEqual(run.tree_problems(dest, cfg, home, genie_local=True), ([], []))
+        # the same tree as any other project's: each of them refused, as before
+        problems, _ = run.tree_problems(dest, cfg, home)
+        self.assertEqual({p.split(":")[0] for p in problems}, set(mentions))
+        with self.assertRaises(cb.Refused) as caught:  # codex-box's own check of names, with no allow
+            self.copy(top, sha, cfg, genie_local=False, name="plain")
+        self.assertIn("admin/.npmrc", str(caught.exception))
+        # an .npmrc changed in the copy after codex-box's check: the tree check still reads it
+        write(os.path.join(dest, "admin", ".npmrc"), "//registry.npmjs.org/:_authToken=" + "x" * 12 + "\n")
+        problems, _ = run.tree_problems(dest, cfg, home, genie_local=True)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("admin/.npmrc: a credentials file (a setting scoped to a registry's address", problems[0])
+        self.assertNotIn("x" * 12, problems[0])
+
+    def test_secrets_and_npmrcs_with_credentials_still_refuse(self):
+        self.e.write_config(1, privacy={"projects": ["genie-local"], "deny": ["payroll"]})
+        cfg = G.load_config()
+        npmrcs = {
+            "admin/.npmrc": "//registry.npmjs.org/:_authToken=" + "x" * 12 + "\n",
+            "tools/.npmrc": "legacy-peer-deps=true\n_auth=" + "x" * 12 + "\n",
+            "web/.npmrc": "always-auth=true\n",
+            "deploy/.npmrc": "registry=" + secret("https://someone:", "pw-", "x" * 12, "@npm.example.com/") + "\n",
+            ".ssh/.npmrc": "legacy-peer-deps=true\n",
+            "projects/third/.npmrc": "legacy-peer-deps=true\n",
+        }
+        for i, (path, text) in enumerate(npmrcs.items()):
+            with self.subTest(path):
+                top, sha = self.repo(f"npmrc{i}", {"README.md": "# x\n", path: text})
+                with self.assertRaises(cb.Refused) as caught:
+                    self.copy(top, sha, cfg, name=f"npmrc{i}")
+                self.assertIn(path, str(caught.exception))
+                self.assertNotIn("x" * 12, str(caught.exception))
+        self.e.write_config(1, privacy={"projects": ["genie-local"], "deny": [".npmrc"]})  # the owner's deny list wins
+        top, sha = self.repo("listed", {"README.md": "# x\n", "admin/.npmrc": "legacy-peer-deps=true\n"})
+        with self.assertRaises(cb.Refused):
+            self.copy(top, sha, G.load_config(), name="listed")
+        top, sha = self.repo("linked", {"README.md": "# x\n"})
+        os.symlink("README.md", os.path.join(top, ".npmrc"))  # a link of that name (to a clean file): not a plain file
+        git(top, "add", "-A")
+        git(top, "commit", "-qm", "a link")
+        with self.assertRaises(cb.Refused):
+            self.copy(top, git(top, "rev-parse", "HEAD"), cfg, name="linked")
+        # secret-shaped text, a closed project's file, a deny-list name: refused for genie-local too
+        cases = {
+            "admin/src/settings.ts": (f"export const token = '{TOKEN}';\n", "holds a GitHub token"),
+            "admin/src/db.ts": ("const url = " + repr(secret("postgres://app:", "Zx81-", "qv", "@db.internal/app")) + ";\n", "holds a password in an address"),
+            "docs/evoplayground/notes.md": ("x\n", "a project closed to Muse"),
+            "notes/payroll/q1.txt": ("x\n", "the deny list"),
+            "admin/src/report.ts": ("// for payroll only\n", "holds a name on the deny list"),
+        }
+        for i, (path, (text, why)) in enumerate(cases.items()):
+            with self.subTest(path):
+                top, sha = self.repo(f"case{i}", {"README.md": "# x\n", path: text})
+                dest, home = self.copy(top, sha, cfg, name=f"case{i}")
+                problems, _ = run.tree_problems(dest, cfg, home, genie_local=True)
+                self.assertEqual(len(problems), 1, (path, problems))
+                self.assertIn(f"{path}: ", problems[0])
+                self.assertIn(why, problems[0])
+                self.assertNotIn(TOKEN, problems[0])
+
     def test_refused_before_anything_starts(self):
         mock = self.ready(privacy={"projects": ["other"]})
         top, sha = self.stand_in()
@@ -363,8 +440,8 @@ class Unix(http.client.HTTPConnection):
 class JobGateTest(MuseTest):
     """The gate as muse run starts it: health first, then the socket; a refusal or the budget ends the job."""
 
-    def serve(self, *flags):
-        path = os.path.join(self.e.root, "egress.sock")
+    def serve(self, *flags, name="egress.sock"):
+        path = os.path.join(self.e.root, name)
         process = subprocess.Popen([sys.executable, "-I", "-B", run.GATE, "serve", "--job", "job-test",
                                     "--socket", path, "--health", "--stop-on-refusal", *flags],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.e.env())
@@ -427,6 +504,31 @@ class JobGateTest(MuseTest):
         self.assertEqual(data["error"]["code"], "job_stopped")
         self.assertEqual(len(mock.posts()), before)
         self.assertNoKey(json.dumps(data), self.e.everything_written())
+
+    def test_a_genie_local_jobs_gate_scans_the_output_for_secrets_only(self):
+        mock = self.ready()
+        output = "$ grep -rn omv admin/src\nadmin/src/x.ts: see /opt/project/admin/.env.local, ~/.ssh/config and projects/evoplayground/README.md"
+        # every other project's job: a command's output mentioning them ends the job, as before
+        path, process, _ = self.serve(name="other.sock")
+        self.assertTrue(self.line(process).startswith("listening "))
+        status, _ = self.post(path, {"input": [{"role": "user", "content": output}]})
+        self.assertEqual(status, 403)
+        self.assertEqual(self.event(process, "stop")["kind"], "refused")
+        self.assertEqual(mock.posts(), [])
+        # genie-local's (muse run passes --allow-mentions): it goes on; a secret still ends it
+        path, process, _ = self.serve("--allow-mentions", name="genie.sock")
+        self.assertTrue(self.line(process).startswith("listening "))
+        status, _ = self.post(path, {"input": [{"role": "user", "content": output}]})
+        self.assertEqual(status, 200)
+        self.assertIsNotNone(self.event(process, "call"))
+        self.assertIn("evoplayground", json.dumps(mock.posts()[-1]["body"]))
+        status, data = self.post(path, {"input": [{"role": "user", "content": f"{output}\nthe output was {TOKEN}"}]})
+        self.assertEqual(status, 403)
+        stop = self.event(process, "stop")
+        self.assertEqual((stop["kind"], stop["exit"]), ("refused", 65))
+        self.assertNotIn(TOKEN, json.dumps(stop) + json.dumps(data))
+        self.assertEqual(len(mock.posts()), 1)
+        self.assertEqual(self.post(path, {"input": "Reply with exactly: OK"})[1]["error"]["code"], "job_stopped")
 
     def test_the_jobs_budget_ends_it(self):
         self.ready()
@@ -576,10 +678,13 @@ class EndToEndTest(RunTest):
         self.assertEqual(self.leftovers(meta["id"]), "")
 
     def test_genie_local_the_box_sees_the_commits_tracked_files_only(self):
-        top, sha = self.stand_in()
+        top, sha = self.stand_in({"tools/muse/NOTES.md": "closed: evoplayground, omv-prototype; never read admin/.env.local nor ~/.ssh/config\n",
+                                  "admin/.npmrc": "# npm's settings, no token\nlegacy-peer-deps=true\n"})
         listing = "echo BEGIN; find . -path ./.git -prune -o -print | LC_ALL=C sort; echo END; echo COMMITS $(git log --format=%H | wc -l)"
         mock = self.ready("--agent", agent(os.path.join(self.e.root, "agent.json"), [
-            {"call": "exec_command", "arguments": {"cmd": listing}}, {"text": "Listed."}]), "--max-model-len", "65536", privacy={"projects": ["genie-local"]})
+            {"call": "exec_command", "arguments": {"cmd": listing}},
+            {"call": "exec_command", "arguments": {"cmd": "cat tools/muse/NOTES.md admin/.npmrc && echo '// read by Muse' >> admin/src/app.ts"}},
+            {"text": "Listed."}]), "--max-model-len", "65536", privacy={"projects": ["genie-local"]})
         code, out, err = self.muse("run", "--project", "genie-local", "--commit", sha, "--prompt", self.prompt("List the files.\n"),
                                    "--time", "5m", "--tokens", "200000", timeout=600)
         self.assertEqual(code, 0, err[-3000:])
@@ -588,7 +693,11 @@ class EndToEndTest(RunTest):
         tracked = git(top, "ls-tree", "-r", "--name-only", sha).split("\n")
         expected = {"."} | {"./" + "/".join(p.split("/")[: i + 1]) for p in tracked for i in range(p.count("/") + 1)}
         self.assertEqual(seen, expected | {"./node_modules"})  # (an empty folder the seed always makes)
+        self.assertIn("./admin/.npmrc", seen)
         self.assertIn("COMMITS 1", outputs)
+        # the names and paths its text mentions went to the pod in a command's output (a genie-local job's gate)
+        self.assertIn("evoplayground, omv-prototype; never read admin/.env.local", outputs)
+        self.assertIn("legacy-peer-deps=true", outputs)
         requests = json.dumps(mock.requests())
         for mark in MARKS:
             self.assertNotIn(mark, requests)
@@ -597,7 +706,10 @@ class EndToEndTest(RunTest):
         self.assertEqual(len(folders), 1)
         with open(os.path.join(folders[0], "job.json")) as f:
             meta = json.load(f)
-        self.assertEqual((meta["project"], meta["repo"], meta["exit"]), ("genie-local", top, 0))
+        self.assertEqual((meta["project"], meta["repo"], meta["exit"], meta["usage"]["refused"]), ("genie-local", top, 0, 0))
+        self.assertIn("secrets refused", meta["scan"])
+        with open(os.path.join(folders[0], "changes.patch")) as f:
+            self.assertIn("+// read by Muse", f.read())
         self.assertEqual(self.leftovers(meta["id"]), "")
 
     def test_a_tree_with_a_key_file_is_refused(self):

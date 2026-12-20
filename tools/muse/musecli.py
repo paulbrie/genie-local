@@ -123,10 +123,27 @@ def genie_local_file(path, real):
     raise GateError("refused", f"refused: {shown} is not a file {G.GENIE_LOCAL} tracks (git ls-files): untracked and ignored files are not sent")
 
 
+def genie_local_npmrc(path, cfg):
+    """Whether PATH, refused by its name, may still go as genie-local's own .npmrc: the file it
+    leads to is named .npmrc, nothing else in the path given nor in the real one is closed, and
+    .npmrc is not on config.toml's deny list. That it is genie-local's (tracked, not in projects/)
+    and its text plain settings (G.npmrc_problem) check_file sees after; else the refusal stands."""
+    extra = cfg["privacy"]["deny"]
+    real = os.path.realpath(path)
+    if G.GENIE_LOCAL not in cfg["privacy"]["projects"] or os.path.basename(real) != ".npmrc":
+        return False
+    for whole in (os.path.abspath(path), real):
+        parts = whole.split("/")
+        if G.denied_components(parts[:-1] if parts[-1] == ".npmrc" else parts, extra):
+            return False
+    return not G.denied_components([".npmrc"], extra, builtin=False)
+
+
 def check_file(path, cfg):
     """(project, path in it, text) of a file muse ask may send, or a refusal."""
     reason = deny_reason(path, cfg)
-    if reason:
+    npmrc = bool(reason) and genie_local_npmrc(path, cfg)
+    if reason and not npmrc:
         raise GateError("refused", f"refused: {cb.shown(path, 200)} is {reason}, never sent to Muse")
     real = os.path.realpath(path)
     lexical = os.path.abspath(path)
@@ -155,6 +172,8 @@ def check_file(path, cfg):
         genie = os.path.realpath(G.genie_local_root())
         hint = f"; {G.GENIE_LOCAL}, the repository at {genie}, is not one" if real.startswith(genie + "/") and not in_projects_folder(real) else ""
         raise GateError("refused", f"refused: {cb.shown(path, 200)} is not in a project allowed for Muse (config.toml [privacy] projects: {listed}){hint}")
+    if npmrc and project != G.GENIE_LOCAL:
+        raise GateError("refused", f"refused: {cb.shown(path, 200)} is {reason}, never sent to Muse")
     data = open_checked(path, real, cfg["limits"]["max_file_bytes"], "--file")
     if b"\0" in data:
         raise GateError("refused", f"refused: {cb.shown(path, 200)} is not text")
@@ -162,6 +181,11 @@ def check_file(path, cfg):
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise GateError("refused", f"refused: {cb.shown(path, 200)} is not UTF-8 text")
+    if npmrc:
+        problem = G.npmrc_problem(text, cfg["privacy"]["deny"])
+        if problem:
+            raise GateError("refused", f"refused: {cb.shown(path, 200)} is {reason}, never sent to Muse "
+                                       f"({G.GENIE_LOCAL}'s own .npmrc goes only as plain settings; this one has {problem})")
     return project, rel, text
 
 
@@ -382,17 +406,31 @@ def cmd_ask(args):
             raise GateError("usage", "--json-schema: not JSON")
         if not isinstance(schema, dict):
             raise GateError("usage", "--json-schema: a JSON schema is an object")
-    blocks = []
+    blocks, projects = [], set()
     for path in args.file:
         project, rel, text = check_file(path, cfg)
+        projects.add(project)
         blocks.append(f'<file project="{project}" path="{rel}">\n{text}\n</file>')
     images = [check_image(path, cfg) for path in args.image]
     text = prompt if not blocks else prompt.rstrip() + "\n\n" + "\n\n".join(blocks)
     if args.max_tokens is not None and not 1 <= args.max_tokens <= 1_000_000:
         raise GateError("usage", "--max-tokens: 1 to 1000000")
+    # genie-local's files alone: the gate scans the request for secrets only, the names and
+    # paths their text mentions not counting (README); the caller's own words (prompt, system
+    # prompt, schema) are scanned whole here first. With any other project's file, all of it whole.
+    genie_only = projects == {G.GENIE_LOCAL}
+    if genie_only:
+        deny = cfg["privacy"]["deny"]
+        found = G.scan_text(prompt, "the prompt", None, deny)
+        if system:
+            G.scan_text(system, "the system prompt", None, deny, found)
+        if schema is not None:
+            found += G.scan_body({"schema": schema}, None, deny)
+        if found:
+            raise GateError("refused", G.refusal(found))
     job = args.job or new_job("ask")
     endpoint, body = request_body(wire, system, text, images, args.max_tokens, schema)
-    gate = G.Gate(cfg)
+    gate = G.Gate(cfg, mentions=not genie_only)
     result = gate.call(endpoint, body, job)
     answer, calls = answer_of(endpoint, result.data)
     if schema is not None:

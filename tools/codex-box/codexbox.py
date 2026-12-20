@@ -638,10 +638,12 @@ SECRET_NAMES = re.compile(
 )
 
 
-def make_copy(repo, sha, dest, home, depth=None, branch="codex-box"):
+def make_copy(repo, sha, dest, home, depth=None, branch="codex-box", allow=None):
     """A standalone repository holding one commit and its history (DEPTH 1: the commit
     alone, as muse run takes it): no remote, no other branches or tags, no hooks, no
-    link back to the repo (its objects are copied)."""
+    link back to the repo (its objects are copied). ALLOW (muse run's, for genie-local):
+    called with a tracked path SECRET_NAMES flags, once the copy is checked out; True
+    lets that one file through (its caller has checked its content); None, none is."""
     old = os.umask(0o022)  # readable by the box's user through the read-only mounts
     shallow = ["--depth", str(int(depth))] if depth else []
     try:
@@ -663,6 +665,8 @@ def make_copy(repo, sha, dest, home, depth=None, branch="codex-box"):
             raise Refused(f"the copy's .git has {leftover}: refusing")
     listed = run([GIT, *GIT_SAFE, "-C", dest, "ls-files", "-z"], env=git_env(home), capture_output=True, timeout=60)
     flagged = [p for p in listed.stdout.split(b"\0") if p and SECRET_NAMES.search(p.decode("utf-8", "replace"))]
+    if allow is not None:
+        flagged = [p for p in flagged if allow(p.decode("utf-8", "surrogateescape")) is not True]
     if flagged:
         raise Refused("the commit tracks files that look like secrets: " + ", ".join(shown(p, 80) for p in flagged[:10]))
 

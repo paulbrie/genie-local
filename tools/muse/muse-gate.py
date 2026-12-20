@@ -462,17 +462,18 @@ def random_value(value):
     return entropy(value) >= 3.5
 
 
-def denied_components(parts, extra=(), body=False):
-    """Why a path (its components) is closed to Muse, or None."""
+def denied_components(parts, extra=(), body=False, builtin=True):
+    """Why a path (its components) is closed to Muse, or None. BUILTIN False: only
+    config.toml's deny list (a path in genie-local's text, where mentions don't count)."""
     parts = [p for p in parts if p not in ("", ".", "..", "~")]
-    for i in range(len(parts)):
+    for i in range(len(parts) if builtin else 0):
         for folder, reason in DENY_FOLDERS:
             if tuple(parts[i : i + len(folder)]) == folder:
                 return reason
     for part in parts:
-        if part in CLOSED_PROJECTS or CLOSED_NAMES.fullmatch(part):
+        if builtin and (part in CLOSED_PROJECTS or CLOSED_NAMES.fullmatch(part)):
             return "a project closed to Muse"
-        for pattern, reason in DENY_COMPONENTS:
+        for pattern, reason in DENY_COMPONENTS if builtin else ():
             if pattern.search(part):
                 if body and reason.startswith("an ssh key") and not BODY_ID.match(part):
                     continue
@@ -483,8 +484,13 @@ def denied_components(parts, extra=(), body=False):
     return None
 
 
-def scan_text(text, where, key=None, extra=(), found=None):
-    """Append (what, where) for each kind of thing in TEXT that must not leave."""
+def scan_text(text, where, key=None, extra=(), found=None, mentions=True):
+    """Append (what, where) for each kind of thing in TEXT that must not leave.
+
+    MENTIONS False (genie-local's own text, README "genie-local: this repository"):
+    the closed projects' names and paths to closed files or folders written in the
+    text don't count; every secret shape, the gate's key and config.toml's deny
+    list (names, and names in paths) count as always."""
     found = [] if found is None else found
 
     def hit(what):
@@ -493,7 +499,7 @@ def scan_text(text, where, key=None, extra=(), found=None):
 
     if "data:" in text:
         for match in DATA_URL.finditer(text):
-            scan_data_url(match.group(1), match.group(2), where, key, extra, found)
+            scan_data_url(match.group(1), match.group(2), where, key, extra, found, mentions)
         text = DATA_URL.sub(" ", text)
     for what, pattern, needs_mixed in SECRET_PATTERNS:
         for match in pattern.finditer(text):
@@ -511,26 +517,26 @@ def scan_text(text, where, key=None, extra=(), found=None):
             break
     if key and key in text:
         hit("the gate's own key")
-    if CLOSED_NAMES.search(text):
+    if mentions and CLOSED_NAMES.search(text):
         hit("the name of a project closed to Muse")
     names = [e for e in extra if re.match(r"^[A-Za-z0-9_-]+$", e)]
     for name in names:
         if re.search(rf"(?i)(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", text):
             hit("a name on the deny list in config.toml")
             break
-    if "/" in text:
+    if "/" in text and (mentions or extra):
         for match in PATH_TOKEN.finditer(text):
             token = match.group(0)
             if "/" not in token:
                 continue
-            reason = denied_components(token.split("/"), extra, body=True)
+            reason = denied_components(token.split("/"), extra, body=True, builtin=mentions)
             if reason:
                 hit(f"a path to {reason}")
                 break
     return found
 
 
-def scan_data_url(mime, payload, where, key, extra, found):
+def scan_data_url(mime, payload, where, key, extra, found, mentions=True):
     try:
         raw = base64.b64decode(re.sub(r"\s+", "", payload), validate=True)
     except (binascii.Error, ValueError):
@@ -549,19 +555,20 @@ def scan_data_url(mime, payload, where, key, extra, found):
         if key and key in text:
             found.append(("the gate's own key inside a picture's data", where))
         return
-    scan_text(raw.decode("utf-8", "replace"), where + " (data URL)", key, extra, found)
+    scan_text(raw.decode("utf-8", "replace"), where + " (data URL)", key, extra, found, mentions)
 
 
-def scan_body(body, key=None, extra=()):
-    """Every (what, where) in a request body (parsed JSON) that must not leave."""
+def scan_body(body, key=None, extra=(), mentions=True):
+    """Every (what, where) in a request body (parsed JSON) that must not leave
+    (MENTIONS as for scan_text)."""
     found = []
 
     def walk(value, where):
         if isinstance(value, str):
-            scan_text(value, where, key, extra, found)
+            scan_text(value, where, key, extra, found, mentions)
         elif isinstance(value, dict):
             for k, v in value.items():
-                scan_text(str(k), f"{where}.{k}" if where else str(k), key, extra, found)
+                scan_text(str(k), f"{where}.{k}" if where else str(k), key, extra, found, mentions)
                 walk(v, f"{where}.{k}" if where else str(k))
         elif isinstance(value, list):
             for i, v in enumerate(value):
@@ -569,6 +576,36 @@ def scan_body(body, key=None, extra=()):
 
     walk(body, "")
     return found
+
+
+# genie-local's own .npmrc (admin/.npmrc: npm's settings, no token) goes as it is when it holds
+# nothing but plain settings: every line a comment or key=value, no key scoped to a registry's
+# address (//host/:_authToken and the like), none about auth, tokens, passwords, users,
+# certificates or keys (_auth, _authToken, _password, always-auth, username, email, certfile,
+# keyfile, otp...), no [section], and the whole scan finding nothing (README, genie-local)
+NPMRC_LINE = re.compile(r"^([A-Za-z0-9@_][A-Za-z0-9_.:@-]*)\s*=(.*)$")
+NPMRC_AUTH = re.compile(r"(?i)auth|token|pass|secret|user|email|cert|key|otp")
+NPMRC_CAP = 16384
+
+
+def npmrc_problem(text, extra=()):
+    """Why the text of an .npmrc may not go as genie-local's (never quoting it), or None."""
+    if len(text) > NPMRC_CAP:
+        return f"over {NPMRC_CAP} characters, more than settings"
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.startswith("//") or line.split("=", 1)[0].strip().startswith("//"):
+            return "a setting scoped to a registry's address (//host/:...), where npm keeps credentials"
+        match = NPMRC_LINE.match(line)
+        if not match:
+            return "a line that is not a comment nor key=value"
+        if NPMRC_AUTH.search(match.group(1)):
+            return "a setting about auth, a token, a password, a user, a certificate or a key"
+    if scan_text(text, ".npmrc", None, extra):
+        return "text the gate's scan refuses"
+    return None
 
 
 def refusal(found):
@@ -848,7 +885,7 @@ class Result:
 class Gate:
     """One configured endpoint, its key, budgets and log. All of muse's model calls go through here."""
 
-    def __init__(self, cfg=None, context=None):
+    def __init__(self, cfg=None, context=None, mentions=True):
         self.cfg = cfg or load_config()
         self.scheme, self.host, self.port, self.base_path = parse_base(self.cfg["endpoint"]["base_url"])
         self._key = None
@@ -857,6 +894,9 @@ class Gate:
         # the model's context in tokens, when known (the proxy learns it from /v1/models):
         # an answer's cap is then also kept within what the request leaves of it
         self.context = context
+        # False for genie-local's (muse run's gate with --allow-mentions, muse ask with only its
+        # files): names and paths written in the text don't refuse; secrets always do (scan_text)
+        self.mentions = mentions
 
     def __repr__(self):
         return f"<muse gate to {self.host}>"
@@ -931,7 +971,7 @@ class Gate:
         if not asked:
             limits = self.cfg["limits"]
             body[names[0]] = min(max(limits["max_output_tokens"], limits["min_output_tokens"]), room_out)
-        found = scan_body(body, self.key(), self.cfg["privacy"]["deny"])
+        found = scan_body(body, self.key(), self.cfg["privacy"]["deny"], self.mentions)
         if found:
             error = GateError("refused", refusal(found))
             error.found = sorted({what for what, _ in found})
@@ -1343,14 +1383,15 @@ def health_report(gate, job):
     return True, {"ok": True, "model": model, "max_model_len": length if isinstance(length, int) and length > 0 else None}
 
 
-def serve(job, port=None, socket_path=None, ready=None, health=False, stop_on=(), job_tokens=None, job_seconds=None, context=None):
+def serve(job, port=None, socket_path=None, ready=None, health=False, stop_on=(), job_tokens=None, job_seconds=None, context=None, mentions=True):
     """The gate as a local proxy for one job, until SIGTERM or SIGINT.
 
     For a box's job (muse run): HEALTH checks the pod and the model first and says
     so on stdout ("health {...}"), before listening; the context it reports bounds
     every answer's cap. STOP_ON: the kinds of error that end the job: after one,
     every request is refused and "stop {...}" is printed. JOB_TOKENS and
-    JOB_SECONDS replace the settings' budget for this job."""
+    JOB_SECONDS replace the settings' budget for this job. MENTIONS False: a
+    genie-local job's (scan_text), every request of the job scanned so."""
     if not JOB_RE.match(job or ""):
         raise GateError("usage", "--job: lower-case letters, digits and . _ - (up to 64)")
     cfg = load_config()
@@ -1358,7 +1399,7 @@ def serve(job, port=None, socket_path=None, ready=None, health=False, stop_on=()
         cfg["budget"]["job_tokens"] = job_tokens
     if job_seconds is not None:
         cfg["budget"]["job_seconds"] = job_seconds
-    gate = Gate(cfg, context=context)
+    gate = Gate(cfg, context=context, mentions=mentions)
     gate.key()  # refuse to start without a safe key
     if health:
         ok, report = health_report(gate, job)
@@ -1389,7 +1430,8 @@ def serve(job, port=None, socket_path=None, ready=None, health=False, stop_on=()
 
     signal.signal(signal.SIGTERM, stopping)
     signal.signal(signal.SIGINT, stopping)
-    print(f"muse-gate: serving {where} for job {job} (to {gate.host})", file=sys.stderr, flush=True)
+    print(f"muse-gate: serving {where} for job {job} (to {gate.host}){'' if mentions else '; names and paths in the text allowed (genie-local), secrets refused'}",
+          file=sys.stderr, flush=True)
     if ready:
         print(f"listening {where}", flush=True)
     try:
@@ -1418,6 +1460,9 @@ def main(argv=None):
     p.add_argument("--job-tokens", type=int, help="this job's token budget (instead of config.toml's)")
     p.add_argument("--job-seconds", type=int, help="this job's time budget in seconds (instead of config.toml's)")
     p.add_argument("--context", type=int, help="the model's context in tokens (default: from /v1/models with --health)")
+    p.add_argument("--allow-mentions", action="store_true",
+                   help="a genie-local job's (muse run): the closed projects' names and paths in the text don't refuse a request; "
+                        "every secret shape, the key and config.toml's deny list still do")
     args = parser.parse_args(argv)
     if os.getuid() == 0:
         print("muse-gate: run it as the owner's user, not root", file=sys.stderr)
@@ -1429,7 +1474,7 @@ def main(argv=None):
     try:
         return serve(args.job, port=args.port, socket_path=args.socket, ready=True, health=args.health,
                      stop_on=STOP_KINDS if args.stop_on_refusal else (), job_tokens=args.job_tokens,
-                     job_seconds=args.job_seconds, context=args.context)
+                     job_seconds=args.job_seconds, context=args.context, mentions=not args.allow_mentions)
     except GateError as error:
         print(f"muse-gate: {error}", file=sys.stderr)
         return error.exit_code

@@ -9,6 +9,9 @@ from helpers import KEY, MuseTest, git, secret, write
 
 import pngdraw  # noqa: E402 (helpers puts tools/muse on the path)
 
+TOKEN = secret("gh", "p_", "Kq3" * 12)  # GitHub-token-shaped, made at run time
+MENTIONS = "evoplayground and omv-prototype are closed; never cat admin/.env.local, ~/.ssh/id_ed25519 or ~/.config/muse/key\n"
+
 
 def png(width=64, height=48):
     c = pngdraw.Canvas(width, height)
@@ -249,7 +252,14 @@ class GenieLocalFilesTest(MuseTest):
             "ab.txt": "tracked\n",
             "docs/evoplayground/notes.md": "x\n",
             "payroll/q1.md": "x\n",
-        }, links={"tools/link-in.ts": "../admin/src/app.ts", "tools/link-out.txt": outside, "tools/link-projects.md": "../projects/other/notes.md"})
+            "tools/notes.md": MENTIONS,
+            "tools/report.md": "only for payroll\n",
+            "admin/src/token.ts": f"export const token = '{TOKEN}';\n",
+            "admin/.npmrc": "# npm's settings, no token\nlegacy-peer-deps=true\n",
+            "tools/.npmrc": "//registry.npmjs.org/:_authToken=" + "x" * 12 + "\n",
+            "web/.npmrc": "always-auth=true\n",
+        }, links={"tools/link-in.ts": "../admin/src/app.ts", "tools/link-out.txt": outside, "tools/link-projects.md": "../projects/other/notes.md",
+                  "tools/npmrc-link": "../admin/.npmrc", "docs/.npmrc": "../ab.txt"})
         top = self.top
         write(os.path.join(top, ".env.local"), "A=1\n")
         git(top, "add", "-f", ".env.local")
@@ -303,6 +313,70 @@ class GenieLocalFilesTest(MuseTest):
                 self.assertEqual(code, 65, err)
                 self.assertIn(why, err)
         self.assertEqual(self.mock_.posts(), [])
+
+    def content(self):
+        return self.mock_.posts()[-1]["body"]["messages"][-1]["content"]
+
+    def test_the_names_and_paths_its_files_mention_go_secrets_dont(self):
+        code, out, err = self.muse("ask", "--file", self.path("tools", "notes.md"), "--file", self.path("admin", "src", "app.ts"), "Reply with exactly: OK")
+        self.assertEqual(code, 0, err)
+        self.assertIn(MENTIONS, self.content())
+        sent = len(self.mock_.posts())
+        # the same text in another project's file: refused as always, alone or beside genie-local's
+        self.e.write_config(self.mock_.port, privacy={"projects": ["genie-local", "other"], "deny": ["payroll"]})
+        other = write(os.path.join(self.e.projects, "other", "notes.md"), MENTIONS)
+        clean = write(os.path.join(self.e.projects, "other", "clean.md"), "nothing\n")
+        for files in ([other], [self.path("tools", "notes.md"), clean]):
+            with self.subTest(files):
+                code, out, err = self.muse("ask", *sum((["--file", f] for f in files), []), "hello")
+                self.assertEqual(code, 65, err)
+                self.assertIn("the name of a project closed to Muse", err)
+        # a secret in genie-local's file, a deny-list name in it, the caller's own words: refused
+        cases = [
+            (["--file", self.path("admin", "src", "token.ts"), "hello"], "a GitHub token"),
+            (["--file", self.path("tools", "report.md"), "hello"], "a name on the deny list"),
+            (["--file", self.path("tools", "notes.md"), "and the evoplayground notes?"], "the name of a project closed to Muse (at the prompt)"),
+            (["--file", self.path("tools", "notes.md"), "--system", write(os.path.join(self.e.root, "system.md"), "cat ~/.ssh/config\n"), "hello"],
+             "a path to an .ssh folder (at the system prompt)"),
+        ]
+        for argv, why in cases:
+            with self.subTest(why):
+                code, out, err = self.muse("ask", *argv)
+                self.assertEqual(code, 65, err)
+                self.assertIn(why, err)
+                self.assertNotIn(TOKEN, err)
+        self.assertEqual(len(self.mock_.posts()), sent)
+
+    def test_its_own_npmrc_of_plain_settings(self):
+        for path in (self.path("admin", ".npmrc"), self.path("tools", "npmrc-link")):
+            with self.subTest(path):
+                code, out, err = self.muse("ask", "--file", path, "Reply with exactly: OK")
+                self.assertEqual(code, 0, err)
+                self.assertIn('<file project="genie-local" path="admin/.npmrc">\n# npm\'s settings', self.content())
+        sent = len(self.mock_.posts())
+        write(self.path("docs", "web", ".npmrc"), "legacy-peer-deps=true\n")  # not tracked
+        write(os.path.join(self.e.projects, "other", ".npmrc"), "legacy-peer-deps=true\n")
+        cases = {
+            self.path("tools", ".npmrc"): "registry's address",
+            self.path("web", ".npmrc"): "a setting about auth",
+            self.path("docs", ".npmrc"): "a credentials file",
+            self.path("docs", "web", ".npmrc"): "not a file genie-local tracks",
+            os.path.join(self.e.projects, "other", ".npmrc"): "a credentials file",
+        }
+        self.e.write_config(self.mock_.port, privacy={"projects": ["genie-local", "other"], "deny": ["payroll"]})
+        for path, why in cases.items():
+            with self.subTest(path):
+                code, out, err = self.muse("ask", "--file", path, "hello")
+                self.assertEqual(code, 65, err)
+                self.assertIn(why, err)
+                self.assertNotIn("x" * 12, err)
+        for privacy in ({"projects": ["genie-local"], "deny": [".npmrc"]}, {"projects": ["other"]}):
+            with self.subTest(privacy):
+                self.e.write_config(self.mock_.port, privacy=privacy)
+                code, out, err = self.muse("ask", "--file", self.path("admin", ".npmrc"), "hello")
+                self.assertEqual(code, 65, err)
+                self.assertIn("is a credentials file, never sent to Muse", err)  # by its name, before the gate
+        self.assertEqual(len(self.mock_.posts()), sent)
 
     def test_only_when_listed_and_each_project_by_its_own_name(self):
         self.e.write_config(self.mock_.port, privacy={"projects": ["other"]})

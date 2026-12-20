@@ -26,6 +26,7 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
@@ -116,6 +117,32 @@ def on_a_branch(repo, sha, home):
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
+def npmrc_refusal(src, path, cfg):
+    """Why genie-local's tracked .npmrc at PATH in the copy SRC may not go as it is, or None
+    (README, genie-local): named .npmrc, in no closed folder, not under projects/, not on
+    config.toml's deny list, a plain file (no link), and G.npmrc_problem finding nothing."""
+    parts = path.split("/")
+    extra = cfg["privacy"]["deny"]
+    if parts[-1] != ".npmrc" or parts[0] == "projects":
+        return "not genie-local's own .npmrc"
+    if G.denied_components(parts[:-1], extra) or G.denied_components(parts[-1:], extra, builtin=False):
+        return "in a closed folder or on config.toml's deny list"
+    full = os.path.join(src, path)
+    try:
+        fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return "not a plain file in the commit"
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            return "not a plain file in the commit"
+        data = f.read(G.NPMRC_CAP + 1)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return "not UTF-8 text"
+    return G.npmrc_problem(text, extra)
+
+
 def tree_problems(src, cfg, home, genie_local=False):
     """What in the commit's tree the gate would never let leave: (problems, notes).
 
@@ -126,13 +153,18 @@ def tree_problems(src, cfg, home, genie_local=False):
     copy would make the patch delete them, change what the tests see, and hide
     the problem from the owner, while the gate would still refuse a request
     that carried them. For genie-local, anything tracked under projects/ too
-    (each project there is its own, never part of genie-local for Muse)."""
+    (each project there is its own, never part of genie-local for Muse); its
+    .npmrc of plain settings is not refused by its name (npmrc_refusal), and the
+    text is scanned as its job's gate scans it (mentions don't count, secrets do)."""
     extra = cfg["privacy"]["deny"]
     problems, notes = [], []
     for mode, path in tracked(src, home):
         reason = G.denied_components(path.split("/"), extra)
         if not reason and genie_local and path.split("/")[0] == "projects":
             reason = f"in the projects folder, never {G.GENIE_LOCAL}'s for Muse"
+        if reason and genie_local and path.split("/")[-1] == ".npmrc" and mode in ("100644", "100755"):
+            why = npmrc_refusal(src, path, cfg)
+            reason = f"{reason} ({why})" if why else None
         if reason:
             problems.append(f"{cb.shown(path, 120)}: {reason}")
             continue
@@ -152,7 +184,7 @@ def tree_problems(src, cfg, home, genie_local=False):
             data = f.read(SCAN_FILE_CAP + 1)
         if b"\0" in data[:8192]:
             continue
-        for what, _ in G.scan_text(data.decode("utf-8", "replace"), path, None, extra):
+        for what, _ in G.scan_text(data.decode("utf-8", "replace"), path, None, extra, mentions=not genie_local):
             problems.append(f"{cb.shown(path, 120)}: holds {what}")
         if len(problems) > 50:
             break
@@ -218,7 +250,7 @@ class GateProcess:
     """The job's gate (muse-gate.py serve --health --stop-on-refusal) on the unix socket
     the box mounts at /run/egress, where codex-box's filter would be. Only it reads the key."""
 
-    def __init__(self, job, tokens, seconds, on_stop):
+    def __init__(self, job, tokens, seconds, on_stop, mentions=True):
         self.folder = job.path("egress")
         cb.ensure_dir(self.folder, 0o711)
         self.socket = os.path.join(self.folder, "egress.sock")
@@ -227,7 +259,7 @@ class GateProcess:
         self.log = open(job.path("gate.log"), "ab")
         env = cb.program_env(**{k: v for k, v in os.environ.items() if k.startswith("MUSE_")})
         argv = [cb.PYTHON, "-I", "-B", GATE, "serve", "--job", job.id, "--socket", self.socket, "--health", "--stop-on-refusal",
-                "--job-tokens", str(tokens), "--job-seconds", str(seconds)]
+                "--job-tokens", str(tokens), "--job-seconds", str(seconds)] + ([] if mentions else ["--allow-mentions"])
         self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self.log, env=env, start_new_session=True)
         cb.write_private(job.path("gate.pid"), str(self.process.pid).encode())
         self.on_stop = on_stop
@@ -501,9 +533,12 @@ def cmd_run(args):
     tokens = args.tokens if args.tokens is not None else cfg["budget"]["job_tokens"]
     if not 10_000 <= tokens <= cfg["budget"]["day_tokens"]:
         raise GateError("usage", f"--tokens: 10000 to the day's budget ({cfg['budget']['day_tokens']})")
+    # the caller's own words: the whole scan, genie-local's job too (only its tree's text is
+    # relieved of the names and paths it mentions, below and in the job's gate)
     found = G.scan_text(prompt.decode("utf-8"), "the prompt", None, cfg["privacy"]["deny"])
     if found:
         raise GateError("refused", G.refusal(found))
+    genie_local = bool(project.get("genie_local"))
     model = cfg["endpoint"]["model"]
     if not model:
         raise GateError("config", f"no model set in {G.config_path()} (muse probe lists what the pod serves)")
@@ -517,7 +552,7 @@ def cmd_run(args):
         home = tempfile.mkdtemp(prefix="muse-run-git-")
         try:
             sha = cb.resolve_commit(project["repo"], args.commit, home)
-            branch = on_a_branch(project["repo"], sha, home) if project.get("genie_local") else True
+            branch = on_a_branch(project["repo"], sha, home) if genie_local else True
         except cb.Refused as error:
             raise GateError("usage", str(error))
         finally:
@@ -528,16 +563,21 @@ def cmd_run(args):
         job = MuseJob(project["name"], sha, seconds, disk)
         job.meta.update({"agent": "codex", "model": model, "effort": args.effort, "memory": memory, "cpus": cpus, "time": seconds,
                          "disk": disk, "job_tokens": tokens, "copy": "the commit alone (depth 1), no history", "repo": project["repo"]})
+        if genie_local:
+            job.meta["scan"] = "genie-local: names and paths in the text allowed, secrets refused (README)"
         say(f"job {job.id}: {job.folder}")
         cidfile = job.path("box.cid")
         code = 1
         try:
             src = job.path("src")
+            # codex-box refuses a commit tracking secret-like names; for genie-local, not its own
+            # .npmrc of plain settings (npmrc_refusal), every other name as for any project
+            allow = (lambda name: npmrc_refusal(src, name, cfg) is None) if genie_local else None
             try:
-                cb.make_copy(project["repo"], sha, src, job.home, depth=1, branch="muse")
+                cb.make_copy(project["repo"], sha, src, job.home, depth=1, branch="muse", allow=allow)
             except cb.Refused as error:
                 raise GateError("refused" if "secrets" in str(error) else "failed", f"refused, nothing was started: {error}")
-            problems, notes = tree_problems(src, cfg, job.home, genie_local=bool(project.get("genie_local")))
+            problems, notes = tree_problems(src, cfg, job.home, genie_local=genie_local)
             if notes:
                 job.meta["notes"] = notes[:20]
             if problems:
@@ -548,7 +588,7 @@ def cmd_run(args):
                 if problems:
                     raise GateError("refused", "refused, nothing was started: node_modules: " + "; ".join(problems[:5]))
             job.start_watchdog()
-            gate = GateProcess(job, tokens, seconds, on_stop=lambda _obj: cb.kill_cidfile(cidfile))
+            gate = GateProcess(job, tokens, seconds, on_stop=lambda _obj: cb.kill_cidfile(cidfile), mentions=not genie_local)
             job.proxy = gate
             health = gate.wait_ready()
             context = health.get("max_model_len") or DEFAULT_CONTEXT

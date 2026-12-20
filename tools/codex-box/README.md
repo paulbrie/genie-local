@@ -31,7 +31,9 @@ way out is the muse gate in place of this filter, and the box has no login.
    tags; objects copied, not linked) and checks it out on a branch
    `codex-box`. No remote, no hooks, no alternates, no worktree link back, no
    ignored files (so no `.env`). Refuses if tracked files look like secrets
-   (`.env`, keys, `.npmrc`...). The real checkout is only read.
+   (`.env`, keys, `.npmrc`...); codex-box's own jobs always (only `muse run`
+   passes `make_copy` an `allow`, for genie-local's `.npmrc` of plain settings:
+   tools/muse/README.md). The real checkout is only read.
 3. Starts the job's egress filter (`egress-proxy.py`) on a unix socket in the
    job folder.
 4. Creates a Docker volume backed by tmpfs (`--disk`, default 2 GB, counted in
