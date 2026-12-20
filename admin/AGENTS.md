@@ -1662,7 +1662,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `clientKey` is the thread opened the first time, 200 `repeated`, else 201), `PATCH
   /api/chief/threads/[id] {action: close|reopen|project, project?}` (`project`: a folder name or null, admins only,
   the CLI's `thread project`), `GET /api/chief/project?slug=&ticket=` (the project panel's, below), `GET
-  /api/chief/team`, `GET /api/chief/tickets`; anyone signed in
+  /api/chief/staff-terminal?thread=&staff=&since=` (its staff terminal's, below), `GET /api/chief/team`, `GET
+  /api/chief/tickets`; anyone signed in
   except where said (`chat-api.ts`, injected deps, tested). `GET /api/chief/chat` also says `starred` (the rail's
   filter), each pointer card's live fields, and the thread open's `timeline`, and, to the Claude connector's owner's
   own session only, `voiceFocus` (the thread Claude last showed them: "The Claude connector", the voice focus; each
@@ -1680,7 +1681,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `tickets-core.test.ts`, `timeline-core.test.ts`, `chat-api.test.ts` (a store in memory: authorisation, a member's
   close, the team and tickets with and without the terminals, the live card, the timeline, the starred projects),
   `title-badge.test.ts`, the project panel's `layout-core.test.ts`, `panel-core.test.ts`, `panel-api.test.ts` and
-  `git-glance.test.ts` (throwaway repositories in a temporary folder); `panel.test.ts` needs
+  `git-glance.test.ts` (throwaway repositories in a temporary folder), the staff terminal's `staff-term-core.test.ts`,
+  `staff-term-api.test.ts`, `../agent-term-core.test.ts` (fake keys built at run time from pieces, never one whole in
+  the repository) and `../agent-term.test.ts` (transcripts in a temporary folder, a 5 MB one); `panel.test.ts` needs
   `CHIEF_PANEL_TEST_DATABASE_URL` (migrated);
   `chat-store.test.ts` needs `CHIEF_CHAT_TEST_DATABASE_URL` (migrated; it also runs `scripts/cos.mts thread staff` on
   it), `CHIEF_TEST_PRE47_DATABASE_URL` (migrated to 0044) and `CHIEF_TEST_PRE54_DATABASE_URL` (migrated to 0053). Not built yet: notifications, a page to answer the chief's
@@ -1899,6 +1902,44 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   once when it comes back. The decisions and threads come from the page's own reads (`/api/chief`, `/api/chief/chat`,
   every 5 s), held until the panel's first answer so nothing moves under the eye as it fills; each section says when
   it has nothing. No migration, no stored data changed.
+- **The staff terminal** (first in the project panel; the owner, 2026-12-20, with a screenshot: "and in the right column
+  a terminal view showing the current output/terminal data from the staff working on this thread";
+  `staff-terminal.tsx`, its look `.chf-st-*` in chief-chat.css; pure parts `staff-term-core.ts`, client-safe, and
+  `agent-term-core.ts`, the parse; the reader `agent-term.ts`, the route `staff-term-api.ts`; all tested). Under the
+  panel's header, above Tickets, in the column and the sheet alike, while one of the thread's staff is at work (the
+  page's own team read, `termShown`); absent otherwise. 40% of the column (15 rem at least), the sections scrolling
+  under it; its expand button gives it the whole column (the sections hidden), kept per person in this browser
+  (`admin.chief.panel.term.<name>`). Several staff: tabs by name with their state marks (arrow keys, Home, End), at work
+  first and the most recently active first, then those ended in the last 30 minutes, that order then held
+  (`steadyOrder`) and the one picked kept, so nothing jumps. Its line: name, model, state, "for N min" (or "N min
+  ago"), and "agent", opening it in the Agents overlay as the pinned block does (from the sheet, the sheet closes
+  first: the overlay is under it). The terminal: a dark ground in both themes (the run consoles', `bg-zinc-950`),
+  monospace, newest at the bottom, following the end unless the reader scrolled up ("Jump to latest" then). What it
+  shows of a staffer, from its sub-agent's transcript (`agent-term-core.ts`), its last 40 steps: its commands (the
+  description as a `#` line, the command's first 4 lines, "in the background", a blinking cursor on its latest call
+  not answered yet while it runs, "failed"), their output's tail (Bash and BashOutput only: the last 20 lines and
+  2 KB of the output's last 16 KB, a `\r` redraw's last state, ANSI and control characters gone, "… N lines above"),
+  the files it edits (`Edit <path> +a −b`), its other calls as the Agents overlay's one-line steps (`stepText`), the
+  first 4 lines of its own words between them, the first 6 lines of a failed call's error, and marks (an API error,
+  interrupted, "A new message from the chief", its hand-back's first line). Never: its brief or the words of any
+  message to it, its thinking, what a read, a search or a fetch returned, an edit's text, the owner's messages or
+  decisions, another thread's agents (only the agents joined to this thread's staff lines: `--agent`, or the team's
+  start rule). A staffer with no agent of the chief's (Codex, Muse, a job on a server) is one line saying so, with the
+  chief's note; with none that has one, the section is only that line's height. Masking: each line cleaned (ANSI,
+  controls), then a step's whole text through `maskSecrets` (the Agents overlay's: the Comms redaction, the prose
+  rules, `SECRET_PATTERNS`) before anything is cut, so a cut never splits a key out of its rule; React text only.
+  **Data**: `GET /api/chief/staff-terminal?thread=<n>&staff=<key>&since=<cursor>` (`staff-term-api.ts`, injected deps;
+  `staffTermRoutes` in index.ts): anyone signed in (else 401), 400 for a bad thread, 404 for one that doesn't exist;
+  the thread's staff (`threadStaff`: `teamWorkers` and the chief's team, joined as the pinned block's), the one picked
+  (asked, else the first) and its steps since the cursor (`termSince`, `<epoch>.<rev>`), or all of them with `reset`
+  when the cursor is another reader's (a restart, a file replaced); `no-store`. The reader (`termReader`, one on
+  globalThis): the transcript found through the session's links (`agentFileOf` in agent-team.ts; the chief's session
+  id now in `TeamSource`), read once from its last 1 MB (`partial`: "… its latest steps"), then only what was appended,
+  nothing while its size and mtime stay, a half-written line read again the next time; 32 agents kept. Asked after the
+  page's load, only while the section is shown (the column open, or the sheet) and the tab visible: every 2.5 s while
+  a staffer with an agent runs, else every 15 s, at once on a pick or the tab's return; an ask is one SQL read
+  (`teamWorkers`), the chief's team (kept 10 s), a stat and the bytes appended. Measured on fixtures (next dev): p95
+  16 ms with a cursor, a cold 5 MB transcript 94 ms at most. No migration.
 - Data: migration 0048 (additive): `chief_attachments` (public id, message (set null when it goes), position, origin
   chief or user, who sent it and whether an admin, label, kind, type, extension, size, SHA-256, width, height,
   duration, state uploading/ready/removed and why, the parts received); not declared in schema.ts. A build live before

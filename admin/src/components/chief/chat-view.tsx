@@ -216,9 +216,9 @@ export function ChatView(p: ChatViewProps) {
     setSheetFor(null);
     p.onFullCard(n);
   };
-  const panelBody = (control?: ReactNode) =>
+  const panelBody = (control?: ReactNode, onAgent?: () => void) =>
     panel && threadId ? (
-      <ProjectPanel panel={panel} chat={chat} thread={thread} threadId={threadId} decisions={p.decisions} admin={p.admin} reload={reload} onThread={onThread} onFullCard={fullCard} control={control} />
+      <ProjectPanel panel={panel} chat={chat} thread={thread} threadId={threadId} decisions={p.decisions} admin={p.admin} reload={reload} onThread={onThread} onFullCard={fullCard} control={control} team={p.team} chiefName={p.chiefName} onAgent={onAgent} />
     ) : null;
 
   // The panes in the order they're seen (keyed: a thread opened is put in its place beside General, which is only
@@ -254,7 +254,7 @@ export function ChatView(p: ChatViewProps) {
       {columnsFor(mode).flatMap((c) => panes[c])}
       {mode === "sheet" && (
         <PanelSheet open={sheetOpen} onOpenChange={(o) => setSheetFor(o ? threadId : null)} label={panelLabel}>
-          {sheetOpen && panelBody()}
+          {sheetOpen && panelBody(undefined, () => setSheetFor(null))}
         </PanelSheet>
       )}
     </div>

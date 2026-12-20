@@ -294,6 +294,16 @@ async function refreshNow(abs: string): Promise<Tracked | null> {
   return t;
 }
 
+/**
+ * The transcript of one of a session's agents, as its tasks folder links it (the list kept LIST_TTL), or null: for the
+ * staff terminal (agent-term.ts), which reads it from its tail.
+ */
+export async function agentFileOf(sessionId: string, agentId: string): Promise<string | null> {
+  if (!SESSION_ID_RE.test(sessionId) || !AGENT_ID_RE.test(agentId)) return null;
+  const dir = (await sessionDirs()).find((d) => d.row.id === sessionId);
+  return dir?.files.find((f) => f.id === agentId)?.abs ?? null;
+}
+
 // ── One session's team ───────────────────────────────────────────────────────
 
 /** The session's agents (the latest MAX_AGENTS), in the order they started. Null for a session with none. */

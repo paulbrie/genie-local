@@ -28,8 +28,9 @@ export type TeamAgentIn = {
   doing: string | null;
 };
 
-/** What the chief's team source answered: its agents, or why they can't be known. */
-export type TeamSource = { known: true; terminal: string; agents: TeamAgentIn[] } | { known: false; why: string };
+/** What the chief's team source answered: its agents (and its Claude session's id, for their transcripts), or why they
+ *  can't be known. */
+export type TeamSource = { known: true; terminal: string; session?: string; agents: TeamAgentIn[] } | { known: false; why: string };
 
 /** A worker the chief reported in a thread. */
 export type ThreadWorkerIn = {

@@ -15,6 +15,7 @@ import { elapsed, railLabel } from "@/lib/chief/chat-core";
 import type { PanelFor } from "@/lib/chief/layout-core";
 import { plainLine } from "@/lib/chief/light-text";
 import { changesWords, ownFacts, panelDecisions, panelThreads, shortSubject, syncWords, threadIdsOf, ticketsWords, withChiefWords, type PanelData, type PanelGit } from "@/lib/chief/panel-core";
+import type { TeamView } from "@/lib/chief/team-core";
 import { compactAge } from "@/lib/chief/tickets-core";
 import { formatDateTime } from "@/lib/format";
 
@@ -22,6 +23,7 @@ import { call, errorOf } from "./chat-client";
 import { QuickDecision, StaffState, ThreadPill, useQuickAnswer } from "./chat-parts";
 import { TicketLine } from "./chief-extras";
 import { clock } from "./decision-card";
+import { StaffTerminal } from "./staff-terminal";
 import "./chief.css";
 import "./chief-chat.css";
 
@@ -43,6 +45,11 @@ export type ProjectPanelProps = {
   onFullCard: (n: number) => void;
   /** the header's control: the column's collapse button (a sheet has its own Close) */
   control?: ReactNode;
+  /** the chief's team (the page's own read) and its terminal, for the staff terminal; null or absent: none shown */
+  team?: TeamView | null;
+  chiefName?: string | null;
+  /** the sheet's: it closes before the Agents overlay opens (the overlay is under it) */
+  onAgent?: () => void;
 };
 
 /** A tooltip of the panel (the shared one, never the browser's `title`): its trigger is `children`'s own element. */
@@ -173,6 +180,7 @@ function KnownProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: 
           )}
         </div>
       </header>
+      <StaffTerminal threadId={threadId} team={p.team} chiefName={p.chiefName ?? null} who={chat.me.name} onAgent={p.onAgent} />
       <div className="chf-pp-body">
         {got?.error && !data && <p className="chf-pp-none chf-pp-error">{got.error}</p>}
         {data && !data.known && <p className="chf-pp-none">No project of the folder name {panel.slug} on this server any more: its tickets and git can&apos;t be shown.</p>}
@@ -482,6 +490,7 @@ function NoProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: "ta
         </p>
         {p.admin && <SetProject threadId={threadId} projects={chat.projects} current={panel.kind === "tag" ? panel.slug : null} reload={p.reload} />}
       </header>
+      <StaffTerminal threadId={threadId} team={p.team} chiefName={p.chiefName ?? null} who={chat.me.name} onAgent={p.onAgent} />
       <div className="chf-pp-body">
         <section className="chf-pp-sec" aria-labelledby="chf-pp-staff" aria-busy={!own}>
           <SectionHead id="chf-pp-staff" title="Staff" count={own ? `${own.staff.length + own.moreStaff}` : undefined} />

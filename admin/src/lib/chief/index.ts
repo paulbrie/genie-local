@@ -1,7 +1,8 @@
 import "server-only";
 
 import { db } from "@/db";
-import { getTeam, sessionOfTerminal } from "@/lib/agent-team";
+import { agentFileOf, getTeam, sessionOfTerminal } from "@/lib/agent-team";
+import { termReader } from "@/lib/agent-term";
 import { getRunningInfo } from "@/lib/app-run-status";
 import { chiefOf } from "@/lib/chief-of-staff";
 import { listRepos } from "@/lib/git-graph";
@@ -29,6 +30,7 @@ import * as doing from "./doing-store";
 import { gitCache, projectGit } from "./git-glance";
 import { projectPanelRows } from "./panel";
 import { panelApi, type PanelApi } from "./panel-api";
+import { staffTermApi, type StaffTermApi } from "./staff-term-api";
 import type { TeamSource } from "./team-core";
 import { ChiefNotReady } from "./store";
 import { starredLive, starredTickets } from "./tickets";
@@ -64,6 +66,7 @@ const g = globalThis as unknown as {
   __chiefRuns?: { at: number; value: Promise<Set<string> | null> };
   __chiefGit?: ReturnType<typeof gitCache>;
   __chiefDoing?: { refresher: DoingRefresher; timer: NodeJS.Timeout | null; started: boolean };
+  __chiefStaffTerm?: ReturnType<typeof termReader>;
 };
 
 /** Every 10 s, a sweep when anything waits: never throws, never holds the process up. */
@@ -272,7 +275,7 @@ export function chiefTeam(): Promise<TeamSource> {
     if (!session) return { known: false, why: `The Claude session in "${name}" wasn't found (not running Claude, or not started from this admin).` };
     // (a session that never started an agent has no folder of them: none, known)
     const team = await getTeam(session);
-    return { known: true, terminal: name, agents: (team?.agents ?? []).map((a) => ({ id: a.id, title: a.title, role: a.role, family: a.family, model: a.model, state: a.state, startedAt: a.startedAt, lastAt: a.lastAt, doing: a.doing })) };
+    return { known: true, terminal: name, session, agents: (team?.agents ?? []).map((a) => ({ id: a.id, title: a.title, role: a.role, family: a.family, model: a.model, state: a.state, startedAt: a.startedAt, lastAt: a.lastAt, doing: a.doing })) };
   })().catch((): TeamSource => ({ known: false, why: "The chief's agents couldn't be read." }));
   g.__chiefTeam = { at: Date.now(), value };
   return value;
@@ -471,6 +474,21 @@ export function panelRoutes(): PanelApi {
     },
     git: (slug) => git(slug, async () => projectGit(await listRepos(slug), { adminRepo: process.env.ADMIN_REPO || "/opt/project" })),
     terminals: terminalsNow,
+  });
+}
+
+/**
+ * The handlers of /api/chief/staff-terminal (src/app/api/chief/staff-terminal): the project panel's staff terminal, a
+ * thread's staff and the steps of the one picked, read from its transcript's tail (agent-term.ts).
+ */
+export function staffTermRoutes(): StaffTermApi {
+  const reader = (g.__chiefStaffTerm ??= termReader(agentFileOf));
+  return staffTermApi({
+    who: viewerOfRequest,
+    threadExists: async (id) => (await chat.getThread(db, id)) !== null,
+    workers: () => chat.teamWorkers(db),
+    team: chiefTeam,
+    term: (session, agent, cursor) => reader.read(session, agent, cursor),
   });
 }
 
