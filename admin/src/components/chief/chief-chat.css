@@ -242,6 +242,20 @@
   @apply flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground;
 }
 
+/* its model, the first of the meta line: a little stronger than the rest; "model not reported" quiet, in italics */
+.chf-member-model {
+  @apply font-medium text-foreground/80;
+}
+
+.chf-member-nomodel {
+  @apply italic;
+}
+
+/* its thread's link: wrapped on a phone, its lines start at the left as the rest of the row's (a button centres them) */
+.chf-member-thread {
+  @apply text-left;
+}
+
 .chf-team-note {
   @apply text-xs text-muted-foreground;
 }
@@ -712,6 +726,24 @@
     border-color: GrayText;
     border-top-color: CanvasText;
   }
+}
+
+/*
+ * A staffer's state as an icon alone (StaffState: the team panel, a thread's "Staff at work"): running is the ring
+ * above, finished a check, in a round mark of the pill's own tone and height (amber, green), so the rows' right edge
+ * keeps the words' pills (waiting, failed) in line. Its name is the word, for a screen reader. (Two classes: chief.css'
+ * .chf-pill may come after this sheet, and its padding would squeeze the icon.)
+ */
+.chf-pill.chf-pill-icon {
+  @apply w-5 justify-center px-0;
+}
+
+.chf-pill-icon .chf-spin {
+  @apply m-0 size-3;
+}
+
+.chf-pill-icon svg {
+  @apply size-3 flex-none;
 }
 
 /*

@@ -7,7 +7,7 @@ import { sql, type SQL } from "drizzle-orm";
 
 import type { StoredFile } from "./attach-disk";
 import { claimUploads, insertChiefAttachments } from "./attach-store";
-import { autoCloseDue, CHAT_LIMITS, EVENT_LINE, keptText, liveWorker, parseRef, standingOf, viaOf, type ChatPending, type CloseFacts, type MessageAuthor, type MessageKind, type MessageVia, type Standing, type ThreadOrigin, type ThreadState, type WorkerState } from "./chat-core";
+import { autoCloseDue, CHAT_LIMITS, EVENT_LINE, keptText, liveWorker, parseRef, staffModelRefusal, standingOf, viaOf, type ChatPending, type CloseFacts, type MessageAuthor, type MessageKind, type MessageVia, type Standing, type ThreadOrigin, type ThreadState, type WorkerState } from "./chat-core";
 import { ChiefNotReady, type Db, type Who } from "./store";
 
 /** Migration 0047 hasn't run: the chat's tables aren't there. A ChiefNotReady, so step 1's catches hold. */
@@ -757,34 +757,62 @@ export async function closeDue(db: Db, now = new Date()): Promise<number[]> {
 
 // ─── Workers ────────────────────────────────────────────────────────────────
 
-export type Worker = { id: number; threadId: number; name: string; state: WorkerState; note: string | null; agentId: string | null; startedAt: Date; updatedAt: Date };
+export type Worker = { id: number; threadId: number; name: string; state: WorkerState; note: string | null; agentId: string | null; model: string | null; startedAt: Date; updatedAt: Date };
 
-type WorkerRow = { id: number; thread_id: number; name: string; state: WorkerState; note: string | null; agent_id: string | null; started_at: Date; updated_at: Date };
-const workerOf = (r: WorkerRow): Worker => ({ id: r.id, threadId: r.thread_id, name: r.name, state: r.state, note: r.note, agentId: r.agent_id ?? null, startedAt: date(r.started_at)!, updatedAt: date(r.updated_at)! });
+// (`model` is migration 0054's: absent from `select *` on a database before it, so null there)
+type WorkerRow = { id: number; thread_id: number; name: string; state: WorkerState; note: string | null; agent_id: string | null; model?: string | null; started_at: Date; updated_at: Date };
+const workerOf = (r: WorkerRow): Worker => ({
+  id: r.id,
+  threadId: r.thread_id,
+  name: r.name,
+  state: r.state,
+  note: r.note,
+  agentId: r.agent_id ?? null,
+  model: r.model ?? null,
+  startedAt: date(r.started_at)!,
+  updatedAt: date(r.updated_at)!,
+});
 
 /** A sub-agent's id as the Agent tool gives it (agent-team's AGENT_ID_RE). */
 export const AGENT_ID = /^[0-9A-Za-z][0-9A-Za-z_-]{3,80}$/;
 
+/** Migration 0054 ran (chief_thread_workers.model): asked only when a model is given. */
+async function workerModelReady(db: Db): Promise<boolean> {
+  const r = await rows(db, sql`select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'chief_thread_workers' and column_name = 'model'`);
+  return r.length > 0;
+}
+
 /**
- * The chief reports a worker of a thread (by its name in that thread): its state and a note, updated in place. A line
- * in the thread when it starts or its state changes, never for a note alone (no message per battle).
+ * The chief reports a worker of a thread (by its name in that thread): its state, a note and the model it runs on,
+ * updated in place (a note or a model not given is kept; given empty, cleared). A line in the thread when it starts or
+ * its state changes, never for a note alone (no message per battle). The model is written only when given, so a
+ * report without one works on a database before migration 0054; one with it there is refused in words.
  */
-export async function reportWorker(db: Db, threadId: number, w: { name: string; state: WorkerState; note?: string | null; agentId?: string | null }): Promise<Worker> {
+export async function reportWorker(db: Db, threadId: number, w: { name: string; state: WorkerState; note?: string | null; agentId?: string | null; model?: string | null }): Promise<Worker> {
   if (w.agentId && !AGENT_ID.test(w.agentId)) throw new ChatError("--agent is the id the Agent tool gave the sub-agent (letters, digits, - and _).", 400);
+  const modelRefused = w.model ? staffModelRefusal(w.model) : null;
+  if (modelRefused) throw new ChatError(`--model ${modelRefused}.`, 400);
   return ready(() =>
     tx(db, async (t) => {
       if (!(await threadExists(t, threadId))) throw new ChatError(`There's no thread T-${threadId}.`, 404);
+      const withModel = w.model !== undefined;
+      if (withModel && !(await workerModelReady(t))) throw new ChatError("--model needs the database change of migration 0054 (npm run db:migrate in the admin); report it without --model until then.", 409);
       const [before] = await rows<WorkerRow>(t, sql`select * from chief_thread_workers where thread_id = ${threadId} and name = ${w.name} for update`);
       const note = w.note === undefined ? (before?.note ?? null) : w.note ? keptText(w.note) : null;
       const agentId = w.agentId === undefined ? (before?.agent_id ?? null) : w.agentId || null;
+      const model = w.model ? w.model : null;
       const [r] = before
         ? await rows<WorkerRow>(
             t,
-            sql`update chief_thread_workers set state = ${w.state}, note = ${note}, agent_id = ${agentId}, updated_at = now(),
+            sql`update chief_thread_workers set state = ${w.state}, note = ${note}, agent_id = ${agentId}${withModel ? sql`, model = ${model}` : sql``}, updated_at = now(),
                   started_at = case when ${liveWorker(w.state)}::boolean and state not in ('running', 'waiting') then now() else started_at end
                 where id = ${before.id} returning *`,
           )
-        : await rows<WorkerRow>(t, sql`insert into chief_thread_workers (thread_id, name, state, note, agent_id) values (${threadId}, ${w.name}, ${w.state}, ${note}, ${agentId}) returning *`);
+        : await rows<WorkerRow>(
+            t,
+            sql`insert into chief_thread_workers (thread_id, name, state, note, agent_id${withModel ? sql`, model` : sql``})
+                values (${threadId}, ${w.name}, ${w.state}, ${note}, ${agentId}${withModel ? sql`, ${model}` : sql``}) returning *`,
+          );
       if (!before || before.state !== w.state) {
         await systemLine(t, threadId, EVENT_LINE.staff(w.name, w.state, note));
         await touch(t, threadId);

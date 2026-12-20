@@ -18,6 +18,8 @@ export const CHAT_LIMITS = {
   summary: 2000,
   workerName: 60,
   workerNote: 300,
+  /** a staffer's model as the chief reports it ("Opus", "Codex (GPT-5.5)") */
+  workerModel: 40,
   /** a note on a split ("why this is a thread") */
   splitNote: 1000,
   /** messages in a page of a stream */
@@ -75,6 +77,23 @@ export const WORKER_STATES = ["running", "waiting", "finished", "failed"] as con
 export type WorkerState = (typeof WORKER_STATES)[number];
 export const isWorkerState = (s: string): s is WorkerState => (WORKER_STATES as readonly string[]).includes(s);
 export const liveWorker = (s: WorkerState) => s === "running" || s === "waiting";
+
+/**
+ * Why a staffer's model as the chief reports it (`thread staff --model`) isn't taken, or null: a short label of what it
+ * runs on ("Opus", "Sonnet 4.5", "claude-haiku-4-5", "Codex (GPT-5.5)", "Muse"), one line of letters, digits, spaces
+ * and . _ - + / ( ) :, CHAT_LIMITS.workerModel characters at most.
+ */
+export function staffModelRefusal(model: string): string | null {
+  if (model.length > CHAT_LIMITS.workerModel) return `is ${CHAT_LIMITS.workerModel} characters at most`;
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._+/():-]*$/u.test(model)) return "is a model's name: letters, digits, spaces and . _ - + / ( ) :";
+  return null;
+}
+
+/** `--model`'s value as kept: trimmed, its spaces folded; "" or "none" clears it (null). */
+export const staffModelOf = (raw: string): string | null => {
+  const m = keptText(raw).replace(/\s+/g, " ");
+  return m === "" || m.toLowerCase() === "none" ? null : m;
+};
 
 /** `T-4`, `M-57`: how the line, the CLI and the page name a thread and a message. */
 export const threadRef = (id: number) => `T-${id}`;

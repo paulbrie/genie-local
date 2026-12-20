@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, ChevronRight, Split } from "lucide-react";
+import { ArrowUp, Check, ChevronRight, Split } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Wisp } from "@/components/brand/wisp";
@@ -35,6 +35,33 @@ export function ThreadPill({ view, text, liveWorkers }: { view: ThreadView; text
 /** The working ring: a quarter arc in the pill's ink over a faint track, turning once in 1.6 s (still when motion is reduced). */
 export function WorkingSpin() {
   return <span className="chf-spin" aria-hidden />;
+}
+
+export type StaffStateName = "running" | "quiet" | "waiting" | "finished" | "failed" | "stopped";
+
+const STAFF_TONE: Record<StaffStateName, string> = { running: "work", quiet: "work", waiting: "idle", finished: "done", failed: "need", stopped: "idle" };
+
+/**
+ * A staffer's state where the page lists staff: the team panel and a thread's "Staff at work" (the owner, 2026-12-20:
+ * "replace running with the spinner only, finished with a check icon"). Running is the working ring alone (the thread
+ * pills' WorkingSpin, still under reduced motion), finished a check, each in a round mark of its pill's tone, named
+ * for a screen reader ("running", "finished") and with the shared tooltip; the other states keep their words.
+ */
+export function StaffState({ state }: { state: StaffStateName }) {
+  if (state === "running" || state === "finished")
+    return (
+      <Tooltip>
+        <TooltipTrigger render={<span className="chf-pill chf-pill-icon" data-tone={STAFF_TONE[state]} data-state={state} role="img" aria-label={state} />}>
+          {state === "running" ? <WorkingSpin /> : <Check aria-hidden strokeWidth={3} />}
+        </TooltipTrigger>
+        <TooltipContent side="left">{state === "running" ? "Running" : "Finished"}</TooltipContent>
+      </Tooltip>
+    );
+  return (
+    <span className="chf-pill" data-tone={STAFF_TONE[state]} data-state={state}>
+      {state === "quiet" ? "quiet 5 min+" : state}
+    </span>
+  );
 }
 
 /** Where a person's message is with the chief, in words. */

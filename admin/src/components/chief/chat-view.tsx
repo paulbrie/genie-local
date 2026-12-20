@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { DecisionView } from "@/lib/chief/api";
 import type { ChatData, MessageView, ThreadDetail, ThreadSummary, WorkerView } from "@/lib/chief/chat-api";
-import { AUTO_CLOSE_MS, CHAT_LIMITS, elapsed, railGroup, railLabel, threadMatches, type ProjectChoice, type WorkerState } from "@/lib/chief/chat-core";
+import { AUTO_CLOSE_MS, CHAT_LIMITS, elapsed, railGroup, railLabel, threadMatches, type ProjectChoice } from "@/lib/chief/chat-core";
 import { isYesNo, optionsOf, YES_VERB } from "@/lib/chief/core";
 import { plainLine } from "@/lib/chief/light-text";
 import { compactAge, liveOn, starredWords, type StarredProject } from "@/lib/chief/tickets-core";
@@ -24,7 +24,7 @@ import { CHIEF_RECOUNT_EVENT } from "@/lib/use-nav-badges";
 
 import { postAnswers } from "./answers-client";
 import { call, errorOf } from "./chat-client";
-import { MessageList, ProjectTag, ThreadPill } from "./chat-parts";
+import { MessageList, ProjectTag, StaffState, ThreadPill } from "./chat-parts";
 import { TicketsBlock } from "./chief-extras";
 import { agoText, clock, DeliveryPill, KindChip } from "./decision-card";
 import { LightText } from "./light-text";
@@ -558,8 +558,6 @@ function NeedsYou({ waiting, admin, reload, onFullCard, onAll, onOpenThread }: {
 
 // ─── A thread ───────────────────────────────────────────────────────────────
 
-const WORKER_TONE: Record<WorkerState, string> = { running: "work", waiting: "idle", finished: "done", failed: "need" };
-
 function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThread: (id: number) => void; shown: boolean }) {
   const { detail: t, threadId } = p;
   const s = useStream(`t${threadId}`, String(threadId), t?.messages ?? [], t?.hasMore ?? false);
@@ -701,9 +699,7 @@ function WorkerRow({ w, now }: { w: WorkerView; now: string }) {
   const quietMin = Math.round((new Date(now).getTime() - new Date(w.updatedAt).getTime()) / 60_000);
   return (
     <li className="chf-worker">
-      <span className="chf-pill" data-tone={WORKER_TONE[w.state]}>
-        {w.state}
-      </span>
+      <StaffState state={w.state} />
       <span className="chf-worker-name">{w.name}</span>
       <Tooltip>
         <TooltipTrigger render={<span className="chf-muted chf-worker-time" />}>

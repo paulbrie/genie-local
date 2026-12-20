@@ -11,14 +11,14 @@ import { attachmentsLine } from "@/lib/chief/attach-core";
 import type { ChatData, MessageView, TeamData, TicketsData } from "@/lib/chief/chat-api";
 import { CHAT_LIMITS, elapsed } from "@/lib/chief/chat-core";
 import { plainLine } from "@/lib/chief/light-text";
-import { markTip, teamLabel, teamLine, teamMarks, type MarkGroup, type TeamMark, type TeamMember, type TeamView } from "@/lib/chief/team-core";
+import { JOIN_START_MS, markTip, teamLabel, teamLine, teamMarks, type MarkGroup, type TeamMark, type TeamMember, type TeamView } from "@/lib/chief/team-core";
 import { compactAge, countsLine, countsOf, emptyProjects, nothingOpen, ticketTotals, ticketWords, type TicketView } from "@/lib/chief/tickets-core";
 import { CHIEF_TITLE } from "@/lib/chief-of-staff";
 import { formatDateTime } from "@/lib/format";
 import { DICTATE_KEYS } from "@/lib/speech-input-core";
 
 import { useAttachDraft } from "./attachments";
-import { deliveryWords } from "./chat-parts";
+import { deliveryWords, StaffState } from "./chat-parts";
 import { call, sendMessage } from "./chat-client";
 import { DictateButton, DictationLine, InterimGhost, useChatDictation } from "./chat-dictation";
 import { useCallOn } from "./voice-call";
@@ -197,34 +197,59 @@ function Mark({ m, i, now }: { m: TeamMark; i: number; now: number }) {
   );
 }
 
-const MEMBER_TONE: Record<TeamMember["state"], string> = { running: "work", quiet: "work", waiting: "idle", finished: "done", failed: "need", stopped: "idle" };
+/**
+ * A member's name; for a staffer the chief reported with its agent (source "both"), the shared tooltip says which agent
+ * it is (its brief's first line) and how they were found to be one.
+ */
+function MemberName({ m }: { m: TeamMember }) {
+  const name = <span className="chf-member-name">{m.name}</span>;
+  if (m.source !== "both") return name;
+  const how =
+    m.joined === "start"
+      ? `Reported in T-${m.thread?.id} without its agent's id: taken as this agent, the only one of the chief's started within ${JOIN_START_MS / 60_000} min of it.`
+      : `Reported in T-${m.thread?.id} with its agent's id.`;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={name} />
+      <TooltipContent side="top">
+        <span className="chf-tm-tip">
+          {m.brief && <b>{plainLine(m.brief, 140)}</b>}
+          <span>{how}</span>
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
 
-/** Who they are: each active one with what it's doing and since when, then the ones that ended in the last 30 min. */
+/**
+ * Who they are: each active one with what it's doing and since when, then the ones that ended in the last 30 min. A
+ * row is one staffer (a report and its agent together): its name and the chief's note, the agent's own line, then its
+ * model (or "model not reported"), how long, its thread; at its right the state, running and finished as icons.
+ */
 export function TeamPanel({ team, now, chiefName, onOpenThread, onClose }: { team: TeamView | null; now: string; chiefName: string | null; onOpenThread: (id: number) => void; onClose: () => void }) {
   const active = team?.members.filter((m) => m.active) ?? [];
   const ended = team?.members.filter((m) => !m.active) ?? [];
   const row = (m: TeamMember) => (
-    <li key={m.key} className="chf-member">
+    <li key={m.key} className="chf-member" data-source={m.source}>
       <span className="chf-pill" data-tone={m.kind === "advisor" ? "chief" : "idle"}>
         {m.kind === "advisor" ? "advisor" : "staff"}
       </span>
       <span className="chf-member-main">
-        <span className="chf-member-name">{m.name}</span>
+        <MemberName m={m} />
+        {m.note && <span className="chf-member-doing">{plainLine(m.note, 200)}</span>}
         {m.doing && <span className="chf-member-doing">{plainLine(m.doing, 200)}</span>}
         <span className="chf-member-meta">
-          {m.model && <span>{m.model}</span>}
+          {m.model ? <span className="chf-member-model">{plainLine(m.model, 40)}</span> : <span className="chf-member-nomodel">{m.source === "thread" ? "model not reported" : "model not known yet"}</span>}
           {m.since && <span title={formatDateTime(m.since)}>{m.active ? `for ${elapsed(m.since, new Date(now))}` : m.endedAt ? `ended ${agoText(m.endedAt)}` : ""}</span>}
           {m.thread && (
-            <button type="button" className="chf-link" onClick={() => onOpenThread(m.thread!.id)}>
+            <button type="button" className="chf-link chf-member-thread" onClick={() => onOpenThread(m.thread!.id)}>
               T-{m.thread.id} {m.thread.title}
             </button>
           )}
           {m.source === "thread" && <span>reported in its thread</span>}
         </span>
       </span>
-      <span className="chf-pill" data-tone={MEMBER_TONE[m.state]}>
-        {m.state === "quiet" ? "quiet 5 min+" : m.state}
-      </span>
+      <StaffState state={m.state} />
     </li>
   );
   return (

@@ -4,12 +4,13 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
 import { foldedByDefault, parseFolds } from "./core";
-import { markFamily, markTip, RECENT_MS, teamLabel, teamLine, teamMarks, teamView, type TeamAgentIn } from "./team-core";
+import { JOIN_END_MS, JOIN_START_MS, markFamily, markTip, RECENT_MS, startJoins, teamLabel, teamLine, teamMarks, teamView, type TeamAgentIn, type ThreadWorkerIn } from "./team-core";
 import { groupTickets, type TicketRow } from "./tickets-core";
 
 const T0 = new Date("2026-12-18T17:00:00Z");
 const ago = (min: number) => new Date(T0.getTime() - min * 60_000).toISOString();
 const agent = (id: string, over: Partial<TeamAgentIn> = {}): TeamAgentIn => ({ id, title: `Agent ${id}`, role: "worker", family: "opus", state: "running", startedAt: ago(10), lastAt: ago(0), doing: null, ...over });
+const report = (name: string, over: Partial<ThreadWorkerIn> = {}): ThreadWorkerIn => ({ threadId: 25, threadTitle: "A different background", name, state: "running", note: null, agentId: null, startedAt: new Date(ago(10)), updatedAt: new Date(ago(1)), ...over });
 
 describe("the chief's team at a glance", () => {
   it("says staff and advisors active, in the owner's words; unknown when its agents can't be read", () => {
@@ -70,11 +71,112 @@ describe("the chief's team at a glance", () => {
     );
   });
 
+  it("a report naming its agent is ONE row: the report's name, note and thread, the agent's model, line, state and times", () => {
+    const v = teamView(
+      {
+        known: true,
+        terminal: "Chief of Staff",
+        agents: [agent("a1", { title: "Design options only: produce screenshots", family: "sonnet", doing: "$ npx playwright test", startedAt: ago(4) })],
+      },
+      [report("design staffer", { agentId: "a1", note: "four options as screenshots", state: "waiting", startedAt: new Date(ago(5)) })],
+      T0,
+    );
+    assert.deepEqual([v.workers, v.members.length], [1, 1]);
+    const m = v.members[0];
+    assert.deepEqual(
+      [m.key, m.name, m.note, m.doing, m.brief, m.model, m.state, m.since, m.thread, m.source, m.joined],
+      ["a:a1", "design staffer", "four options as screenshots", "$ npx playwright test", "Design options only: produce screenshots", "Sonnet", "running", ago(4), { id: 25, title: "A different background" }, "both", "id"],
+    );
+    // (an agent the chief didn't report keeps its brief as its name, and has no note)
+    const alone = teamView({ known: true, terminal: "c", agents: [agent("a2", { doing: "$ ls" })] }, [], T0).members[0];
+    assert.deepEqual([alone.name, alone.note, alone.doing, alone.brief, alone.source, alone.joined], ["Agent a2", null, "$ ls", null, "agent", null]);
+  });
+
+  it("every row has its model: the agent's family, its model's id when of no family, the one reported, else none", () => {
+    const v = teamView(
+      { known: true, terminal: "c", agents: [agent("a1", { family: "other", model: "glm-5-air" }), agent("a2", { family: "other", model: null, startedAt: ago(40) })] },
+      [report("codex run", { model: "Codex (GPT-5.5)", startedAt: new Date(ago(60)) }), report("shell job", { startedAt: new Date(ago(70)) })],
+      T0,
+    );
+    const by = (name: string) => v.members.find((m) => m.name === name)!;
+    assert.deepEqual([by("Agent a1").model, by("Agent a2").model, by("codex run").model, by("shell job").model], ["glm-5-air", null, "Codex (GPT-5.5)", null]);
+    assert.deepEqual([by("codex run").source, by("shell job").source], ["thread", "thread"]);
+    // (a reported Claude model colours its mark as the overlay does)
+    assert.deepEqual(["Opus 5.5", "claude-sonnet-5", "sonnet", "Codex (GPT-5.5)"].map(markFamily), ["opus", "sonnet", "sonnet", "other"]);
+  });
+
   it("an --agent naming no agent of the chief's counts as staff of its own; unknown counts stay unknown", () => {
     const w = [{ threadId: 4, threadTitle: "Battles", name: "x", state: "waiting" as const, note: null, agentId: "zz99", startedAt: T0, updatedAt: T0 }];
     assert.equal(teamView({ known: true, terminal: "c", agents: [] }, w, T0).workers, 1);
     const u = teamView({ known: false, why: "no chief" }, w, T0);
     assert.deepEqual([u.workers, u.advisors, u.members.length, u.why], [null, null, 1, "no chief"]);
+  });
+});
+
+describe("the start rule: a report without --agent and an agent started together are one, only when nothing else could be", () => {
+  const src = (agents: TeamAgentIn[]) => ({ known: true as const, terminal: "Chief of Staff", agents });
+
+  it("joined: one report and one agent at work, started within 3 min; one row, counted once in the header", () => {
+    const a = agent("a9", { title: "Design options only: produce screenshots", family: "sonnet", startedAt: ago(2), doing: "$ cd admin" });
+    const w = report("design staffer", { note: "four options", startedAt: new Date(ago(1)) });
+    const robot = agent("r1", { title: "Build stage 2 of the robotic arm", startedAt: ago(21 * 60) });
+    const v = teamView(src([a, robot]), [w], T0);
+    assert.deepEqual(
+      v.members.map((m) => [m.key, m.name, m.note, m.model, m.source, m.joined, m.thread?.id ?? null]),
+      [
+        ["a:a9", "design staffer", "four options", "Sonnet", "both", "start", 25],
+        ["a:r1", "Build stage 2 of the robotic arm", null, "Opus", "agent", null, null],
+      ],
+    );
+    assert.equal(v.workers, 2);
+    const r = teamMarks(v);
+    assert.ok(r.known);
+    assert.equal(r.staff.count, 2);
+    assert.equal(teamLabel(v), "2 staff, 0 advisors active");
+    assert.equal(teamLine(v), "2 staff · 0 advisors active");
+  });
+
+  it("both ended: joined when they ended within 10 min of each other too; the agent's state wins", () => {
+    const a = agent("a9", { state: "done", startedAt: ago(30), lastAt: ago(23) });
+    const near = report("design staffer", { state: "finished", startedAt: new Date(ago(31)), updatedAt: new Date(ago(20)) });
+    assert.deepEqual([...startJoins([a], [near], T0).values()], ["a9"]);
+    const v = teamView(src([a]), [near], T0);
+    assert.deepEqual(v.members.map((m) => [m.name, m.state, m.active, m.endedAt]), [["design staffer", "finished", false, ago(23)]]);
+    const late = report("design staffer", { state: "finished", startedAt: new Date(ago(31)), updatedAt: new Date(T0.getTime() - (23 * 60_000 - JOIN_END_MS - 60_000)) });
+    assert.equal(startJoins([a], [late], T0).size, 0);
+  });
+
+  it("not joined: started further apart, one at work and the other ended, an advisor, a report naming an agent", () => {
+    const w = report("x", { startedAt: new Date(ago(10)) });
+    assert.equal(startJoins([agent("a", { startedAt: new Date(T0.getTime() - 10 * 60_000 - JOIN_START_MS - 1000).toISOString() })], [w], T0).size, 0);
+    assert.equal(startJoins([agent("a", { startedAt: new Date(T0.getTime() - 10 * 60_000 + JOIN_START_MS).toISOString() })], [w], T0).size, 1);
+    assert.equal(startJoins([agent("a", { startedAt: ago(10), state: "done", lastAt: ago(2) })], [w], T0).size, 0);
+    assert.equal(startJoins([agent("a", { startedAt: ago(10) })], [report("x", { startedAt: new Date(ago(10)), state: "finished" })], T0).size, 0);
+    assert.equal(startJoins([agent("a", { startedAt: ago(10), role: "advisor", family: "fable" })], [w], T0).size, 0);
+    // (an agent a report names isn't free for another; a report naming an agent not the chief's isn't joined by time)
+    assert.equal(startJoins([agent("a", { startedAt: ago(10) })], [w, report("y", { agentId: "a" })], T0).size, 0);
+    assert.equal(startJoins([agent("a", { startedAt: ago(10) })], [report("y", { agentId: "zz99", startedAt: new Date(ago(10)) })], T0).size, 0);
+    // (one ended past the 30 minutes isn't in the team, so it can't be joined)
+    assert.equal(startJoins([agent("a", { startedAt: ago(50), state: "done", lastAt: ago(40) })], [report("x", { state: "finished", startedAt: new Date(ago(50)), updatedAt: new Date(ago(40)) })], T0).size, 0);
+  });
+
+  it("not joined when in doubt: two agents started together, or two reports; both kept as rows of their own", () => {
+    const two = [agent("a", { startedAt: ago(10) }), agent("b", { startedAt: ago(9) })];
+    assert.equal(startJoins(two, [report("x", { startedAt: new Date(ago(10)) })], T0).size, 0);
+    const v = teamView(src(two), [report("x", { startedAt: new Date(ago(10)) })], T0);
+    assert.deepEqual([v.workers, v.members.map((m) => m.source)], [3, ["agent", "agent", "thread"]]);
+    assert.equal(startJoins([agent("a", { startedAt: ago(10) })], [report("x", { startedAt: new Date(ago(10)) }), report("y", { startedAt: new Date(ago(11)) })], T0).size, 0);
+    // (two pairs far apart: each its own match, both joined)
+    const pairs = startJoins([agent("a", { startedAt: ago(10) }), agent("b", { startedAt: ago(40) })], [report("x", { startedAt: new Date(ago(10)) }), report("y", { startedAt: new Date(ago(41)) })], T0);
+    assert.deepEqual([...pairs].map(([w, id]) => [w.name, id]), [["x", "a"], ["y", "b"]]);
+  });
+
+  it("a model the report gives must be the agent's family: another family or another vendor's is never joined", () => {
+    const a = agent("a", { startedAt: ago(10), family: "sonnet" });
+    const at = (model: string | null) => startJoins([a], [report("x", { startedAt: new Date(ago(10)), model })], T0).size;
+    assert.deepEqual([at(null), at("Sonnet"), at("claude-sonnet-5"), at("Opus"), at("Codex (GPT-5.5)")], [1, 1, 1, 0, 0]);
+    // (an agent whose family isn't known yet takes no report that names a model)
+    assert.equal(startJoins([agent("a", { startedAt: ago(10), family: "other" })], [report("x", { startedAt: new Date(ago(10)), model: "Codex" })], T0).size, 0);
   });
 });
 

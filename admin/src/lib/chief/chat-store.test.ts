@@ -1,9 +1,10 @@
 // The Chief of Staff page's chat and threads in the database, on a throwaway Postgres: CHIEF_CHAT_TEST_DATABASE_URL,
-// migrated (all of drizzle/), and CHIEF_TEST_PRE47_DATABASE_URL, migrated up to 0044 only (step 1's database, a build
-// live before 0047). Skipped without them. Never point them at a database that matters: the tests delete what they
+// migrated (all of drizzle/), CHIEF_TEST_PRE47_DATABASE_URL, migrated up to 0044 only (step 1's database, a build
+// live before 0047), and CHIEF_TEST_PRE54_DATABASE_URL, migrated up to 0053 (no staffer's model). Skipped without them. Never point them at a database that matters: the tests delete what they
 // find. Also the delivery (delivery.ts) on that database, with a stand-in for the chief's terminal: one line for
 // answers and messages, never their words.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
@@ -54,6 +55,18 @@ import { starredTickets } from "./tickets";
 
 const URL = process.env.CHIEF_CHAT_TEST_DATABASE_URL;
 const PRE = process.env.CHIEF_TEST_PRE47_DATABASE_URL;
+const PRE54 = process.env.CHIEF_TEST_PRE54_DATABASE_URL;
+
+/** The chief's CLI itself (scripts/cos.mts) on a test database: its exit code and what it printed. */
+const cos = (url: string, args: string[]) =>
+  new Promise<{ code: number; out: string }>((resolve) => {
+    execFile(
+      process.execPath,
+      ["--import", "tsx", "scripts/cos.mts", ...args],
+      { cwd: path.resolve(import.meta.dirname, "../../.."), env: { NODE_ENV: "test", PATH: process.env.PATH, HOME: process.env.HOME, COS_DATABASE_URL: url, COS_CLI: "cos" }, timeout: 60_000 },
+      (err: Error | null, stdout: string, stderr: string) => resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out: `${stdout}${stderr}` }),
+    );
+  });
 
 const push = (title: string) => ({ kind: "push" as const, title, dedupeKey: dedupeKey({ kind: "push", title }), askedBy: "cli:test" });
 
@@ -292,6 +305,45 @@ describe("chief chat's database", { skip: !URL && "no CHIEF_CHAT_TEST_DATABASE_U
     assert.deepEqual(team.map((w) => w.name), ["battles"]);
   });
 
+  it("a staffer's model as reported (migration 0054): kept when not given again, cleared when given empty; refused when not a name", async () => {
+    const { thread } = await openThread(db, { title: "Codex review", origin: "chief" });
+    let w = await reportWorker(db, thread.id, { name: "codex review", state: "running", model: "Codex (GPT-5.5)" });
+    assert.equal(w.model, "Codex (GPT-5.5)");
+    w = await reportWorker(db, thread.id, { name: "codex review", state: "running", note: "3 files read" });
+    assert.deepEqual([w.model, w.note], ["Codex (GPT-5.5)", "3 files read"]);
+    assert.deepEqual((await teamWorkers(db)).map((x) => [x.name, x.model]), [["codex review", "Codex (GPT-5.5)"]]);
+    w = await reportWorker(db, thread.id, { name: "codex review", state: "finished", model: null });
+    assert.equal(w.model, null);
+    await assert.rejects(reportWorker(db, thread.id, { name: "codex review", state: "running", model: "<b>Opus</b>" }), (e) => e instanceof ChatError && e.status === 400 && /--model is a model's name/.test(e.message));
+    // (the thread's lines are as before: the model is no event)
+    const lines = (await listStream(db, thread.id)).messages.filter((m) => m.kind === "event").map((m) => m.body);
+    assert.deepEqual(lines, ["Staff codex review: running.", "Staff codex review: finished · 3 files read."]);
+  });
+
+  it("the CLI's thread staff --model: kept, said back, shown by thread show; a bad one refused (usage), nothing written", async () => {
+    const { thread } = await openThread(db, { title: "Muse trial", origin: "chief" });
+    const ref = `T-${thread.id}`;
+    let r = await cos(URL!, ["thread", "staff", ref, "--name", "muse run", "--state", "running", "--model", "  Muse  ", "--note", "robotic-arm at c9a6c95"]);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, new RegExp(`^${ref}: staff muse run is running · robotic-arm at c9a6c95 · Muse\\.$`, "m"));
+    assert.doesNotMatch(r.out, /No --agent or --model/);
+    assert.equal((await workersOf(db, thread.id))[0].model, "Muse");
+    r = await cos(URL!, ["thread", "show", ref]);
+    assert.match(r.out, /^staff muse run: running · robotic-arm at c9a6c95 · Muse \(since /m);
+    r = await cos(URL!, ["thread", "staff", ref, "--name", "muse run", "--state", "running", "--model", "Muse; drop table"]);
+    assert.deepEqual([r.code, /--model is a model's name/.test(r.out)], [2, true], r.out);
+    assert.equal((await workersOf(db, thread.id))[0].model, "Muse");
+    r = await cos(URL!, ["thread", "staff", ref, "--name", "muse run", "--state", "finished", "--model", "none"]);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /No --agent or --model: the page's team may not know which agent it is or its model/);
+    assert.equal((await workersOf(db, thread.id))[0].model, null);
+    r = await cos(URL!, ["thread", "staff", ref, "--name", "builder", "--state", "running", "--agent", "a17a1cae9a7fd3ea8"]);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /is running \(agent a17a1cae9a7fd3ea8\)\.$/m);
+    assert.doesNotMatch(r.out, /No --agent or --model/);
+    assert.match((await cos(URL!, ["thread", "nonsense"])).out, /\[--model <name>\]/);
+  });
+
   it("the chief's answers a person hasn't looked at: theirs only, until they look at that stream", async () => {
     const a = await postUserMessage(db, { threadId: null, body: "status?", clientKey: null }, IOANA);
     await postUserMessage(db, { threadId: null, body: "and mine?", clientKey: null }, PAUL);
@@ -363,6 +415,44 @@ describe("chief chat's database", { skip: !URL && "no CHIEF_CHAT_TEST_DATABASE_U
     await q("update chief_delivery set nudged_at = now() - interval '21 seconds'");
     assert.equal((await delivery().sweep()).chat.length, 1);
     assert.equal(typed[1], 'Chat: 1 new message from "Ioana" on the Chief of Staff page (main chat). Read it with: cos chat unread');
+  });
+});
+
+describe("chief chat before migration 0054", { skip: !PRE54 && "no CHIEF_TEST_PRE54_DATABASE_URL" }, () => {
+  let pool: Pool;
+  let db: Db;
+  before(async () => {
+    pool = new Pool({ connectionString: PRE54, max: 2 });
+    db = drizzle(pool, { schema });
+    await pool.query("delete from chief_messages; delete from chief_thread_workers; delete from chief_threads");
+  });
+  after(async () => {
+    await pool?.end();
+  });
+
+  it("staff reported as before without a model (none read); with one, refused in words and nothing written", async () => {
+    const { thread } = await openThread(db, { title: "Before 0054", origin: "chief" });
+    const w = await reportWorker(db, thread.id, { name: "builder", state: "running", note: "reading" });
+    assert.deepEqual([w.name, w.model], ["builder", null]);
+    assert.deepEqual((await teamWorkers(db)).map((x) => [x.name, x.model]), [["builder", null]]);
+    await assert.rejects(reportWorker(db, thread.id, { name: "builder", state: "finished", model: "Opus" }), (e) => e instanceof ChatError && /migration 0054/.test(e.message));
+    assert.equal((await workersOf(db, thread.id))[0].state, "running");
+    const r = await cos(PRE54!, ["thread", "staff", `T-${thread.id}`, "--name", "codex", "--state", "running", "--model", "Codex"]);
+    assert.deepEqual([r.code, /migration 0054/.test(r.out)], [1, true], r.out);
+  });
+
+  it("the migration applies on it, the staff kept (run in a transaction, rolled back)", async () => {
+    const file = readFileSync(path.join(import.meta.dirname, "../../../drizzle/0054_chief_staff_model.sql"), "utf8");
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      for (const stmt of file.split("--> statement-breakpoint")) if (stmt.trim()) await client.query(stmt);
+      const r = await client.query("select name, model from chief_thread_workers");
+      assert.deepEqual(r.rows, [{ name: "builder", model: null }]);
+    } finally {
+      await client.query("rollback");
+      client.release();
+    }
   });
 });
 

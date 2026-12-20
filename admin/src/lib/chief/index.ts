@@ -164,7 +164,7 @@ export function chiefTeam(): Promise<TeamSource> {
     if (!session) return { known: false, why: `The Claude session in "${name}" wasn't found (not running Claude, or not started from this admin).` };
     // (a session that never started an agent has no folder of them: none, known)
     const team = await getTeam(session);
-    return { known: true, terminal: name, agents: (team?.agents ?? []).map((a) => ({ id: a.id, title: a.title, role: a.role, family: a.family, state: a.state, startedAt: a.startedAt, lastAt: a.lastAt, doing: a.doing })) };
+    return { known: true, terminal: name, agents: (team?.agents ?? []).map((a) => ({ id: a.id, title: a.title, role: a.role, family: a.family, model: a.model, state: a.state, startedAt: a.startedAt, lastAt: a.lastAt, doing: a.doing })) };
   })().catch((): TeamSource => ({ known: false, why: "The chief's agents couldn't be read." }));
   g.__chiefTeam = { at: Date.now(), value };
   return value;

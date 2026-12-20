@@ -5,9 +5,10 @@
 // row (lib/agent-team.ts: the transcripts Claude Code links for the chief's session), and the workers the chief reports
 // in its threads (`cos -- thread worker`, chief_thread_workers). Advisor or worker is agent-team's `roleOf`: a Fable
 // agent, or one whose brief opens by addressing it as an advisor; everything else, and everything reported in a thread,
-// is a worker. A thread's worker given `--agent <id>` is that sub-agent (one entry, shown with its thread); one without
-// is a worker of its own (a Codex run, a job on a server, another terminal): never matched by its name, which would
-// guess.
+// is a worker. A thread's worker given `--agent <id>` is that sub-agent: one entry, named and noted as the chief
+// reported it, with the agent's model, live line and times, and its thread. One without is a worker of its own (a Codex
+// run, a job on a server, another terminal), never matched by its name, which would guess; only when it and one of the
+// chief's agents started together and nothing else could be either of them (`startJoins`) are they taken for one.
 
 import type { ModelFamily } from "../agent-team-core";
 
@@ -19,6 +20,8 @@ export type TeamAgentIn = {
   title: string;
   role: "advisor" | "worker";
   family: string;
+  /** its model's id as the transcripts give it ("claude-opus-5-5"), for one of no family known (optional: older callers) */
+  model?: string | null;
   state: "running" | "quiet" | "done" | "failed" | "stopped";
   startedAt: string | null;
   lastAt: string | null;
@@ -36,6 +39,8 @@ export type ThreadWorkerIn = {
   state: "running" | "waiting" | "finished" | "failed";
   note: string | null;
   agentId: string | null;
+  /** the model the chief reported (`thread staff --model`, migration 0054); absent or null: not reported */
+  model?: string | null;
   startedAt: Date;
   updatedAt: Date;
 };
@@ -45,18 +50,27 @@ export type MemberState = "running" | "quiet" | "waiting" | "finished" | "failed
 export type TeamMember = {
   key: string;
   kind: "advisor" | "worker";
+  /** the name the chief reported it by in its thread, else the agent's brief's first line */
   name: string;
-  /** what it's doing (running), how it ended (finished, failed) */
+  /** the chief's note from its thread's report (null for an agent it didn't report) */
+  note: string | null;
+  /** the agent's own line: what it's doing (running), how it ended (finished, failed); null for one only reported */
   doing: string | null;
+  /** the agent's brief's first line, when the row is named by the chief's report (source "both") */
+  brief: string | null;
   state: MemberState;
   active: boolean;
   /** started at */
   since: string | null;
   /** ended at (not active) */
   endedAt: string | null;
+  /** "Opus", "Sonnet" (the agent's), else the one the chief reported (`--model`); null: not known, or not reported */
   model: string | null;
   thread: { id: number; title: string } | null;
-  source: "agent" | "thread";
+  /** the chief's agents, a thread's report, or both of them (one staffer) */
+  source: "agent" | "thread" | "both";
+  /** how a report and an agent were found to be one (source "both"): the agent's id given with it, or the start rule */
+  joined: "id" | "start" | null;
 };
 
 export type TeamView = {
@@ -72,51 +86,112 @@ export type TeamView = {
 /** An agent or a thread's worker that ended this long ago still shows, as "finished recently". */
 export const RECENT_MS = 30 * 60_000;
 
+/**
+ * The start rule (`startJoins`): a staffer reported without `--agent` and one of the chief's staff agents are one when
+ * they started at most this far apart (the chief reports it just before or after the Agent tool starts it; a long brief
+ * takes a minute or two to write)…
+ */
+export const JOIN_START_MS = 3 * 60_000;
+/** …and, both ended, ended at most this far apart (the chief reports it finished once it has read its result). */
+export const JOIN_END_MS = 10 * 60_000;
+
 const FAMILY_LABEL: Record<string, string> = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 
-/** The team as the page shows it: who's active (running, quiet mid-task, waiting), then who ended in the last 30 min. */
+const agentActive = (a: TeamAgentIn) => a.state === "running" || a.state === "quiet";
+const reportActive = (w: ThreadWorkerIn) => w.state === "running" || w.state === "waiting";
+/** Shown in the team now: at work, or ended in the last 30 minutes. */
+const agentShown = (a: TeamAgentIn, t: number) => agentActive(a) || (!!a.lastAt && t - Date.parse(a.lastAt) <= RECENT_MS);
+const reportShown = (w: ThreadWorkerIn, t: number) => reportActive(w) || t - w.updatedAt.getTime() <= RECENT_MS;
+/** An agent's model in words: its family, else its model's id (one not of the four), else null (not known yet). */
+const agentModel = (a: TeamAgentIn) => FAMILY_LABEL[a.family] ?? (a.model ? a.model.slice(0, 40) : null);
+
+/**
+ * The start rule: which staffers reported without `--agent` are which of the chief's agents, when nothing else could be.
+ * A report and an agent may be one when all of these hold: the report names no agent; the agent is staff (an advisor
+ * isn't a thread's staffer) and no report names it; both are shown in the team now; both are at work, or both ended;
+ * they started within JOIN_START_MS of each other and, ended, ended within JOIN_END_MS; and a model the report gives is
+ * the agent's family (a Claude family known on both sides: "Codex" is never a Claude sub-agent). They are joined only
+ * when each is the other's ONLY such match: two staffers started together, or two agents, and nothing is joined. Never
+ * by name. Returns the agent's id for each report joined.
+ */
+export function startJoins(agents: readonly TeamAgentIn[], reports: readonly ThreadWorkerIn[], now: Date | number = Date.now()): Map<ThreadWorkerIn, string> {
+  const t = typeof now === "number" ? now : now.getTime();
+  const named = new Set(reports.flatMap((w) => (w.agentId ? [w.agentId] : [])));
+  const free = agents.filter((a) => a.role === "worker" && !named.has(a.id) && a.startedAt && agentShown(a, t));
+  const open = reports.filter((w) => !w.agentId && reportShown(w, t));
+  const fits = (w: ThreadWorkerIn, a: TeamAgentIn) => {
+    if (reportActive(w) !== agentActive(a)) return false;
+    if (Math.abs(w.startedAt.getTime() - Date.parse(a.startedAt!)) > JOIN_START_MS) return false;
+    if (!reportActive(w) && (!a.lastAt || Math.abs(w.updatedAt.getTime() - Date.parse(a.lastAt)) > JOIN_END_MS)) return false;
+    if (w.model && (markFamily(w.model) === "other" || markFamily(w.model) !== a.family)) return false;
+    return true;
+  };
+  const joins = new Map<ThreadWorkerIn, string>();
+  for (const w of open) {
+    const mine = free.filter((a) => fits(w, a));
+    if (mine.length !== 1) continue;
+    if (open.filter((x) => fits(x, mine[0])).length !== 1) continue;
+    joins.set(w, mine[0].id);
+  }
+  return joins;
+}
+
+/**
+ * The team as the page shows it: who's active (running, quiet mid-task, waiting), then who ended in the last 30 min.
+ * One staffer is one entry: a report naming its agent (`--agent`), or joined to it by the start rule (startJoins), is
+ * that agent's entry with the report's name, note and thread; the state and times are the agent's (what it really does).
+ */
 export function teamView(source: TeamSource, threadWorkers: ThreadWorkerIn[], now: Date | number = Date.now()): TeamView {
   const t = typeof now === "number" ? now : now.getTime();
   const agents = source.known ? source.agents : [];
-  const byAgent = new Map<string, ThreadWorkerIn>();
-  for (const w of threadWorkers) if (w.agentId && agents.some((a) => a.id === w.agentId)) byAgent.set(w.agentId, w);
+  const byAgent = new Map<string, { w: ThreadWorkerIn; joined: "id" | "start" }>();
+  for (const w of threadWorkers) if (w.agentId && agents.some((a) => a.id === w.agentId)) byAgent.set(w.agentId, { w, joined: "id" });
+  for (const [w, id] of startJoins(agents, threadWorkers, t)) byAgent.set(id, { w, joined: "start" });
+  const taken = new Set([...byAgent.values()].map((j) => j.w));
 
   const members: TeamMember[] = [];
   for (const a of agents) {
-    const active = a.state === "running" || a.state === "quiet";
+    const active = agentActive(a);
     const endedAt = active ? null : a.lastAt;
     if (!active && (!endedAt || t - Date.parse(endedAt) > RECENT_MS)) continue;
-    const w = byAgent.get(a.id);
+    const j = byAgent.get(a.id);
+    const w = j?.w;
     members.push({
       key: `a:${a.id}`,
       kind: a.role,
-      name: a.title || a.id,
-      doing: a.doing ?? w?.note ?? null,
+      name: w?.name || a.title || a.id,
+      note: w?.note ?? null,
+      doing: a.doing,
+      brief: w ? a.title || null : null,
       state: a.state === "done" ? "finished" : a.state,
       active,
       since: a.startedAt,
       endedAt,
-      model: FAMILY_LABEL[a.family] ?? null,
+      model: agentModel(a) ?? w?.model ?? null,
       thread: w ? { id: w.threadId, title: w.threadTitle } : null,
-      source: "agent",
+      source: w ? "both" : "agent",
+      joined: j?.joined ?? null,
     });
   }
   for (const w of threadWorkers) {
-    if (w.agentId && byAgent.get(w.agentId) === w) continue;
-    const active = w.state === "running" || w.state === "waiting";
+    if (taken.has(w)) continue;
+    const active = reportActive(w);
     if (!active && t - w.updatedAt.getTime() > RECENT_MS) continue;
     members.push({
       key: `w:${w.threadId}:${w.name}`,
       kind: "worker",
       name: w.name,
-      doing: w.note,
+      note: w.note,
+      doing: null,
+      brief: null,
       state: w.state,
       active,
       since: w.startedAt.toISOString(),
       endedAt: active ? null : w.updatedAt.toISOString(),
-      model: null,
+      model: w.model ?? null,
       thread: { id: w.threadId, title: w.threadTitle },
       source: "thread",
+      joined: null,
     });
   }
   const rank = (m: TeamMember) => (m.active ? 0 : 1);
@@ -156,8 +231,15 @@ export type TeamMarks = { known: false } | { known: true; staff: MarkGroup; advi
 export const MARKS_FIT = { wide: { oneRow: 8, cols: 8 }, compact: { oneRow: 5, cols: 4 } } as const;
 
 const FAMILIES: readonly MarkFamily[] = ["fable", "opus", "sonnet", "haiku"];
-/** A member's model as the overlay colours it: its family, "other" when unknown (a thread's staffer without --agent). */
-export const markFamily = (model: string | null): MarkFamily => FAMILIES.find((f) => f === model?.toLowerCase()) ?? "other";
+/**
+ * A member's model as the overlay colours it: its family, by the family's name as a word ("Opus", "Sonnet 4.5",
+ * "claude-haiku-4-5", as the chief may report it), "other" when unknown (a staffer reported with no model or another
+ * vendor's).
+ */
+export const markFamily = (model: string | null): MarkFamily => {
+  const words = (model ?? "").toLowerCase().split(/[^a-z]+/);
+  return FAMILIES.find((f) => words.includes(f)) ?? "other";
+};
 
 const MARK_ORDER: Record<MarkState, number> = { running: 0, waiting: 1, quiet: 2, failed: 3 };
 

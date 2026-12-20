@@ -379,6 +379,13 @@
       "when": 1797760000000,
       "tag": "0053_voice_call",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797770000000,
+      "tag": "0054_chief_staff_model",
+      "breakpoints": true
     }
   ]
 }

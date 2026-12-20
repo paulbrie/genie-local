@@ -14,6 +14,8 @@ import {
   parseRef,
   railGroup,
   railLabel,
+  staffModelOf,
+  staffModelRefusal,
   staffWords,
   standingOf,
   steadyList,
@@ -56,6 +58,23 @@ describe("chief chat: a thread's state", () => {
     assert.equal(parseRef("M-57", "T"), null);
     assert.equal(parseRef("T-0", "T"), null);
     assert.equal(parseRef("T-4; rm -rf", "T"), null);
+  });
+});
+
+describe("chief chat: a staffer's model as the chief reports it (thread staff --model)", () => {
+  it("a short label kept with its spaces folded; empty or none clears it", () => {
+    assert.equal(staffModelOf("  Opus  "), "Opus");
+    assert.equal(staffModelOf("Codex   (GPT-5.5)"), "Codex (GPT-5.5)");
+    assert.equal(staffModelOf(""), null);
+    assert.equal(staffModelOf(" none "), null);
+    assert.equal(staffModelOf("None"), null);
+    for (const ok of ["Opus", "Sonnet 4.5", "claude-haiku-4-5", "Codex (GPT-5.5)", "Muse", "gpt-5.5/high", "o3:mini", "Llama 4+"]) assert.equal(staffModelRefusal(ok), null, ok);
+  });
+
+  it("refuses what isn't a model's name: too long, a second line, markup, quotes, a leading sign", () => {
+    assert.match(staffModelRefusal("x".repeat(41))!, /40 characters at most/);
+    assert.equal(staffModelRefusal("x".repeat(40)), null);
+    for (const bad of ["Opus\nSonnet", "<b>Opus</b>", 'Opus"', "Opus; rm -rf", "-Opus", " Opus", "Opus\u202e", "`opus`"]) assert.ok(staffModelRefusal(bad), bad);
   });
 });
 

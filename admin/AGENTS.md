@@ -1360,8 +1360,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   "Split into a thread" on a main-chat message: the message stays where it was, the thread quotes it and the main chat
   gets a pointer card); a user's thread reaches the chief through the same line. The CLI: `thread post T-n "…"`,
   `thread summary T-n "…"`, `thread state T-n working|needs_you|done`, `thread staff T-n --name … --state
-  running|waiting|finished|failed [--note …] [--agent <the id its Agent tool gave>]` (`thread worker` is the same,
-  kept as an alias), `thread close T-n [--why …]`, `thread list [--all]`, `thread show T-n` (both print the project),
+  running|waiting|finished|failed [--note …] [--agent <the id its Agent tool gave>] [--model <name>]` (`thread worker`
+  is the same, kept as an alias; `--model`, migration 0054, is what a staffer that is no sub-agent of the chief's runs
+  on, "Codex (GPT-5.5)", "Muse": a short label, 40 characters, `staffModelRefusal`; left out it is kept, "" or `none`
+  clears it; a report with neither `--agent` nor `--model` says the page may not know its model), `thread close T-n [--why …]`, `thread list [--all]`, `thread show T-n` (both print the project),
   `thread project T-n <slug|none>` (set or clear the project afterwards; the folder-name rule `--project` has,
   `PROJECT_RE`); each says what to do next. **A thread's project is a tag** (`chief_threads.project`, no migration):
   the rail's row has it as a small quiet chip on the second line, after the thread's number (`.chf-ptag`, 45% of the
@@ -1438,10 +1440,28 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   name, what it's doing, since when, its state, the ones ended in the last 30 minutes after. Sources: the agent-team
   reader the
   sidebar's Chief of Staff group and the Agents overlay use (`getTeam` on the chief's session, `sessionOfTerminal`,
-  kept 10 s, never a terminal's screen) and the threads' staff live or changed in the last hour (`teamWorkers`). A
-  thread's staffer reported with `--agent <id>` is that sub-agent, one entry (the thread's name and note on it);
-  without one it is an entry of its own (a Codex run, a shell job, an agent of another session): never matched by
-  name. Advisor or staff is the overlay's reading (a Fable agent or a brief addressed to an advisor; anything else,
+  kept 10 s, never a terminal's screen) and the threads' staff live or changed in the last hour (`teamWorkers`). One
+  staffer is one row (the owner, 2026-12-20: "in this view, show the model for each staffer; replace running with the
+  spinner only, finished with a check icon"): a thread's staffer reported with `--agent <id>` is that sub-agent's
+  entry, named and noted as the chief reported it (`source: "both"`, `joined: "id"`), with the agent's model, its own
+  line (its command, its last words), its state and times (what it really does) and the thread's link; the shared
+  tooltip on its name has the agent's brief and how the two were joined. Without `--agent`, **the start rule**
+  (`startJoins`, tested) joins a report to one of the chief's agents only when nothing else could be: the report names
+  no agent; the agent is staff (not an advisor) and no report names it; both are in the team now (at work, or ended in
+  the last 30 minutes); both at work or both ended; started within 3 minutes of each other (`JOIN_START_MS`: the chief
+  reports it just before or after starting it) and, ended, ended within 10 (`JOIN_END_MS`); a model the report gives is
+  the agent's family (another family or another vendor's never joins); and each is the other's only such match (two
+  staffers or two agents started together: nothing joined). Never by name. Otherwise it is an entry of its own (a Codex
+  run, a shell job, an agent of another session), "reported in its thread". Each row's meta starts with its model:
+  the agent's family ("Opus"), its model's id when of none of the four, the one reported (`--model`), else a quiet
+  "model not reported" (or "model not known yet" for an agent that hasn't answered once). Its state at its right
+  (`StaffState` in `chat-parts.tsx`): running is the working ring alone (below) and finished a lucide check, each in a
+  round 20 px mark of the pill's tone (amber, green), `role="img"` named "running" / "finished", with the shared
+  tooltip; quiet, waiting, failed and stopped keep their word pills. A thread's "Staff at work" lines use the same
+  (running as the ring; they list only running and waiting). The counts, the header's roll call and its sentence,
+  and the Claude connector's `staffActive` all read the same de-duplicated members, so a joined pair counts once; the
+  rail's and pointer cards' "N staff running" and a thread's "Staff at work · N" count its reports only (no agents
+  there), once each already. Advisor or staff is the overlay's reading (a Fable agent or a brief addressed to an advisor; anything else,
   and every thread staffer, is staff): reliable for Claude sub-agents, blind to an advisor run another way unless it is
   reported. Active: running, quiet (mid-task, nothing written for 5 minutes) or waiting. No chief terminal, or its
   session not found: "team unknown", never 0.
@@ -1449,8 +1469,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   visualize what's happening on the server"; P1 of five on the team-icons prototype): one mark per active member,
   staff circles and advisor hexagons filled with the model's colour exactly as the Agents overlay draws them (its
   `FAMILY`, exported: `to` on light, `glow` on dark; its slate for a model not known, as a thread's staffer reported
-  without `--agent` is), then the counts in words with bold numbers ("3 staff · 0 advisors"). Running: full,
-  breathing (opacity and transform, 2.4 s, each a little apart); quiet: dimmed, a small amber clock at its foot;
+  without `--agent` or a Claude `--model` is), then the counts in words with bold numbers ("3 staff · 0 advisors").
+  Running: full, breathing (opacity and transform, 2.4 s, each a little apart); quiet: dimmed, a small amber clock at
+  its foot;
   waiting: hollow; failed in the last 30 minutes: red with a cross, after a divider, "1 failed" in red. Finished and
   stopped ones aren't drawn (the panel has them). None of a kind: one faint outline (a circle, a hexagon) and "0".
   Within a kind: running, then waiting, then quiet, the longest at it first, so a newcomer joins at the end. One row
@@ -1467,8 +1488,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `chief-chat.css`): nothing re-renders while they breathe; under `prefers-reduced-motion: reduce` nothing moves, shape
   and opacity say the state. No new data. What the team data can't tell: how long a quiet one has been quiet (a member
   has its start, not its last activity: agent-team's `lastAt` isn't passed through), "waiting" for a Claude sub-agent
-  (only a thread's reported staffer waits), the model of a staffer reported in a thread without `--agent`, how much
-  work rather than how many (no tokens or tool calls per member), and an advisor run another way unless reported.
+  (only a thread's reported staffer waits), the model of a staffer reported in a thread without `--agent` or
+  `--model` that the start rule can't join to its agent, how much work rather than how many (no tokens or tool calls per member), and an advisor run another way unless reported.
 - **A thread at work turns a small ring** (the owner: "could we have slightly animate icon showing working?", his pick
   of six, proposal 1): in its amber pill, before the words, a 10 px ring (a quarter arc in the pill's ink over a 25%
   track) turning once in 1.6 s, the Agents overlay's spin, transform only, `aria-hidden` (the words, the rail's
@@ -1477,9 +1498,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   message's thread links in the chat. Only a thread really at work (`workingNow` in `chat-core.ts`, tested): working
   with staff running or waiting in it (`liveWorkers`); never needs you, done or closed, and not a thread set working
   with nobody reported live in it (its pill says "working" with no ring). `ThreadLink` (pointer cards, a message's
-  threads) carries `liveWorkers` for it, additive. Under reduced motion the ring stands still with its arc, so a
-  working pill still reads apart; in forced colours it is drawn in system colours. The pill is 12 px wider while it
-  has the ring; nothing moves while it turns.
+  threads) carries `liveWorkers` for it, additive. The same ring, alone in a round amber mark (12 px in 20), is a
+  running staffer's state in the team panel and a thread's "Staff at work" (`StaffState`, above). Under reduced motion
+  the ring stands still with its arc, so a working pill still reads apart; in forced colours it is drawn in system
+  colours. The pill is 12 px wider while it has the ring; nothing moves while it turns.
 - **Tickets of the starred projects** (`GET /api/chief/tickets`, `tickets.ts`, grouping, stale rule, ages and counts in
   `tickets-core.ts`, tested in `tickets-core.test.ts`; the owner's pick of three designs, "A: compact rows under each
   project"): the viewer's own stars (`project_stars`), every project not archived with its tickets not done (tasks have
@@ -1601,12 +1623,14 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `chief_thread_seen`, and `chief_decisions.thread_id`; none declared in schema.ts. Decisions read the thread through
   `to_jsonb(d)->>'thread_id'`, so this build runs on a database before 0047 (the chat says "not ready", decisions work
   as in step 1) and a build before it runs on one after. The timeline, the live cards and the filter need no
-  migration. Tests: `chat-core.test.ts`, `light-text.test.ts`, `chat-print.test.ts`, `team-core.test.ts`,
+  migration. Migration 0054 (additive, not in schema.ts): `chief_thread_workers.model` (`--model`), read through
+  `select *` and written only when a model is given, so this build runs on a database before it (a report with
+  `--model` is refused there in words, `information_schema` asked only then) and a build before it on one after. Tests: `chat-core.test.ts`, `light-text.test.ts`, `chat-print.test.ts`, `team-core.test.ts`,
   `tickets-core.test.ts`, `timeline-core.test.ts`, `chat-api.test.ts` (a store in memory: authorisation, a member's
   close, the team and tickets with and without the terminals, the live card, the timeline, the starred projects),
   `title-badge.test.ts`;
-  `chat-store.test.ts` needs `CHIEF_CHAT_TEST_DATABASE_URL` (migrated) and `CHIEF_TEST_PRE47_DATABASE_URL` (migrated
-  to 0044). Not built yet: notifications, a page to answer the chief's
+  `chat-store.test.ts` needs `CHIEF_CHAT_TEST_DATABASE_URL` (migrated; it also runs `scripts/cos.mts thread staff` on
+  it), `CHIEF_TEST_PRE47_DATABASE_URL` (migrated to 0044) and `CHIEF_TEST_PRE54_DATABASE_URL` (migrated to 0053). Not built yet: notifications, a page to answer the chief's
   permission prompts.
 - **For the chief's rule** (with step 1's, above; for the skill once this is live):
 
@@ -1617,7 +1641,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   > a few minutes, needs a decision or puts staff on it a thread (`thread open --from M-n` when a message asked for
   > it); keep its "where it stands" current in a sentence or two (`thread summary`) whenever something changes, its
   > state true (`thread state`), ask its decisions in it (`decide open --thread T-n`), report every staffer you put on
-  > it, started and ended (`thread staff T-n --name … --state … --agent <its id>`), and mark it done when it is.
+  > it, started and ended (`thread staff T-n --name … --state … --agent <its id>`: always `--agent` for a sub-agent
+  > you started, so the page shows it once with its model; `--model <name>` for staff that is none, a Codex run or a
+  > job elsewhere), and mark it done when it is.
 
 ## Chief of Staff page, step 3: pictures, videos and files in the chat
 

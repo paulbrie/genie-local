@@ -499,9 +499,12 @@ describe("chief chat api: the team and the starred tickets", () => {
       [
         ["Review the message path", "advisor", "quiet", null],
         ["codex review", "worker", "waiting", 2],
-        ["Build the chat bar", "worker", "running", 2],
+        ["battles-1", "worker", "running", 2],
       ],
     );
+    // (one staffer, one entry: the thread's name and note on the agent's model and live line)
+    const one = r.team.members.find((m) => m.key === "a:a1")!;
+    assert.deepEqual([one.note, one.doing, one.brief, one.model, one.source, one.joined], ["23 of 40", "Running the tests", "Build the chat bar", "Opus", "both", "id"]);
   });
 
   it("no chief session: unknown, never zero; the threads' staff still listed", async () => {

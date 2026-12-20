@@ -32,7 +32,11 @@
 //   … thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
 //   … thread project <T-n> <slug|none>      (set or clear a thread's project afterwards)
 //   … thread staff <T-n> --name "…" --state running|waiting|finished|failed [--note "…"] [--agent <sub-agent id>]
+//       [--model <name>]
 //     (the agents the chief delegates to are "staff" on the page; `thread worker` is the same command, kept)
+//     --agent: always, for a sub-agent you started (the id its Agent tool gave): the page's team shows it once, with
+//     its model, its live line and this thread. --model ("Opus", "Sonnet", "Codex (GPT-5.5)"): what it runs on, for
+//     staff that is no sub-agent of yours (a Codex run, a job on a server); "" or none clears it, left out it is kept.
 //
 // The database is COS_DATABASE_URL, else DATABASE_URL in this folder's .env.local (read for that alone, never shown).
 
@@ -86,7 +90,23 @@ import { ATTACH_LIMITS, attachmentsLine, formatBytes, recordType } from "../src/
 import { AttachRefusal, attachRootOf, copyIn, ensureStore, removeFiles, storedPath, type StoredFile } from "../src/lib/chief/attach-disk";
 import { attachmentsOfMessages, evictable, filesReady, FilesNotReady, keptBytes, liveIds, markRemoved, orphans } from "../src/lib/chief/attach-store";
 import { makeRoom } from "../src/lib/chief/attach-sweep";
-import { CHAT_LIMITS, isThreadState, isWorkerState, keptText, messageRef, parseRef, THREAD_LABEL, THREAD_STATES, threadRef, threadTitleRefusal, threadView, WORKER_STATES, elapsed } from "../src/lib/chief/chat-core";
+import {
+  CHAT_LIMITS,
+  isThreadState,
+  isWorkerState,
+  keptText,
+  messageRef,
+  parseRef,
+  staffModelOf,
+  staffModelRefusal,
+  THREAD_LABEL,
+  THREAD_STATES,
+  threadRef,
+  threadTitleRefusal,
+  threadView,
+  WORKER_STATES,
+  elapsed,
+} from "../src/lib/chief/chat-core";
 import { chiefPostRefusal, neutralLine, printMessages, type PrintedMessage } from "../src/lib/chief/chat-print";
 import {
   attachDecision,
@@ -120,7 +140,8 @@ const USAGE = `usage: cos decide open --kind <${DECISION_KINDS.join("|")}> --tit
           | thread post <T-n> [--attach <path> …] "…" | thread summary <T-n> "…" | thread state <T-n> <${THREAD_STATES.join("|")}>
           | thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
           | thread project <T-n> <slug|none>
-          | thread staff <T-n> --name "…" --state <${WORKER_STATES.join("|")}> [--note "…"] [--agent <its id>]`;
+          | thread staff <T-n> --name "…" --state <${WORKER_STATES.join("|")}> [--note "…"] [--agent <its id>] [--model <name>]
+              (--agent: always for a sub-agent you started; --model: what it runs on, for staff that isn't one)`;
 
 class Usage extends Error {}
 
@@ -321,6 +342,7 @@ async function run(db: Db, argv: string[]): Promise<void> {
       state: { type: "string" },
       note: { type: "string" },
       agent: { type: "string" },
+      model: { type: "string" },
       attach: { type: "string", multiple: true },
     },
   });
@@ -699,7 +721,8 @@ async function thread(db: Db, command: string | undefined, rest: string[], value
       const d = await getDecision(db, n);
       if (d) console.log(`decision D-${d.number} ${stateOf(d)} [${KIND_LABEL[d.kind]}] ${d.title}${d.answerOption ? ` · ${d.answerOption} by ${oneLine(d.answeredByName ?? "someone")}` : ""}`);
     }
-    for (const w of await workersOf(db, id)) console.log(`staff ${w.name}: ${w.state}${w.note ? ` · ${w.note}` : ""} (since ${at(w.startedAt)}, updated ${at(w.updatedAt)})`);
+    for (const w of await workersOf(db, id))
+      console.log(`staff ${w.name}: ${w.state}${w.note ? ` · ${w.note}` : ""}${w.model ? ` · ${w.model}` : ""}${w.agentId ? ` · agent ${w.agentId}` : ""} (since ${at(w.startedAt)}, updated ${at(w.updatedAt)})`);
     console.log(`${t.messages} message(s), ${t.unanswered} of people's unanswered. Read them: ${cli} chat read --thread ${threadRef(id)}`);
     return;
   }
@@ -713,8 +736,13 @@ async function thread(db: Db, command: string | undefined, rest: string[], value
     if (note && note.length > CHAT_LIMITS.workerNote) throw new ChiefError(`--note is ${CHAT_LIMITS.workerNote} characters at most`);
     // (--agent: the sub-agent it is, the id the Agent tool gave; the page's team then counts it once, with its thread)
     const agentId = typeof values.agent === "string" ? values.agent.trim() : undefined;
-    const w = await reportWorker(db, id, { name, state, note, agentId });
-    console.log(`${threadRef(id)}: staff ${w.name} is ${w.state}${w.note ? ` · ${w.note}` : ""}${w.agentId ? ` (agent ${w.agentId})` : ""}.`);
+    // (--model: what it runs on, for the page's team when it's no sub-agent of yours; "" or none clears it)
+    const model = typeof values.model === "string" ? staffModelOf(values.model) : undefined;
+    const modelRefused = model ? staffModelRefusal(model) : null;
+    if (modelRefused) throw new Usage(`--model ${modelRefused}`);
+    const w = await reportWorker(db, id, { name, state, note, agentId, model });
+    console.log(`${threadRef(id)}: staff ${w.name} is ${w.state}${w.note ? ` · ${w.note}` : ""}${w.model ? ` · ${w.model}` : ""}${w.agentId ? ` (agent ${w.agentId})` : ""}.`);
+    if (!w.agentId && !w.model) console.log(`No --agent or --model: the page's team may not know which agent it is or its model. Give --agent <its id> for a sub-agent you started, else --model <name>.`);
     return;
   }
   throw new Usage(USAGE);
