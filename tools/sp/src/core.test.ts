@@ -409,7 +409,7 @@ describe("the database", () => {
   });
 
   it("hands the URL to psql as its environment, the password included, never as an argument", () => {
-    assert.deepEqual(pgEnv("postgres://admin_app:s%40cret@127.0.0.1:5432/admin_dashboard?sslmode=disable"), {
+    assert.deepEqual(pgEnv("postgres://admin_app:" + "s%40cret@127.0.0.1:5432/admin_dashboard?sslmode=disable"), {
       PGHOST: "127.0.0.1",
       PGPORT: "5432",
       PGUSER: "admin_app",

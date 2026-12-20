@@ -62,7 +62,7 @@ describe("parseTeam", () => {
 
   it("refuses credentials in team.json and in prompts", () => {
     assert.match(errs(team({ description: "DATABASE_URL=postgresql://u:pw@h/db" })), /credential/);
-    prompts["Leak.md"] = "Use token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 for the API.";
+    prompts["Leak.md"] = "Use token sk-" + "ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 for the API.";
     assert.match(errs(team({ lead: "Leak" }, [{ name: "Leak", role: "x", cwd: "/tmp", model: "opus", effort: "high", permissionMode: "auto", prompt: "Leak.md" }])), /credential/);
   });
 

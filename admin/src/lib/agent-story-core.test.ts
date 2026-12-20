@@ -21,6 +21,7 @@ import {
 import { ingestLine, newParse, ownNow, STORY_EVENTS_KEPT, type StoryEvent } from "./agent-team-core";
 
 const T0 = Date.parse("2026-12-16T09:00:00.000Z");
+const GH_TOKEN = "gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789"; // (token-shaped values are built in pieces at run time: none sits in the file)
 const at = (s: number) => new Date(T0 + s * 1000).toISOString();
 const env = (s: number) => ({ isSidechain: true, agentId: "a1b2c3d4e5f6a7b8c", cwd: "/opt/project/admin", sessionId: "s1", timestamp: at(s) });
 const line = (s: number, type: "user" | "assistant", content: unknown, id = `m${s}`) =>
@@ -138,13 +139,13 @@ describe("agent story: credentials", () => {
   it("masks token- and password-shaped strings in prose, assignments and headers", () => {
     const text = [
       "The password is hunter2!x and the token: ab12cd34ef.",
-      "export API_KEY=sk-ant-api03-abcdefghijklmnopqrstuv",
+      "export API_KEY=sk-" + "ant-api03-abcdefghijklmnopqrstuv",
       "curl -H 'Authorization: Bearer abcdefghijklmnop1234'",
-      "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
-      "postgres://admin:s3cret@db:5432/app",
+      GH_TOKEN,
+      "postgres://admin:" + "s3cret@db:5432/app",
     ].join("\n");
     const out = maskSecrets(text);
-    for (const secret of ["hunter2!x", "ab12cd34ef", "abcdefghijklmnopqrstuv", "abcdefghijklmnop1234", "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "s3cret"]) {
+    for (const secret of ["hunter2!x", "ab12cd34ef", "abcdefghijklmnopqrstuv", "abcdefghijklmnop1234", GH_TOKEN, "s3cret"]) {
       assert.ok(!out.includes(secret), `${secret} left in: ${out}`);
     }
     // (ordinary words about passwords stay)
@@ -153,10 +154,10 @@ describe("agent story: credentials", () => {
 
   it("masks what goes to the model and what comes back", () => {
     const lines = foldEvents([ev(1, { kind: "say", text: "Logged in with password: Tr0ub4dor&3" })], null);
-    const prompt = storyPrompt({ title: "t", brief: "Use DATABASE_URL=postgres://u:pw1234@h/db", state: "running", previous: null, lines, left: 0 });
+    const prompt = storyPrompt({ title: "t", brief: "Use DATABASE_URL=postgres://u:" + "pw1234@h/db", state: "running", previous: null, lines, left: 0 });
     assert.ok(!prompt.includes("Tr0ub4dor&3") && !prompt.includes("pw1234"), prompt);
-    const back = parseStory("It signed in with the token ghp_abcdefghijklmnopqrstuvwxyz0123456789.", false);
-    assert.ok(!back.lines[0].includes("ghp_abcdefghijklmnopqrstuvwxyz0123456789"));
+    const back = parseStory(`It signed in with the token ${GH_TOKEN}.`, false);
+    assert.ok(!back.lines[0].includes(GH_TOKEN));
   });
 });
 

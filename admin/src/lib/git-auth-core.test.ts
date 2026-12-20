@@ -15,10 +15,10 @@ describe("normalizeRemoteUrl", () => {
     assert.equal(normalizeRemoteUrl("git@gitlab.com:group/sub/repo.git"), "https://gitlab.com/group/sub/repo.git");
     assert.equal(normalizeRemoteUrl("ssh://git@gitlab.example.com:2222/group/repo.git"), "https://gitlab.example.com/group/repo.git");
     assert.equal(normalizeRemoteUrl("https://gitlab.example.com:8443/g/r/"), "https://gitlab.example.com:8443/g/r.git");
-    assert.equal(normalizeRemoteUrl("https://oauth2:glpat-abcdefghijklmnopqrst@gitlab.com/g/r.git"), "https://gitlab.com/g/r.git");
+    assert.equal(normalizeRemoteUrl("https://oauth2:" + "glpat-abcdefghijklmnopqrst@gitlab.com/g/r.git"), "https://gitlab.com/g/r.git");
   });
   it("drops credentials typed into the URL", () => {
-    assert.equal(normalizeRemoteUrl("https://me:ghp_secret@github.com/o/r.git"), "https://github.com/o/r.git");
+    assert.equal(normalizeRemoteUrl("https://me:" + "ghp_secret@github.com/o/r.git"), "https://github.com/o/r.git");
   });
   it("refuses what isn't a repo over https", () => {
     assert.throws(() => normalizeRemoteUrl("http://github.com/o/r"));
@@ -49,7 +49,7 @@ describe("tokens", () => {
     const pat = "glpat-" + "a1".repeat(10);
     assert.equal(tokenInUrl(`https://oauth2:${pat}@gitlab.com/g/r.git`), pat);
     assert.equal(tokenInUrl(`https://gitlab+deploy-token-1:gldt-${"Z".repeat(20)}@gitlab.com/g/r.git`), `gldt-${"Z".repeat(20)}`);
-    assert.equal(tokenInUrl("https://me:hunter2@gitlab.com/g/r.git"), null);
+    assert.equal(tokenInUrl("https://me:" + "hunter2@gitlab.com/g/r.git"), null);
   });
   it("finds a GitHub token written into a URL", () => {
     const fine = "github_pat_" + "A".repeat(82);

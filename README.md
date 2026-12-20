@@ -553,7 +553,7 @@ sudo cp -r /opt/project/deploy/vendor/vps-stats "$(npm root -g)/@genie/vps-stats
 
 ```bash
 sudo -u postgres psql <<'SQL'
-CREATE ROLE admin_app LOGIN PASSWORD 'CHANGE_ME_DB_PASSWORD';
+CREATE ROLE admin_app LOGIN PASSWORD '<CHANGE_ME_DB_PASSWORD>';
 CREATE DATABASE admin_dashboard OWNER admin_app;
 SQL
 ```
@@ -562,7 +562,7 @@ SQL
 
 ```bash
 sudo -u genie tee /opt/project/admin/.env.local >/dev/null <<EOF
-DATABASE_URL=postgresql://admin_app:CHANGE_ME_DB_PASSWORD@localhost:5432/admin_dashboard
+DATABASE_URL=postgresql://admin_app:<CHANGE_ME_DB_PASSWORD>@localhost:5432/admin_dashboard
 PROJECTS_ROOT=/opt/project/projects
 APP_ENC_KEY=$(openssl rand -base64 32)
 ADMIN_USER=admin

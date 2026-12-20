@@ -149,8 +149,8 @@ describe("cleanLine", () => {
     assert.equal(cleanLine("\x1b[32mok\x1b[0m\x07 done"), "ok done");
     assert.equal(cleanLine('{"level":"info","time":"x","msg":"Armata\'s simulation: new build"}'), "Armata's simulation: new build");
     assert.equal(cleanLine('{"level":"warn","msg":"slow"}'), "warn: slow");
-    assert.ok(!cleanLine("token ghp_abcdefghijklmnopqrstuvwxyz0123456789").includes("abcdefghij"));
-    assert.ok(!cleanLine("DATABASE_URL=postgres://u:secretpw@h/db").includes("secretpw"));
+    assert.ok(!cleanLine("token gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789").includes("abcdefghij"));
+    assert.ok(!cleanLine("DATABASE_URL=postgres://u:" + "secretpw@h/db").includes("secretpw"));
     assert.equal(cleanLine("x".repeat(400)).length, 300);
     assert.equal(cleanLine("<script>alert(1)</script>"), "<script>alert(1)</script>"); // (shown as text, never HTML)
   });

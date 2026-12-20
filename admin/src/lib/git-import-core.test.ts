@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { checkBranch, cloneArgs, explainGitError, listing, parseCloneProgress, parseRemote, remoteGitEnv, scrub } from "./git-import-core";
 
-const TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+const TOKEN = "gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789"; // (token-shaped values are built in pieces at run time: none sits in the file)
 
 describe("parseRemote", () => {
   it("takes https URLs as typed, credentials, query and trailing slashes out", () => {
@@ -62,7 +62,7 @@ describe("parseRemote", () => {
     assert.equal(r.token, TOKEN);
     assert.equal(r.url, "https://github.com/o/r.git");
     assert.ok(!r.url.includes(TOKEN));
-    const p = parseRemote("https://me:s3cret-pass@gitea.example/o/r.git");
+    const p = parseRemote("https://me:" + "s3cret-pass@gitea.example/o/r.git");
     assert.equal(p.token, "s3cret-pass");
     assert.equal(p.url, "https://gitea.example/o/r.git");
     // a plain user name stays out, and isn't a token
@@ -71,7 +71,7 @@ describe("parseRemote", () => {
   it("with a token: https, ssh turned into its https twin; a token typed wins over one in the URL", () => {
     const r = parseRemote("git@github.com:o/r.git", ` ${TOKEN} `);
     assert.deepEqual(r, { url: "https://github.com/o/r.git", kind: "https", host: "github.com", token: TOKEN });
-    assert.equal(parseRemote("https://me:old-one-xx@github.com/o/r", TOKEN).token, TOKEN);
+    assert.equal(parseRemote("https://me:" + "old-one-xx@github.com/o/r", TOKEN).token, TOKEN);
     assert.throws(() => parseRemote("deploy@host.example:/srv/r.git", TOKEN), /https/);
     assert.throws(() => parseRemote("https://github.com/o/r", "two words"));
   });

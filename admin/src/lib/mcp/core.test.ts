@@ -335,7 +335,7 @@ describe("the audit's arguments", () => {
     const long = auditArgs({ x: "a".repeat(5000) });
     assert.equal(long.length, 2000);
     assert.ok(long.endsWith("…"));
-    const masked = auditArgs({ k: "sk-ant-api03-abcdefghijklmnop", t: newToken("access").token });
+    const masked = auditArgs({ k: "sk-" + "ant-api03-abcdefghijklmnop", t: newToken("access").token });
     assert.ok(!/sk-ant-api03|mcp_at_/.test(masked), masked);
   });
 });

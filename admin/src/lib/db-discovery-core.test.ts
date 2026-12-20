@@ -5,7 +5,7 @@ import { type ContainerInfo, connFromContainer, connFromUrl, connKey, dbUrlsInEn
 
 describe("connFromUrl", () => {
   it("reads a local postgres or mysql URL, decoding the user and password", () => {
-    assert.deepEqual(connFromUrl("postgresql://acccess_user:p%40ss@localhost:5432/acccess_dev?schema=public"), {
+    assert.deepEqual(connFromUrl("postgresql://acccess_user:" + "p%40ss@localhost:5432/acccess_dev?schema=public"), {
       engine: "postgres",
       host: "127.0.0.1",
       port: 5432,

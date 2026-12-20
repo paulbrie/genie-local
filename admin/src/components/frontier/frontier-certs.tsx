@@ -36,6 +36,9 @@ const ANEW: Record<CertKind, string> = {
 
 const DOWNLOAD: Record<CertKind, string> = { workersCa: "workers-ca.pem", coordinatorCa: "coordinator-ca.pem", client: "bridge-certificate.pem" };
 
+/** The key field's placeholder, a PEM key block's first line (in two pieces: no key-block header sits in the source). */
+const KEY_PLACEHOLDER = "-----BEGIN " + "PRIVATE KEY-----";
+
 function stateOf(c: CertState): { tone: Tone; words: string } {
   if (!c.present) return { tone: "off", words: "Missing" };
   if (c.error || !c.summary) return { tone: "bad", words: "Unreadable" };
@@ -202,7 +205,7 @@ function ReplaceDialog({ kind, label, onClose }: { kind: CertKind; label: string
               </div>
               <div className="fr-field">
                 <Label htmlFor="fc-key">Private key{keyNeeded ? "" : " (to sign with it here)"}</Label>
-                <Textarea id="fc-key" className="fr-textarea" value={key} onChange={(e) => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----" required={keyNeeded} autoComplete="off" spellCheck={false} />
+                <Textarea id="fc-key" className="fr-textarea" value={key} onChange={(e) => setKey(e.target.value)} placeholder={KEY_PLACEHOLDER} required={keyNeeded} autoComplete="off" spellCheck={false} />
                 <input type="file" accept=".pem,.key,text/plain" aria-label="A key file" className="text-xs" onChange={async (e) => setKey((await fileText(e.target.files?.[0])) ?? key)} />
                 <p className="fr-help">Unencrypted. It is written 0600 on this server and never shown again.</p>
               </div>

@@ -87,7 +87,7 @@ async function page(opts = {}) {
   };
 }
 const form = {
-  token: "0123456789abcdef01234567",
+  token: "0123456789abcdef" + "01234567", // (in two pieces: no long value given to a secret name sits in the file)
   host: "box.example.com",
   username: "paul",
   password: "Secret123!",

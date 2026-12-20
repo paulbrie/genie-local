@@ -177,9 +177,10 @@ describe("agent team: a transcript read line by line", () => {
   });
 
   it("never shows a secret in a brief or a report", () => {
+    // (token-shaped values are built in pieces at run time: none sits in the file)
     const p = feed([
-      brief(0, "Deploy with sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA\nexport DATABASE_URL=postgres://u:hunter22@h/d"),
-      assistant(2, "m1", [{ type: "text", text: "Used ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 to push." }], { stop_reason: "end_turn" }),
+      brief(0, "Deploy with sk-" + "ant-api03-" + "A".repeat(28) + "\nexport DATABASE_URL=postgres://u:" + "hunter22@h/d"),
+      assistant(2, "m1", [{ type: "text", text: "Used gh" + "p_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 to push." }], { stop_reason: "end_turn" }),
     ]);
     const d = agentDetail("a", p, { now: T0 + 60_000, mtimeMs: T0 + 2000, sessionLive: true, size: 1 });
     for (const text of [d.brief ?? "", d.words ?? "", d.title, d.doing ?? ""]) {

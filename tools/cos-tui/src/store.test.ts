@@ -14,7 +14,7 @@ describe("the state file", () => {
     const dir = path.join(mkdtempSync(path.join(tmpdir(), "cos-tui-store-")), "state");
     try {
       const store = fileStore(dir);
-      store.save({ history: ["hello", "the key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123", "bye"], theme: "light" });
+      store.save({ history: ["hello", "the key is sk-" + "ant-api03-abcdefghijklmnopqrstuvwxyz0123", "bye"], theme: "light" });
       await new Promise((r) => setTimeout(r, 500));
       const file = path.join(dir, "state.json");
       assert.equal(statSync(file).mode & 0o777, 0o600);

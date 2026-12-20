@@ -471,9 +471,15 @@ deny` are unchanged and still win.
   were refused, 58 of them for mentions only; the other 25 held secret-shaped
   text (test fixtures of the admin, cos-tui, sp and deploy, the README's
   database URL placeholder, a key block header in the Frontier certificates'
-  code), all fake, and `admin/.npmrc` its name. With the rule above, those 25
-  still refuse every commit. Opening more (other secrets, a run on one folder
-  of the repository) is a decision, not a setting.
+  code), all fake, and `admin/.npmrc` its name. The 25 were rewritten the same
+  day, each value built at run time from pieces (`"sk-" + "ant-..."`,
+  `"A".repeat(28)`: the same strings, the same assertions; the README's
+  placeholder is `<CHANGE_ME_DB_PASSWORD>`), so nothing key-shaped sits in the
+  files: with the rule above the tree check finds nothing (0 of 1,453) and a
+  job starts. A fixture written whole again refuses every commit until it is
+  split the same way (the refusal names its file and kind). Opening more
+  (other secrets, a run on one folder of the repository) is a decision, not a
+  setting.
 
 ## The mock pod and the tests
 

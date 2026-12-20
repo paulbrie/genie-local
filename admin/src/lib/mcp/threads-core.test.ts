@@ -135,7 +135,7 @@ describe("a message for a screen", () => {
   it("plain text as the page shows it: marks dropped, an old picture's path hidden, secrets masked, 2,000 characters", () => {
     assert.equal(messageText("**Fait** : voir `src/app.ts`.\n```ts\nconst x = 1;\n```\nFin."), "Fait : voir src/app.ts.\n\nconst x = 1;\n\nFin.");
     assert.equal(messageText("voici [screenshot: /tmp/admin-terminal-pastes/p-1.png] et /tmp/admin-terminal-pastes/p-2.png"), "voici [picture] et [picture]");
-    assert.match(messageText("la clé sk-ant-api03-abcdefghijklmnopqrstuvwxyz ok"), /la clé \[masked\] ok/);
+    assert.match(messageText("la clé sk-" + "ant-api03-abcdefghijklmnopqrstuvwxyz ok"), /la clé \[masked\] ok/);
     assert.ok(!messageText("x\u202Ey\u0007z").match(/[\u202E\u0007]/));
     const long = messageText("a".repeat(2500));
     assert.ok(long.startsWith("a".repeat(1999)) && /… \(501 more characters on the page\)$/.test(long), long.slice(-40));

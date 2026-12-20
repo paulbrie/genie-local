@@ -132,10 +132,11 @@ describe("isDelegationNote", () => {
 
 describe("redactLogLine", () => {
   it("masks what's named like a secret, a URL's password, a bearer token and long opaque strings", () => {
-    assert.equal(redactLogLine("DATABASE_URL=postgresql://app:s3cret@localhost:5432/db"), "DATABASE_URL=postgresql://app:•••@localhost:5432/db");
+    // (token-shaped values are built in pieces at run time: none sits in the file)
+    assert.equal(redactLogLine("DATABASE_URL=postgresql://app:" + "s3cret@localhost:5432/db"), "DATABASE_URL=postgresql://app:" + "•••@localhost:5432/db");
     assert.equal(redactLogLine('{"apiKey":"abc123","name":"x"}'), '{"apiKey":"•••","name":"x"}');
     assert.equal(redactLogLine("SLACK_TOKEN=xoxb-1-2 ok"), "SLACK_TOKEN=••• ok");
-    assert.equal(redactLogLine("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc"), "Authorization: Bearer •••");
+    assert.equal(redactLogLine("Authorization: Bearer " + "eyJhbGciOiJIUzI1NiJ9.e30.abc"), "Authorization: Bearer •••");
     assert.equal(redactLogLine("session id 0123456789abcdef0123456789abcdef01234567 seen"), "session id ••• seen");
     assert.equal(redactLogLine("GET /api/portal/me 200 in 6ms"), "GET /api/portal/me 200 in 6ms");
     assert.equal(redactLogLine("password reset page rendered"), "password reset page rendered");

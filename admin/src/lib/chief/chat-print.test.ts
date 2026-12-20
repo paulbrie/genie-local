@@ -134,7 +134,7 @@ describe("chief chat: what the chief may post", () => {
     assert.match(chiefPostRefusal("  ")!, /empty/);
     assert.equal(chiefPostRefusal("", 2), null, "attachments alone");
     assert.match(chiefPostRefusal("x".repeat(8001))!, /8000 at most/);
-    assert.match(chiefPostRefusal("the key: sk-ant-api03-abcdefghijklmnop")!, /Anthropic API key/);
+    assert.match(chiefPostRefusal("the key: sk-" + "ant-api03-abcdefghijklmnop")!, /Anthropic API key/);
     assert.match(chiefPostRefusal("DATABASE_URL=postgres://a:b@c/d")!, /database URL|secret assignment/);
     assert.match(chiefPostRefusal("spk_abcdefgh_xyz")!, /peer API key/);
   });

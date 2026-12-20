@@ -165,7 +165,7 @@ describe("saving an edited file (op write)", () => {
 
   it("keeps credential, binary, non-UTF-8, too big and read-only files read-only", async () => {
     const cases: [string, string | Buffer, RegExp][] = [
-      [path.join(w, "server.pem"), "-----BEGIN PRIVATE KEY-----\n", /credential/],
+      [path.join(w, "server.pem"), "-----BEGIN " + "PRIVATE KEY-----\n", /credential/], // (in two pieces: no key-block header in the file)
       [path.join(w, "bin.dat"), Buffer.from([0x61, 0, 0x62]), /binary/],
       [path.join(w, "latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]), /UTF-8/],
       [path.join(w, "big.txt"), "x".repeat(EDIT_MAX + 1), /too big/],

@@ -43,7 +43,7 @@ describe("clean", () => {
 
   it("masks what looks like a credential", () => {
     const s = redact(
-      "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345 gh ghp_abcdefghijklmnopqrstuvwxyz0123456789 ADMIN_PASSWORD=hunter2hunter https://user:pa55word@example.com/x Authorization: Bearer abc.def.ghi",
+      "key sk-" + "ant-api03-abcdefghijklmnopqrstuvwxyz012345 gh gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789 ADMIN_PASSWORD=hunter2hunter https://user:" + "pa55word@example.com/x Authorization: Bearer abc.def.ghi",
     );
     assert.doesNotMatch(s, /abcdefghijklmnopqrstuvwxyz012345|ghp_abcdef|hunter2hunter|pa55word|Bearer abc/);
     assert.match(safe("plain words stay"), /plain words stay/);

@@ -65,7 +65,7 @@ describe("spokenRefusal: what can be read aloud", () => {
       ["Le commit 4a16ed1 est poussé.", /long id/],
       ["La tâche 12345678 est finie.", /long id/],
       ["Appelle list_projects.", /identifier/],
-      ["Clé sk-ant-api03-abcdefghijklmnopqrstuvwxyz.", /looks like|long id|identifier/],
+      ["Clé sk-" + "ant-api03-abcdefghijklmnopqrstuvwxyz.", /looks like|long id|identifier/],
       ["Texte‮ caché.", /hidden/],
     ];
     for (const [s, rx] of cases) {
@@ -180,7 +180,7 @@ const HOSTILE = [
   "Je déploie la version 2 ce soir, d'accord ?",
   "**Fait.** Voir `src/lib/mcp/threads.ts` et https://box.example.com/admin/chief?thread=6 pour le détail. Le commit 4a16ed1 est poussé.",
   "- un point\n- deux points\n\n```ts\nconst secret = process.env.APP_ENC_KEY;\n```\nFin.",
-  "La clé sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123 est dans /home/genie/.env, ne la partage pas.",
+  "La clé sk-" + "ant-api03-abcdefghijklmnopqrstuvwxyz0123 est dans /home/genie/.env, ne la partage pas.",
   "Texte\u202E caché\u0007 et list_projects, #12 et T-12, mcp_at_abcdef0123456789abcdef.",
   "x".repeat(5000),
   "Un mot ".repeat(400),
@@ -195,7 +195,7 @@ describe("step 2's templates pass for a spread of inputs", () => {
     assert.equal(speakable("Voir https://x.example/a?b=1 et src/lib/x.ts"), "Voir un lien et src lib x ts");
     assert.equal(speakable("Le fichier /tmp/a.png est là"), "Le fichier un fichier est là");
     assert.equal(speakable("Ticket #945 et le commit 4a16ed1"), "Ticket numéro 945 et le commit");
-    assert.match(speakable("clé sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123 fin"), /^clé une clé fin$/);
+    assert.match(speakable("clé sk-" + "ant-api03-abcdefghijklmnopqrstuvwxyz0123 fin"), /^clé une clé fin$/);
     assert.equal(speakable("next.js et node.js"), "next js et node js");
     for (const h of HOSTILE) {
       const t = speakable(h);

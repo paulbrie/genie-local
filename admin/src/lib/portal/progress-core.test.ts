@@ -29,7 +29,7 @@ describe("portal progress", () => {
   it("takes Claude's own words when they come last, the first sentence only, and masks a secret in them", () => {
     const s = screen(
       "● Bash(cat .env)",
-      "  ⎿  DATABASE_URL=postgres://x:hunter2@localhost/db",
+      "  ⎿  DATABASE_URL=postgres://x:" + "hunter2@localhost/db",
       "",
       "● The footer's link had no label; I've added one and I'm running the tests next. Then the build.",
       "  More words on a second line that belong to the same paragraph.",

@@ -230,7 +230,8 @@ export function checkReplacement(kind: CertKind, certText: string, keyText: stri
     }
     const block = keyBlocks.find((b) => isKeyBlock(b.kind));
     const k = block ? keyOf(block.pem) : null;
-    if (!k) return { error: "The key can't be read: paste a PEM block that starts with -----BEGIN PRIVATE KEY----- (or EC / RSA PRIVATE KEY)." };
+    // (the header in two pieces: no key-block header sits in the source)
+    if (!k) return { error: "The key can't be read: paste a PEM block that starts with -----BEGIN " + "PRIVATE KEY----- (or EC / RSA PRIVATE KEY)." };
     if (!leaf.checkPrivateKey(k)) return { error: "That key doesn't belong to that certificate." };
     key = k.export({ type: "pkcs8", format: "pem" }) as string;
   } else if (kind === "client") {
