@@ -559,6 +559,35 @@ describe("chief chat api: what the page gets", () => {
     viewer = PAUL;
     assert.ok(!("voiceFocus" in ((await (await api().page(req("/api/chief/chat"))).json()) as object)));
   });
+
+  it("a working thread's line, what it is doing now, additive: on its rail row and the thread open; read, never asked for; a failure leaves it out", async () => {
+    const seen: { ids: number[]; admin: boolean }[] = [];
+    const line = { text: "Training stage 3 on seed 2", source: "muse", at: T0.toISOString(), who: null, old: false, current: true, why: null } as const;
+    const withDoing = (fail = false) =>
+      chatApi({
+        store,
+        who: async () => viewer,
+        chief: async () => ({ name: "Chief of Staff", status: "claude-working" }),
+        team: async () => team,
+        now: () => T0,
+        doing: async (threads, me) => {
+          if (fail) throw new Error("the rows can't be read");
+          seen.push({ ids: threads.map((t) => t.id), admin: me.admin });
+          return new Map(threads.filter((t) => t.view === "working").map((t) => [t.id, line]));
+        },
+      });
+    const page = (await (await withDoing().page(req("/api/chief/chat?thread=2"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.deepEqual(page.threads.map((t) => [t.id, t.doing?.text ?? null]), [
+      [1, null],
+      [2, "Training stage 3 on seed 2"],
+    ]);
+    assert.equal(page.thread?.doing?.source, "muse");
+    assert.deepEqual(seen, [{ ids: [1, 2], admin: true }]);
+    const failed = (await (await withDoing(true).page(req("/api/chief/chat?thread=2"))).json()) as Extract<ChatData, { ready: true }>;
+    assert.ok(failed.threads.every((t) => !("doing" in t)) && !("doing" in failed.thread!));
+    // (without it wired: no line, as before)
+    assert.ok(!("doing" in ((await (await api().page(req("/api/chief/chat?thread=2"))).json()) as Extract<ChatData, { ready: true }>).threads[1]));
+  });
 });
 
 describe("chief chat api: the team and the starred tickets", () => {

@@ -32,6 +32,8 @@
 //   … thread post <T-n> [--attach <path> …] "…" | thread summary <T-n> "…" | thread state <T-n> working|needs_you|done
 //   … thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
 //   … thread project <T-n> <slug|none>      (set or clear a thread's project afterwards)
+//   … thread doing <T-n>                    what the page says the thread is doing now (Muse's line, or the latest
+//                                           staff line), where it came from, Muse's last call and today's calls
 //   … thread staff <T-n> --name "…" --state running|waiting|finished|failed [--note "…"] [--agent <sub-agent id>]
 //       [--model <name>]
 //     (the agents the chief delegates to are "staff" on the page; `thread worker` is the same command, kept)
@@ -110,6 +112,9 @@ import {
   elapsed,
 } from "../src/lib/chief/chat-core";
 import { chiefPostRefusal, neutralLine, printMessages, type PrintedMessage } from "../src/lib/chief/chat-print";
+import { museMaySee, pickDoing, whyNotMuse } from "../src/lib/chief/doing-core";
+import { dailyCap, doingOn, readMuseAccess } from "../src/lib/chief/doing-muse";
+import { callsToday, doingRows, DoingNotReady, type StoredDoing } from "../src/lib/chief/doing-store";
 import {
   attachDecision,
   closeThread,
@@ -142,7 +147,7 @@ const USAGE = `usage: cos decide open --kind <${DECISION_KINDS.join("|")}> --tit
           | thread open --title "…" [--project <slug>] [--ticket <n>] [--summary "…"] [--from <M-n>]
           | thread post <T-n> [--attach <path> …] "…" | thread summary <T-n> "…" | thread state <T-n> <${THREAD_STATES.join("|")}>
           | thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
-          | thread project <T-n> <slug|none>
+          | thread project <T-n> <slug|none> | thread doing <T-n>
           | thread staff <T-n> --name "…" --state <${WORKER_STATES.join("|")}> [--note "…"] [--agent <its id>] [--model <name>]
               (--agent: always for a sub-agent you started; --model: what it runs on, for staff that isn't one)`;
 
@@ -727,6 +732,42 @@ async function thread(db: Db, command: string | undefined, rest: string[], value
     for (const w of await workersOf(db, id))
       console.log(`staff ${w.name}: ${w.state}${w.note ? ` · ${w.note}` : ""}${w.model ? ` · ${w.model}` : ""}${w.agentId ? ` · agent ${w.agentId}` : ""} (since ${at(w.startedAt)}, updated ${at(w.updatedAt)})`);
     console.log(`${t.messages} message(s), ${t.unanswered} of people's unanswered. Read them: ${cli} chat read --thread ${threadRef(id)}`);
+    return;
+  }
+  if (command === "doing") {
+    const id = tRef(rest[0]);
+    const t = await getThread(db, id);
+    if (!t) throw new ChiefError(`No thread T-${id}.`);
+    const v = threadView(t);
+    console.log(`${threadRef(t.id)} "${neutralLine(t.title, 120)}" · ${THREAD_LABEL[v]}${t.project ? ` · project ${t.project}` : " · no project"}`);
+    let row: StoredDoing | null = null;
+    try {
+      row = (await doingRows(db, [id])).get(id) ?? null;
+    } catch (e) {
+      if (!(e instanceof DoingNotReady)) throw e;
+      console.log(e.message);
+    }
+    // (who Muse may be asked about: the muse tool's own allowed projects, `muse config projects --json`)
+    const may = museMaySee(t.project, doingOn() ? await readMuseAccess() : null);
+    const staff = (await workersOf(db, id)).map((w) => ({ name: w.name, state: w.state, note: w.note, updatedAt: w.updatedAt.toISOString(), agent: null }));
+    const shown = v === "working" ? pickDoing({ row, hash: row ? (row.seenHash ?? row.hash) : null, staff, may, now: Date.now() }) : null;
+    if (v !== "working") console.log(`It isn't working (${THREAD_LABEL[v]}): the page shows a line only for the threads at work.`);
+    else if (!shown) console.log("now: no line (no line of Muse's, no staff at work with a note): the page shows where it stands.");
+    else {
+      console.log(`now: ${neutralLine(shown.text, 120)}${shown.old ? `  (${ago(new Date(shown.at))})` : ""}`);
+      console.log(
+        shown.source === "muse"
+          ? `  written by Muse ${ago(new Date(shown.at))}${shown.current ? ", from the thread as it is now" : "; the thread moved on since: a new line is due"}`
+          : `  the latest staff line: your note on "${neutralLine(shown.who ?? "a staffer", 60)}", ${ago(new Date(shown.at))}; not Muse's: ${shown.why}. (The page may show that agent's own current line instead, when it's newer: it reads your agents.)`,
+      );
+    }
+    console.log(row ? `Muse's last call: ${row.outcome}${row.why ? ` (${neutralLine(row.why, 200)})` : ""}, ${ago(new Date(row.triedAt))}` : `Muse's last call: none (${whyNotMuse(null, may)})`);
+    try {
+      const day = await callsToday(db);
+      console.log(`Today (UTC): ${day.calls} call(s) of ${dailyCap()} at most, ${day.tokensIn} tokens in, ${day.tokensOut} out (muse's ledger: job chief-doing-<day>).`);
+    } catch (e) {
+      if (!(e instanceof DoingNotReady)) throw e;
+    }
     return;
   }
   if (command === "staff" || command === "worker") {

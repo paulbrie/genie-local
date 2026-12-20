@@ -594,6 +594,108 @@
   @apply mt-0;
 }
 
+/*
+ * The Working group stands out (the owner, 2026-12-20: "the working section should have a different background"): its
+ * block, heading and threads, on a faint blue ground, a step from the rail's grey and the selected row's white, never
+ * amber (the needs-you and timer tone). On it the quiet ink is a step darker (lighter in the dark) so every text keeps
+ * 4.5:1, and the "new" dot a shade deeper. The same on a phone's Threads tab.
+ */
+.chf-rail-group[data-group="working"] {
+  --chf-working: oklch(0.952 0.018 250);
+  --muted-foreground: oklch(0.47 0 0);
+  @apply bg-(--chf-working) pb-1;
+}
+
+.dark .chf-rail-group[data-group="working"] {
+  --chf-working: oklch(0.262 0.032 256);
+  --muted-foreground: oklch(0.75 0 0);
+}
+
+.chf-rail-group[data-group="working"] .chf-dot[data-on] {
+  @apply bg-sky-600 dark:bg-sky-400;
+}
+
+/*
+ * What a working thread is doing now (doing-line.tsx): in its rail row, one line under the title across the row (the
+ * pill's column too), the number, tag and "where it stands" under it; a tiny quiet mark before it (a sparkle: Muse
+ * wrote it; an arrow: the latest staff line), its age after it once old. In the open thread, whole, above its staff.
+ */
+.chf-rail-item[data-doing] {
+  @apply grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 gap-y-0;
+}
+
+.chf-rail-item[data-doing] .chf-rail-main {
+  @apply contents;
+}
+
+.chf-rail-item[data-doing] .chf-dot {
+  @apply col-start-1 row-start-1;
+}
+
+.chf-rail-item[data-doing] .chf-rail-title {
+  @apply col-start-2 row-start-1 min-w-0;
+}
+
+.chf-rail-item[data-doing] > .chf-pill {
+  @apply col-start-3 row-start-1;
+}
+
+.chf-rail-item[data-doing] .chf-doing {
+  @apply col-span-2 col-start-2 row-start-2;
+}
+
+.chf-rail-item[data-doing] .chf-rail-sub {
+  @apply col-span-2 col-start-2 row-start-3;
+}
+
+.chf-doing {
+  @apply flex min-w-0 items-center gap-1 text-xs leading-4 text-foreground/85;
+}
+
+.chf-doing[data-place="rail"] {
+  @apply my-px;
+}
+
+.chf-doing:not([data-source="muse"]) {
+  @apply text-muted-foreground;
+}
+
+.chf-doing-mark {
+  @apply size-2.5 shrink-0 text-muted-foreground;
+}
+
+.chf-doing-text {
+  @apply min-w-0 truncate;
+}
+
+.chf-doing-age {
+  @apply shrink-0 text-muted-foreground tabular-nums;
+}
+
+.chf-doing[data-place="thread"] {
+  @apply items-start text-sm leading-5;
+}
+
+.chf-doing[data-place="thread"] .chf-doing-mark {
+  @apply mt-1 size-3;
+}
+
+.chf-doing[data-place="thread"] .chf-doing-text {
+  @apply whitespace-normal;
+}
+
+.chf-doing-now {
+  @apply flex;
+}
+
+.chf-doing-tip {
+  @apply flex-col items-start gap-0.5;
+}
+
+.chf-doing-tip-meta {
+  @apply opacity-80;
+}
+
 /* the panes' heads */
 .chf-pane-head {
   @apply flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b px-4 py-2.5;

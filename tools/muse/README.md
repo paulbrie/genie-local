@@ -14,6 +14,7 @@ project.
 $ muse config init                    # once: the settings, without a key (~/.config/muse/config.toml)
 $ muse config key < keyfile           # once: the key, into its own file (mode 600); on a terminal it asks
 $ muse config show [--json]           # everything but the key: "key: set (mode 600)" or why it's refused
+$ muse config projects [--json]       # only the projects Muse may be given and whether it can call (the admin reads it)
 $ muse probe [--json] [--only GROUPS] [--skip GROUPS] [--context-max N] [--long] [--parallel N]
 $ muse ask [--system FILE] [--file PATH...] [--image PATH...] [--max-tokens N] [--json-schema FILE] [--job NAME] [--wire chat|responses] ("prompt" | - | --prompt-file FILE)
 $ muse qualify [--target muse|mock] [--runs 3] [--only TASKS] [--label NAME] [--json]
@@ -158,6 +159,15 @@ names the budget it counts against (default: its own). A long prompt:
 and from the projects folder only out of an allowed project) or `-` and stdin.
 An answer cut by its cap (the server's `finish_reason: length`, or Responses'
 `incomplete`) is printed, said on stderr, and exits 1.
+
+The admin's Chief of Staff page asks it for one line per working thread (what
+it is doing now; admin/AGENTS.md, "what a working thread is doing"): `muse ask
+--job chief-doing-<UTC day> --max-tokens 16000 -`, the prompt on stdin, only
+for a thread of a project listed here, so those calls are the ledger's
+`jobs/chief-doing-YYYYMMDD.json`. Before that it reads `muse config projects
+--json`: `{"projects": [...], "ready": true|false}` (exit 0, or 78 with no
+settings), the allowed list less the closed projects and whether the settings
+and the key are usable; never the pod's address, the model or the key's file.
 
 ### `muse probe`
 

@@ -39,6 +39,7 @@ import { ChiefNotReady, type Decision, type DecisionEvent, type DeliveryState } 
 import { teamView, type TeamSource, type TeamView, type ThreadWorkerIn } from "./team-core";
 import { groupTickets, STALE_DAYS, starredActivity, type StarredProject, type TicketProject } from "./tickets-core";
 import type { StarredLive, StarredTickets } from "./tickets";
+import type { DoingView } from "./doing-core";
 import { buildTimeline, type TimelineItem } from "./timeline-core";
 import type { VoiceFocusView } from "./voice-follow-core";
 
@@ -101,6 +102,12 @@ export type ChatApiDeps = {
    * write); `focus` is the owner's focus for the owner's own session (null: none now), undefined for anyone else.
    */
   voice?: { poll(subject: string): void; focus(subject: string): Promise<VoiceFocusView | null | undefined> };
+  /**
+   * What the working threads are doing now, one line each (doing-run.ts `views`: read only, Muse's line kept by the
+   * background refresher, else the latest staff line); an admin's read also says the page is open, so the refresher
+   * may ask Muse. Absent: no line.
+   */
+  doing?: (threads: readonly ThreadSummary[], me: Viewer) => Promise<Map<number, DoingView>>;
   now?: () => Date;
 };
 
@@ -175,6 +182,8 @@ export type ThreadSummary = {
   unread: boolean;
   changedAt: string;
   closedAt: string | null;
+  /** a working thread's line, what it is doing now (doing-core.ts DoingView: Muse's, or the latest staff line); additive */
+  doing?: DoingView | null;
 };
 
 export type WorkerView = { name: string; state: WorkerState; note: string | null; startedAt: string; updatedAt: string };
@@ -510,7 +519,11 @@ export function chatApi(d: ChatApiDeps) {
           d.store.deliveryState(),
           d.chief().catch(() => ({ name: null, status: null })),
         ]);
-        const summaries = threads.map((f) => threadSummary(f, seen, t, names));
+        const plain = threads.map((f) => threadSummary(f, seen, t, names));
+        // (the working threads' lines: read, never asked for here; a failure leaves them out)
+        const doing = d.doing ? await d.doing(plain, me).catch(() => null) : null;
+        const withDoing = <T extends ThreadSummary>(s: T): T => (doing?.has(s.id) ? { ...s, doing: doing.get(s.id) } : s);
+        const summaries = plain.map(withDoing);
         const starred = await starredOf(me.subject, summaries, t);
         const voiceFocus = d.voice ? await d.voice.focus(me.subject).catch(() => undefined) : undefined;
         const body: ChatData = {
@@ -527,7 +540,7 @@ export function chatApi(d: ChatApiDeps) {
             hasMore: main.hasMore,
             unread: !!mainAt && changedSinceSeen(mainAt, seen.get(0) ?? null, null, t),
           },
-          thread: threadId ? await detail(threadId, me, seen, t, names) : null,
+          thread: threadId ? await detail(threadId, me, seen, t, names).then((x) => (x ? withDoing(x) : null)) : null,
           chief: { ...chief, problem: chiefProblem(chief, delivery) },
           delivery: { waiting, error: delivery.error },
         };

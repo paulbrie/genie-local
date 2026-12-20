@@ -54,6 +54,26 @@ class ConfigCommandTest(MuseTest):
         self.assertIn("644", out)
         self.assertNoKey(out, err)
 
+    def test_projects_says_only_the_allowed_and_ready(self):
+        # (what the admin reads before it asks Muse of a thread: never the pod's address, the model or the key)
+        code, out, _ = self.muse("config", "projects", "--json")
+        self.assertEqual(code, 78)
+        self.assertEqual(json.loads(out), {"projects": [], "ready": False})
+        self.e.write_config(base_url="https://pod-abc123-8000.proxy.example.net/v1", model="muse-secret-model", privacy={"projects": ["robotic-arm", "genie-local"]})
+        code, out, err = self.muse("config", "projects", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), {"projects": ["robotic-arm", "genie-local"], "ready": False})  # no key yet
+        self.e.write_key()
+        code, out, err = self.muse("config", "projects", "--json")
+        self.assertEqual(json.loads(out), {"projects": ["robotic-arm", "genie-local"], "ready": True})
+        code, text, err2 = self.muse("config", "projects")
+        self.assertIn("projects allowed: robotic-arm, genie-local", text)
+        for said in (out, err, text, err2):
+            self.assertNotIn("pod-abc123", said)
+            self.assertNotIn("muse-secret-model", said)
+            self.assertNotIn("key", said)
+        self.assertNoKey(out, err, text, err2)
+
     def test_no_settings(self):
         code, out, err = self.muse("config", "show")
         self.assertEqual(code, 78)

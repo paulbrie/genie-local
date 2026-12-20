@@ -74,6 +74,13 @@ export async function register() {
     const { startChiefSweeper } = await import("./lib/chief");
     startChiefSweeper();
   }
+  // What the working threads are doing now, a line each written by Muse (src/lib/chief/doing-run.ts): the live admin's,
+  // one call at a time and only while an admin has the Chief of Staff page open (CHIEF_DOING_ON_DEV=1 for a test
+  // instance, alone: it types nothing anywhere; CHIEF_DOING=off stops it; unset, on only where tools/muse is set up).
+  if (process.env.NODE_ENV === "production" || process.env.CHIEF_DOING_ON_DEV === "1") {
+    const { startChiefDoing } = await import("./lib/chief");
+    startChiefDoing();
+  }
   if (process.env.NODE_ENV !== "production" && process.env.SLACK_ON_DEV !== "1") return;
   // Should ws ever be bundled again (next.config.ts), its bufferutil stub would break every frame the bot sends:
   // this makes ws skip bufferutil altogether. Read when ws loads, so before the import.

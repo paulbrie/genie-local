@@ -6,6 +6,7 @@ import { getRunningInfo } from "@/lib/app-run-status";
 import { chiefOf } from "@/lib/chief-of-staff";
 import { listRepos } from "@/lib/git-graph";
 import { chiefVoice } from "@/lib/mcp/voice";
+import { SECRET_PATTERNS } from "@/lib/repo-file-guard";
 import { runSlug } from "@/lib/run-slug";
 import { readSessionToken, SESSION_COOKIE, sessionEmail, verifySessionToken } from "@/lib/session";
 import { sendBrief } from "@/lib/task-delegate";
@@ -18,9 +19,13 @@ import { attachRootOf, ensureStore, freeBytes } from "./attach-disk";
 import * as attach from "./attach-store";
 import { makeRoom, sweepAttachments, type RoomStore } from "./attach-sweep";
 import { chatApi, type ChatApi } from "./chat-api";
+import { threadView } from "./chat-core";
 import * as chat from "./chat-store";
 import { COS_CLI, DELIVERY } from "./core";
 import { ChiefDelivery } from "./delivery";
+import { askMuse, dailyCap, doingOn, readMuseAccess } from "./doing-muse";
+import { DoingRefresher } from "./doing-run";
+import * as doing from "./doing-store";
 import { gitCache, projectGit } from "./git-glance";
 import { projectPanelRows } from "./panel";
 import { panelApi, type PanelApi } from "./panel-api";
@@ -58,6 +63,7 @@ const g = globalThis as unknown as {
   __chiefTerms?: { at: number; value: Promise<Terms> };
   __chiefRuns?: { at: number; value: Promise<Set<string> | null> };
   __chiefGit?: ReturnType<typeof gitCache>;
+  __chiefDoing?: { refresher: DoingRefresher; timer: NodeJS.Timeout | null; started: boolean };
 };
 
 /** Every 10 s, a sweep when anything waits: never throws, never holds the process up. */
@@ -117,6 +123,98 @@ export function startChiefSweeper(): void {
 /** An answer came in: sweep now, if this process sweeps (otherwise the live admin's sweep finds it within 10 s). */
 export function kickChiefSweeper(): void {
   g.__chiefSweeper?.run();
+}
+
+// ─── What the working threads are doing now (doing-*.ts) ────────────────────
+
+/** The one refresher of this process: its page reads say an admin is looking; its tick, where started, asks Muse. */
+function chiefDoing(): NonNullable<typeof g.__chiefDoing> {
+  g.__chiefDoing ??= {
+    timer: null,
+    started: false,
+    refresher: new DoingRefresher({
+      store: {
+        working: async () =>
+          (await chat.listThreads(db)).filter((f) => threadView(f) === "working").map((f) => ({ id: f.id, title: f.title, summary: f.summary, project: f.project })),
+        rows: (ids) => doing.doingRows(db, ids),
+        noteSeen: (id, hash) => doing.noteSeen(db, id, hash),
+        staff: () => chat.teamWorkers(db),
+        chiefLatest: (id) => doing.chiefLatest(db, id),
+        claim: (id, hash) => doing.claimDoing(db, id, hash),
+        reserve: (daily) => doing.reserveCall(db, daily),
+        today: async () => (await doing.callsToday(db)).calls,
+        record: (id, r) => doing.recordDoing(db, id, r),
+      },
+      team: chiefTeam,
+      access: () => readMuseAccess(),
+      ask: (prompt, job) => askMuse(prompt, { job }),
+      secret: (text) => SECRET_PATTERNS.some(([rx]) => rx.test(text)),
+      on: doingOn(),
+      daily: dailyCap(),
+      log: (line) => console.warn(line),
+    }),
+  };
+  return g.__chiefDoing;
+}
+
+/** A tick soon (the refresher's, where it is started in this process). */
+let kickDoing: () => void = () => {};
+
+/**
+ * Every 30 s, the working threads' lines that are due (doing-core.ts planCalls: an admin looking in the last 10
+ * minutes, the material changed, 3 minutes per thread, 4 calls a minute, CHIEF_DOING_DAILY a day), one Muse call after
+ * another, never in a request. The live admin's (CHIEF_DOING_ON_DEV=1 for a test instance; CHIEF_DOING=off, or no
+ * tools/muse settings, asks nothing: the page then shows the latest staff line).
+ */
+export function startChiefDoing(): void {
+  const s = chiefDoing();
+  if (s.started) return;
+  s.started = true;
+  if (!doingOn()) {
+    console.log("[chief] working threads' lines: Muse is not asked (CHIEF_DOING=off, or tools/muse isn't set up): the latest staff line shows");
+    return;
+  }
+  let quiet = false;
+  const loop = () => {
+    if (s.timer) clearTimeout(s.timer);
+    s.timer = null;
+    void s.refresher
+      .tick()
+      .then(
+        (r) => {
+          if (r.asked.length) console.log(`[chief] working threads' lines asked of Muse: ${r.asked.map((id) => `T-${id}`).join(", ")}`);
+          quiet = false;
+        },
+        (e) => {
+          const words = e instanceof Error ? e.message : String(e);
+          // (said once, not every 30 s, while the migration hasn't run)
+          if (!quiet) console.warn(`[chief] working threads' lines: ${words}`);
+          quiet = e instanceof doing.DoingNotReady;
+        },
+      )
+      .finally(() => {
+        // (one timer at a time: a kick while it asked is replaced by the next tick)
+        if (s.timer) clearTimeout(s.timer);
+        s.timer = setTimeout(loop, 30_000);
+        s.timer.unref();
+      });
+  };
+  s.timer = setTimeout(loop, 10_000);
+  s.timer.unref();
+  // (an admin opening the page after a while: the first tick a couple of seconds later, outside the request)
+  kickDoing = () => {
+    if (s.timer) clearTimeout(s.timer);
+    s.timer = setTimeout(loop, 2_000);
+    s.timer.unref();
+  };
+  console.log("[chief] working threads' lines: Muse asked while an admin has the page open");
+}
+
+/** The chat's read: an admin's says the page is open; the lines as kept (never a call). */
+async function doingFor(threads: Parameters<DoingRefresher["views"]>[0], me: Viewer) {
+  const s = chiefDoing();
+  if (me.admin && s.refresher.viewed()) kickDoing();
+  return s.refresher.views(threads);
 }
 
 /** The session cookie of a request. */
@@ -333,6 +431,8 @@ export function chatRoutes(): ChatApi {
     terminals: terminalsNow,
     // (the Claude connector's voice focus, for its owner's page only: src/lib/mcp/voice.ts)
     voice: chiefVoice,
+    // (what the working threads are doing now: Muse's line, else the latest staff line; doing-run.ts)
+    doing: doingFor,
   });
 }
 

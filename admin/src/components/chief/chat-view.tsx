@@ -25,6 +25,7 @@ import { call, errorOf } from "./chat-client";
 import { MessageList, ProjectTag, QuickDecision, StaffState, ThreadPill, useQuickAnswer } from "./chat-parts";
 import { RequestBox, TicketsBlock } from "./chief-extras";
 import { agoText, clock, DeliveryPill, KindChip } from "./decision-card";
+import { DoingLine, doingWords } from "./doing-line";
 import { LightText } from "./light-text";
 import { MAIN_MIN, PaneHandle, type PaneSpec } from "./pane-resize";
 import { CollapseButton, PanelColumn, PanelSheet, ProjectButton, ProjectPanel } from "./project-panel";
@@ -343,12 +344,12 @@ function Rail({ chat, threadId, view, onThread, reload, mobile, onFullCard, hand
         <ProjectFilter starred={chat.starred} value={project} onChange={onProject} />
         {groups.map((g) =>
           g.items.length ? (
-            <section key={g.key} aria-label={g.label}>
+            <section key={g.key} aria-label={g.label} className="chf-rail-group" data-group={g.key}>
               <h2 className="chf-h chf-rail-h">
                 {g.label} · {g.items.length}
               </h2>
               {g.items.map((t) => (
-                <RailItem key={t.id} t={t} current={t.id === threadId && !mobile} onOpen={() => onThread(t.id)} />
+                <RailItem key={t.id} t={t} now={chat.now} current={t.id === threadId && !mobile} onOpen={() => onThread(t.id)} />
               ))}
             </section>
           ) : null,
@@ -426,22 +427,25 @@ function ProjectFilter({ starred, value, onChange }: { starred: StarredProject[]
 /**
  * A thread's row: the "new" dot, the title on one line, then its number ("T-13", as it's said aloud and as the chief
  * writes it; muted, figures of one width, so the numbers line up down the rail), its project's tag and where it stands;
- * the state pill at the right. Its name to a screen reader starts with the number (railLabel).
+ * the state pill at the right. Its name to a screen reader starts with the number (railLabel). A working thread's line,
+ * what it is doing now (Muse's, or the latest staff line: doing-line.tsx), runs under the title across the row.
  */
-function RailItem({ t, current, onOpen }: { t: ThreadSummary; current: boolean; onOpen: () => void }) {
+function RailItem({ t, now, current, onOpen }: { t: ThreadSummary; now: string; current: boolean; onOpen: () => void }) {
   return (
     <button
       type="button"
       className="chf-rail-item"
       data-current={current ? "" : undefined}
       data-closed={t.closedAt ? "" : undefined}
+      data-doing={t.doing ? "" : undefined}
       onClick={onOpen}
       aria-current={current ? "true" : undefined}
-      aria-label={railLabel({ id: t.id, title: t.title, view: t.view, badge: t.badge, projectLabel: t.projectTag?.label, line: t.line, unread: t.unread })}
+      aria-label={`${railLabel({ id: t.id, title: t.title, view: t.view, badge: t.badge, projectLabel: t.projectTag?.label, line: t.line, unread: t.unread })}${t.doing ? `, ${doingWords(t.doing, now)}` : ""}`}
     >
       <span className="chf-dot" data-on={t.unread ? "" : undefined} />
       <span className="chf-rail-main">
         <span className="chf-rail-title">{t.title}</span>
+        {t.doing && <DoingLine doing={t.doing} now={now} place="rail" />}
         <span className="chf-rail-sub">
           <span className="chf-rail-id">T-{t.id}</span>
           {t.projectTag && <ProjectTag tag={t.projectTag} />}
@@ -635,6 +639,12 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
           {decisionsOpen.map((d) => (
             <ThreadDecision key={d.number} d={d} admin={p.admin} problem={p.problem} reload={p.reload} onFullCard={p.onFullCard} />
           ))}
+
+          {t.doing && t.view === "working" && (
+            <p className="chf-doing-now">
+              <DoingLine doing={t.doing} now={p.chat.now} place="thread" />
+            </p>
+          )}
 
           {atWork.length > 0 && (
             <section aria-label="Staff at work">

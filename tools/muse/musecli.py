@@ -495,7 +495,27 @@ def cmd_config(args):
         status = G.key_status()
         say(f"key: set (mode {status['mode']}) in {path}")
         return 0
+    if args.action == "projects":
+        return show_projects(args.json)
     return show_config(args.json)
+
+
+def show_projects(as_json):
+    """The projects Muse may be given and whether muse can call at all, nothing else (never the
+    pod's address, the model or the key's file): what the admin's Chief of Staff page reads
+    before it asks Muse anything of a thread (admin/src/lib/chief/doing-muse.ts)."""
+    try:
+        cfg = G.load_config()
+    except GateError:
+        cfg = None
+    projects = [n for n in cfg["privacy"]["projects"] if n not in G.CLOSED_PROJECTS] if cfg else []
+    ready = bool(cfg) and bool(cfg["endpoint"]["base_url"]) and bool(cfg["endpoint"]["model"]) and bool(G.key_status()["ok"])
+    if as_json:
+        print(json.dumps({"projects": projects, "ready": ready}))
+    else:
+        print("projects allowed: " + (", ".join(projects) or "none"))
+        print("ready: " + ("yes" if ready else "no (muse config show says why)"))
+    return 0 if cfg else G.EXIT["config"]
 
 
 def show_config(as_json):
@@ -587,7 +607,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("config", help="the settings and the key (outside every repository)")
-    p.add_argument("action", nargs="?", choices=("show", "init", "key"), default="show")
+    p.add_argument("action", nargs="?", choices=("show", "init", "key", "projects"), default="show")
     p.add_argument("--force", action="store_true", help="init: write the template over the settings")
     p.add_argument("--json", action="store_true")
 

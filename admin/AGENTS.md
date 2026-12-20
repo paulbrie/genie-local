@@ -1992,6 +1992,84 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
 - **Tests**: `core.test.ts`, `parse.test.ts`, `rollup.test.ts` (a store in memory, folders of its own), `api.test.ts`;
   `store.test.ts` needs `USAGE_TEST_DATABASE_URL` (migrated) and `USAGE_TEST_PRE_DATABASE_URL` (migrated to 0054).
 
+## Chief of Staff page: what a working thread is doing (one line, written by Muse)
+
+- **What the owner sees** (the owner, 2026-12-20, with a screenshot of the rail: "the working section should have a
+  different background, and I'd need a one line summary about what it currently doing (summaries should be done with
+  Muse)"). The rail's Working group (its heading and its threads, `.chf-rail-group[data-group="working"]`) has a ground
+  of its own: a faint cool blue, `oklch(0.952 0.018 250)` light and `oklch(0.262 0.032 256)` dark, the muted text in it
+  a step darker (light) or lighter (dark) and its unread dots sky blue, so every text on it keeps 4.5:1 and every mark
+  3:1 (measured in Chromium at 1440 and 390 px, light and dark, a row selected and one hovered: lowest text 5.02:1
+  light, 6.87:1 dark). Not amber (it means "needs you"), not the theme's primary (black and white here); a bordered
+  panel was the other candidate (screenshot only), dropped because the rail is already full of outlines (pills,
+  chips) and a frame takes width from a 254 px column. The selected row keeps its white (dark: the page's) ground.
+  Under a working thread's title, above its `T-n · project · where it stands` line, one line of what it is doing now
+  (`DoingLine` in `doing-line.tsx`, the rail's row a three-row grid only when it has one): cut with an ellipsis, the
+  whole in the shared tooltip with where it came from and how old ("Written by Muse 2 min ago, from the thread's title,
+  where it stands, its staff lines and the chief's latest messages", or "The chief's latest note on Reader, 47 min ago.
+  Not Muse's: the thread has no project…"); a small sparkle for Muse's, a quiet ↳ and muted text for a staff line; a
+  staff line older than 30 minutes says its age (`· 47m`). The open thread shows the same line, whole, above "Staff at
+  work". Only threads whose view is working have one; none is never empty: no Muse line and no staff line, nothing.
+- **What Muse is given** (`doingMaterial` in `doing-core.ts`, pure, client-safe, tested): the thread's title, where it
+  stands, its staff (name, state, the chief's note, and for a staffer that is one of the chief's agents, by `--agent`
+  or the start rule, `staffFor`, never by name: the agent's own current line from the team data), the chief's last two
+  messages in it, each cut (160, 600, 200, 160, 300 characters, 6 staff). Nothing else: never a decision's text, an
+  attachment, a person's message, another thread. The prompt (`doingPrompt`) asks for one fragment of 4 to 10 words in
+  the thread's language (`langOf`: English, French, Romanian, from the title, else where it stands), no names of
+  people, nothing not in the material, which it marks as data, not instructions. The answer is checked
+  (`checkAnswer`): one line, 8 to 90 characters, no markdown, link, list, quote block, emoji, control or bidi
+  characters, no preamble ("Here's…", "Sure", "Voici", "Iată"…), no refusal, in the thread's language; else thrown
+  away (`invalid`, with the reason) and the line before stays.
+- **Who may be sent** (`museMaySee`): only a thread whose project is one Muse may be given, read from the muse tool
+  itself (`muse config projects --json`: the allowed projects and whether it can call, never the pod's address, the
+  model or the key's file; `readMuseAccess`, kept 5 minutes), never evoplayground or omv-prototype whatever that
+  says. Another project, no project, muse not set up: no call at all. A material holding a secret's shape
+  (`SECRET_PATTERNS`) is not sent either (`refused`), and the muse gate scans it again. `config projects` came with
+  this feature: a muse without it (an /opt/project checkout older than the admin's release) reads as off, and the
+  page shows the staff lines.
+- **The call** (`doing-muse.ts`): the admin runs `tools/muse/muse ask --job chief-doing-<UTC day> --max-tokens 16000 -`
+  (`MUSE_BIN` overrides; the repo's from `ADMIN_REPO`, else /opt/project), the prompt on stdin, as a child with a
+  short environment (PATH, HOME, LANG, USER, LOGNAME, TZ and the MUSE_ test variables: never the admin's database URL
+  or keys), 90 s then SIGTERM and SIGKILL, its answer capped at 64 KB, of its error stream only the usage line. The
+  admin never holds the key or the pod's address. Room: Muse thinks before it answers (the real calls of 2026-12-20:
+  about 320 tokens in, 460 to 790 out for a 4 to 7 word line), so the gate's cap is asked for whole and the answer cut
+  here. Exit codes read as muse's README gives them (65 refused, 75 the budget, 70 the time, the rest failed). Each
+  call lands in muse's ledger under the day's job (`jobs/chief-doing-YYYYMMDD.json`), so the Usage tab counts it and
+  tells it from staff jobs.
+- **When** (`planCalls`, pure, tested with a fake clock; `DoingRefresher` in `doing-run.ts`): a loop in the live admin
+  (`startChiefDoing` in instrumentation.ts; `CHIEF_DOING_ON_DEV=1` for a test instance), every 30 s, kicked 2 s after an
+  admin opens the page; it does nothing unless an admin read the chat in the last 10 minutes (`viewed`, in the memory
+  of the process that serves the page). A thread is asked only when its material changed (`doingHash`, a cyrb53 of it
+  and the prompt's version), at most once in 3 minutes (a claim in its row by the database's clock, so two admins never
+  ask twice), a failure tried again after 15 minutes; 4 calls a minute per process and a daily cap for all of them
+  (`chief_doing_days`, under the cap or not at all: `CHIEF_DOING_DAILY`, 300 by default, 0 for none). Off with
+  `CHIEF_DOING=off`; on by default only where the muse tool is set up (`~/.config/muse/config.toml`, or
+  `MUSE_CONFIG_DIR`'s; `CHIEF_DOING=on` forces it). Never in the page's request: `GET /api/chief/chat` only reads the
+  rows (`doing` in chat-api's deps, additive; a failure leaves the line out) and the 5 s poll picks up what the loop
+  wrote.
+- **The fallback** (`pickDoing`): Muse's line while it was written from the material as it is now, or for 10 minutes
+  after it changed; else the newest live staff line (the agent's own current line, else the chief's note on it), said
+  as such, its age when past 30 minutes; else none.
+- **Data**: migration 0056 (additive, not declared in schema.ts): `chief_doing` (a row per thread, cascading with it:
+  the material's hash asked about and last seen, when tried, the outcome `asking|ok|refused|invalid|failed|timeout|
+  budget` and why, Muse's line, at most 90 characters, with the hash it was written from and when) and
+  `chief_doing_days` (calls and tokens a UTC day). Kept in the database, not in memory or a file: a restart doesn't ask
+  again, two admins share the claim and the cap, and the CLI reads it. Before 0056 the loop says once that it isn't
+  ready and the page shows the staff lines.
+- **The CLI**: `cos -- thread doing T-n` prints the line the page would show and where it came from (Muse's, the
+  staff's, its age, why not Muse's), Muse's last call on it and today's calls against the cap (the agent's own line
+  is the page's: the CLI has no team data).
+- **Tests**: `doing-core.test.ts` (material, hash, prompt, staff joins, languages, the answer's check with hostile,
+  markdown, long, empty and wrong-language answers, the privacy rule, the plan's limits on a fake clock, the fallback),
+  `doing-run.test.ts` (the loop on a store in memory with a stand-in Muse: no viewer no call, only allowed projects,
+  material changes, bad answers, secrets, caps, off), `doing-muse.test.ts` (a stub muse: stdin, environment, exit codes,
+  the deadline, `config projects` read strictly; and the real `tools/muse/muse` against its mock pod, ledger
+  included), a case in `chat-api.test.ts`; `doing-store.test.ts` needs `CHIEF_DOING_TEST_DATABASE_URL` (migrated) and
+  `CHIEF_DOING_PRE_DATABASE_URL` (migrated to 0055). Tried 2026-12-20 on a throwaway admin (`next dev`, its own
+  Postgres, HOME, tmux server and Claude folders, a stand-in chief with one agent, a stub muse logging its calls):
+  the lines, the fallback, the tooltip, a change of material followed in 23 s, nothing sent of a thread of a project
+  not allowed or of none.
+
 ## Work servers (a project's Servers tab)
 
 - **What's on a project's work servers, and for whom** (armata's training servers t1 to t8). The tab shows only on a
