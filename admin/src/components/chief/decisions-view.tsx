@@ -26,7 +26,7 @@ import { confirmDialog } from "@/lib/ask";
 import { formatDateTime } from "@/lib/format";
 
 import { postAnswers } from "./answers-client";
-import { ago, DecisionCard, DeliveryPill, KindChip, LastOutcomes } from "./decision-card";
+import { ago, DecisionCard, DeliveryPill, hasChiefIt, KindChip, LastOutcomes } from "./decision-card";
 import "./chief.css";
 
 type Ready = Extract<PageData, { ready: true }>;
@@ -341,7 +341,8 @@ export function DecisionsView({ data: ready, admin, who, problem, mobile, load, 
                 <span>
                   · {d.answer.option} by {d.answer.by}
                 </span>
-                <DeliveryPill d={d} chiefProblem={problem} />
+                {/* "the chief has it" repeats the "Answered, with the chief" heading. */}
+                {!hasChiefIt(d, problem) && <DeliveryPill d={d} chiefProblem={problem} />}
               </>
             )}
             {!d.answer && d.state === "withdrawn" && <DeliveryPill d={d} chiefProblem={problem} />}

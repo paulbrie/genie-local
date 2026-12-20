@@ -80,6 +80,11 @@ function deliveryWords(d: DecisionView, chiefProblem: string | null): { tone: st
   return { tone: "chief", text: "the chief has it" };
 }
 
+/** Whether the pill would read "the chief has it". */
+export function hasChiefIt(d: DecisionView, chiefProblem: string | null): boolean {
+  return deliveryWords(d, chiefProblem).text === "the chief has it";
+}
+
 export function DeliveryPill({ d, chiefProblem }: { d: DecisionView; chiefProblem: string | null }) {
   const w = deliveryWords(d, chiefProblem);
   return (
