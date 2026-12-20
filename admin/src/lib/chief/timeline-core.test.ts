@@ -72,11 +72,11 @@ describe("a thread's timeline", () => {
 
   it("opened by a person from a main-chat message: who, which, and what it said", () => {
     const [o] = buildTimeline(input({ thread: thread({ origin: "user", createdBy: "Ioana" }), from: { id: 57, by: "Paul", author: "user", text: "run **40** battles\nplease" } }));
-    assert.deepEqual([o.text, o.detail], ["Opened by Ioana from M-57 in the main chat", "Paul: run 40 battles please"]);
+    assert.deepEqual([o.text, o.detail], ["Opened by Ioana from M-57 in General", "Paul: run 40 battles please"]);
     const [c] = buildTimeline(input({ from: { id: 3, by: null, author: "chief", text: "On it." } }));
     assert.equal(c.detail, "the chief: On it.");
     const [n] = buildTimeline(input({ from: { id: 4, by: "Paul", author: "user", text: " \u200b" } }));
-    assert.deepEqual([n.text, n.detail], ["Opened by the chief from M-4 in the main chat", null], "no words (attachments alone): no quote");
+    assert.deepEqual([n.text, n.detail], ["Opened by the chief from M-4 in General", null], "no words (attachments alone): no quote");
   });
 
   it("everything in time order: staff, decisions asked, answered and their outcomes, states, closed, opened again", () => {

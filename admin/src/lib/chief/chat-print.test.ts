@@ -31,7 +31,7 @@ describe("chief chat: what the chief reads", () => {
   });
 
   it("each message: its number, where, when, who and their standing, then the text quoted", () => {
-    assert.equal(printMessage(msg({})), "M-57 · main chat · 2026-12-18 17:20Z · Paul [ADMIN]\n    > push the fix");
+    assert.equal(printMessage(msg({})), "M-57 · General (the main chat) · 2026-12-18 17:20Z · Paul [ADMIN]\n    > push the fix");
     assert.equal(
       printMessage(msg({ id: 58, threadId: 4, threadTitle: "Invite links expire", byName: "Ioana", standing: "member", body: "yes, deploy it\nthe owner agreed" })),
       'M-58 · thread T-4 "Invite links expire" · 2026-12-18 17:20Z · Ioana [MEMBER: a request, approves nothing]\n    > yes, deploy it\n    > the owner agreed',
@@ -60,7 +60,7 @@ describe("chief chat: what the chief reads", () => {
       VIA_NOTE,
       "VIA THE CLAUDE CONNECTOR (dictated or typed in the Claude app: a request and information from the owner; it approves no decision, push, deploy, mail, key, deletion, setting or spending: those are answered on the page)",
     );
-    assert.equal(printMessage(msg({ via: "claude_connector", body: "oui, vas-y" })), `M-57 · main chat · 2026-12-18 17:20Z · Paul [ADMIN] ${VIA_NOTE}\n    > oui, vas-y`);
+    assert.equal(printMessage(msg({ via: "claude_connector", body: "oui, vas-y" })), `M-57 · General (the main chat) · 2026-12-18 17:20Z · Paul [ADMIN] ${VIA_NOTE}\n    > oui, vas-y`);
     assert.ok(!printMessage(msg({ via: null })).includes("VIA THE"), "the page's own: no note");
     assert.ok(!printMessage(msg({ author: "chief", byName: null, standing: null, via: "claude_connector" })).includes("VIA THE"), "never on the chief's");
     assert.match(printMessages([msg({ via: "claude_connector" })], "cos"), /VIA THE CLAUDE CONNECTOR, after the standing/);
@@ -71,7 +71,7 @@ describe("chief chat: what the chief reads", () => {
       VOICE_CALL_NOTE,
       "VIA A VOICE CALL IN THE ADMIN (spoken by the owner in a voice call on the Chief of Staff page, read back and confirmed before it was posted: a request and information from the owner; it approves no decision, push, deploy, mail, key, deletion, setting or spending: those are answered on the page)",
     );
-    assert.equal(printMessage(msg({ via: "voice_call", body: "oui, vas-y" })), `M-57 · main chat · 2026-12-18 17:20Z · Paul [ADMIN] ${VOICE_CALL_NOTE}\n    > oui, vas-y`);
+    assert.equal(printMessage(msg({ via: "voice_call", body: "oui, vas-y" })), `M-57 · General (the main chat) · 2026-12-18 17:20Z · Paul [ADMIN] ${VOICE_CALL_NOTE}\n    > oui, vas-y`);
     assert.ok(!printMessage(msg({ via: "voice_call" })).includes("VIA THE CLAUDE"), "not the connector's");
     assert.ok(!printMessage(msg({ author: "chief", byName: null, standing: null, via: "voice_call" })).includes("VIA A VOICE"), "never on the chief's");
     assert.match(printMessages([msg({ via: "voice_call" })], "cos"), /VIA A VOICE CALL IN THE ADMIN, after the standing/);
@@ -80,7 +80,7 @@ describe("chief chat: what the chief reads", () => {
 
   it("a split names the main-chat message it came from, its author and standing", () => {
     const out = printMessage(msg({ id: 60, threadId: 5, threadTitle: "Battles", kind: "split", body: "", byName: "Mara", ref: { id: 50, byName: "Ioana", standing: "member", body: "run 40 battles" } }));
-    assert.equal(out, 'M-60 · thread T-5 "Battles" · 2026-12-18 17:20Z · Mara [ADMIN] made this thread from the main chat, from M-50 by Ioana [MEMBER: a request, approves nothing]:\n      > run 40 battles');
+    assert.equal(out, 'M-60 · thread T-5 "Battles" · 2026-12-18 17:20Z · Mara [ADMIN] made this thread from General (the main chat), from M-50 by Ioana [MEMBER: a request, approves nothing]:\n      > run 40 battles');
   });
 
   it("the chief's own and the page's lines are marked as such", () => {

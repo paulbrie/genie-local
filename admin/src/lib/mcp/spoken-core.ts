@@ -164,7 +164,7 @@ export const SPOKEN_ERRORS = {
   // (step 2: the threads)
   threadFailed: "Je n'ai pas pu lire ce fil. Réessaie dans un instant.",
   writeFailed: "Je n'ai pas pu le faire. Réessaie dans un instant.",
-  badThread: "Je n'ai pas compris de quel fil il s'agit : dis par exemple T-12, ou le chat principal.",
+  badThread: "Je n'ai pas compris de quel fil il s'agit : dis par exemple T-12, ou le fil Général.",
   readOnly: "Ce branchement de Claude ne peut que lire. Pour répondre ou ouvrir une tâche, reconnecte le connecteur dans Claude.",
   notAdmin: "Ton compte n'est plus administrateur de ce serveur : je n'ai rien posté.",
   tooMany: "Trente messages en dix minutes, c'est le maximum : je n'ai rien posté. Réessaie dans un moment.",
@@ -212,7 +212,7 @@ export const closedReplySpoken = (ref: string | null) =>
  * words (the audit keeps none).
  */
 export function confirmSpoken(w: { kind: "reply"; ref: string | null; text: string } | { kind: "task"; project: string; text: string }): { spoken: string; audit: string } {
-  const where = w.kind === "reply" ? (w.ref ? `dans le fil ${w.ref}` : "dans le chat principal") : null;
+  const where = w.kind === "reply" ? (w.ref ? `dans le fil ${w.ref}` : "dans le fil Général") : null;
   const p = w.kind === "task" ? (speakableName(w.project) ?? "ce projet") : "";
   const lead = w.kind === "reply" ? `Je poste ${where}` : `J'ouvre une tâche pour ${p}`;
   const bare = w.kind === "reply" ? `Je poste ton message ${where}, il est sur l'écran. Je confirme ?` : `J'ouvre une tâche pour ${p}, elle est sur l'écran. Je confirme ?`;
@@ -349,7 +349,7 @@ function gistOf(sentence: string, room: number, more: boolean): string {
 /**
  * Who spoke last and the gist, one sentence: "Le Chief of Staff a écrit il y a 5 minutes : Je déploie ce soir ?"; a
  * message of several sentences: "…, en 4 phrases ; la première : Le build est vert…"; cut to `room` at a word with
- * "…"; only attachments: "… a envoyé 2 pièces jointes …". `lead` opens the sentence ("Dans le chat principal").
+ * "…"; only attachments: "… a envoyé 2 pièces jointes …". `lead` opens the sentence ("Dans le fil Général").
  */
 export function lastWordsSpoken(m: { speaker: Speaker; at: Date; text: string; attachments: number }, now: Date, room: number, lead = "", withWords = true): string {
   const { who, aux } = subjectOf(m.speaker);
@@ -389,7 +389,7 @@ export type ThreadSpokenFacts = {
 export function threadSpoken(f: ThreadSpokenFacts): string {
   const build = (titleMax: number): string => {
     const t = f.ref ? speakTitle(f.title, titleMax) : "";
-    const name = f.ref ? `Le fil ${f.ref}${t ? `, ${t},` : ""}` : "Le chat principal";
+    const name = f.ref ? `Le fil ${f.ref}${t ? `, ${t},` : ""}` : "Le fil Général";
     const ds = f.decisions;
     let first = "";
     if (f.ref && ds.length === 1) first = `${name} attend ta décision D-${ds[0]}, à prendre sur la page Chief of Staff.`;
@@ -399,12 +399,12 @@ export function threadSpoken(f: ThreadSpokenFacts): string {
     else if (f.ref) first = `${name} ${f.view === "done" ? "est terminé" : f.view === "closed" ? "est fermé" : f.view === "needs_you" ? "a reçu ta réponse" : "est en cours"}.`;
     const room = SPOKEN_LIMITS.chars - (first ? first.length + 1 : 0);
     const second = f.last
-      ? lastWordsSpoken(f.last, f.now, room, f.ref || first ? "" : "Dans le chat principal", f.withWords !== false)
+      ? lastWordsSpoken(f.last, f.now, room, f.ref || first ? "" : "Dans le fil Général", f.withWords !== false)
       : f.ref
         ? "Il n'y a pas encore de message."
         : first
           ? "Il n'y a pas encore de message."
-          : "Le chat principal n'a pas encore de message.";
+          : "Le fil Général n'a pas encore de message.";
     return first ? `${first} ${second}` : second;
   };
   for (const max of [40, 20, 0]) {
@@ -442,7 +442,7 @@ function echoOf(text: string, max = ECHO_WORDS): { words: string; cut: boolean }
  * reads it soon and that a closed thread is open again. `audit`: the same without the words (the audit keeps none).
  */
 export function replySpoken(r: { ref: string | null; text: string; reopened: boolean; chief: ChiefState }): { spoken: string; audit: string } {
-  const where = r.ref ? `dans le fil ${r.ref}` : "dans le chat principal";
+  const where = r.ref ? `dans le fil ${r.ref}` : "dans le fil Général";
   const then = r.reopened ? `Le fil était fermé : il est rouvert, et ${chiefWill(r.chief, "message")}` : capitalised(chiefWill(r.chief, "message"));
   const plain = `C'est posté ${where}.`;
   const e = echoOf(r.text);
@@ -463,7 +463,7 @@ export function taskSpoken(t: { ref: string; project: string | null; chief: Chie
  */
 export function showSpoken(s: { ref: string | null; title: string | null; pageOpen: boolean }): string {
   const tail = s.pageOpen ? "est affiché sur la page Chief of Staff." : "s'affichera sur la page Chief of Staff dès qu'elle est ouverte.";
-  if (!s.ref) return `Le chat principal ${tail}`;
+  if (!s.ref) return `Le fil Général ${tail}`;
   for (const max of [40, 20, 0]) {
     const t = max ? speakTitle(s.title, max) : "";
     const out = `Le fil ${s.ref}${t ? `, ${t},` : ""} ${tail}`;

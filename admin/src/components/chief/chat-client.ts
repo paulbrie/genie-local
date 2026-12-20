@@ -20,7 +20,7 @@ export async function call(path: string, method: string, body?: unknown): Promis
 
 export const errorOf = (r: { status: number; json: Record<string, unknown> }) => (typeof r.json.error === "string" ? r.json.error : `Not sent (${r.status}).`);
 
-const clientKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+export const clientKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
 
 /**
  * Send a message to a stream (null: the main chat), with the ids of uploads ready for it: its id, or null when it
@@ -34,4 +34,19 @@ export async function sendMessage(threadId: number | null, body: string, attachm
   }
   if (r.json.reopened) toast.success("The thread was closed: your message opened it again.");
   return ((r.json.message as { id?: number } | undefined)?.id ?? null) as number | null;
+}
+
+/**
+ * A new request (the rail's New request box): a thread of its own whose first message it is, its title made from it by
+ * the server, in `project` (a folder name) or none, with the ids of uploads ready for it. `key`: the same for a retry of
+ * the same request, so it is the thread opened the first time. The thread's number and title, or null (the reason said).
+ */
+export async function openRequest(body: string, project: string | null, attachments: readonly string[], key: string): Promise<{ id: number; title: string } | null> {
+  const r = await call("/api/chief/threads", "POST", { body, project, clientKey: key, ...(attachments.length ? { attachments } : {}) });
+  if (!r.ok) {
+    toast.error(errorOf(r));
+    return null;
+  }
+  const t = r.json.thread as { id?: number; title?: string } | undefined;
+  return t?.id ? { id: t.id, title: t.title ?? "" } : null;
 }

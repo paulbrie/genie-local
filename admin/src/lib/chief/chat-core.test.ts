@@ -4,6 +4,11 @@ import { describe, it } from "node:test";
 import {
   AUTO_CLOSE_MS,
   autoCloseAt,
+  CHAT_LIMITS,
+  cutAtWord,
+  GENERAL,
+  requestTitle,
+  titleFromText,
   autoCloseDue,
   changedSinceSeen,
   chatLine,
@@ -290,5 +295,38 @@ describe("chief chat: a thread's number in the rail", () => {
     assert.equal(railLabel({ id: 6, title: "Deploy", view: "working", badge: "2", line: "", unread: false }), "T-6, Deploy, working, 2 staff at work");
     assert.equal(railLabel({ id: 7, title: "Push", view: "done", badge: "pushed", line: "", unread: false }), "T-7, Push, done, pushed");
     assert.equal(railLabel({ id: 8, title: "Old", view: "closed", badge: "closed", line: "", unread: false }), "T-8, Old, closed");
+  });
+});
+
+describe("a new request's thread title (the rail's box asks for none)", () => {
+  it("the first sentence of its first line, its full stop dropped", () => {
+    assert.equal(requestTitle("Make the rail darker. We need more contrast."), "Make the rail darker");
+    assert.equal(requestTitle("\n\n  Why is t3 slow?  Look at its load.\nThanks"), "Why is t3 slow?");
+    assert.equal(requestTitle("Deploy acccess\nthen tell Ioana"), "Deploy acccess");
+    assert.equal(requestTitle("Check the logs…"), "Check the logs");
+  });
+
+  it("a first sentence too short: the whole text on one line; none at all: \"A request\"", () => {
+    assert.equal(requestTitle("A. Then the rest of it."), "A. Then the rest of it.");
+    assert.equal(requestTitle("ok\nplease fix the login"), "ok please fix the login");
+    assert.equal(requestTitle("ok"), "A request");
+    assert.equal(requestTitle("  "), "A request");
+    assert.equal(titleFromText("ok"), null);
+  });
+
+  it("always a title the threads take: one line, 3 to 120 characters, cut at a word, nothing hidden", () => {
+    const long = requestTitle(`${"word ".repeat(60)}end.`);
+    assert.ok(long.length <= CHAT_LIMITS.titleMax && long.endsWith("…") && !long.includes("  "), long);
+    for (const t of [requestTitle("x".repeat(500)), requestTitle("a\u0000b\u202Ec and more"), requestTitle("tab\there and\tthere"), long]) {
+      assert.equal(threadTitleRefusal(t), null, t);
+      assert.ok(!/[\u0000-\u001f\u202a-\u202e]/.test(t), t);
+    }
+    assert.equal(cutAtWord("un, deux, trois, quatre", 12), "un, deux…");
+  });
+
+  it("General's names: the page's, and the CLI's that says it is the main chat", () => {
+    assert.equal(GENERAL.name, "General");
+    assert.match(GENERAL.cli, /^General \(the main chat\)$/);
+    assert.ok(!/chef/i.test(`${GENERAL.name} ${GENERAL.line}`));
   });
 });

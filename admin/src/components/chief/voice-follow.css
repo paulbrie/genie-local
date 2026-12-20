@@ -1,8 +1,8 @@
 /*
- * The Chief of Staff page following Claude's voice (voice-follow.tsx): the quiet note in a thread's header, the chip
- * offered instead of a switch, the chat bar's "follow voice" toggle. A stylesheet of its own, as chief.css says why.
- * The thread's note hangs off the header's foot; the chip (and the main chat's note) has a row of its own in the flow,
- * between the page's header and the columns, so it never covers a header's text (it takes a line while it is shown).
+ * The Chief of Staff page following Claude's voice (voice-follow.tsx): the quiet note in the view's header (a thread's
+ * or General's), the chip offered instead of a switch, the chat bar's "follow voice" toggle. A stylesheet of its own,
+ * as chief.css says why. The note hangs off the header's foot; the chip has a row of its own in the flow, between the
+ * page's header and the columns, so it never covers a header's text (it takes a line while it is shown).
  */
 @reference "../../app/globals.css";
 
@@ -24,15 +24,6 @@
   @apply inline-flex h-5 items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 text-[11px] leading-none font-medium whitespace-nowrap text-indigo-800 shadow-xs dark:border-indigo-400/40 dark:bg-indigo-950 dark:text-indigo-200 [&_svg]:size-3;
 }
 
-/* (the main chat's note sits in the row, as the chip does) */
-.chf-vf-anchor[data-main] {
-  @apply static h-auto w-auto;
-}
-
-.chf-vf-anchor[data-main] .chf-vf-live {
-  @apply static translate-y-0;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .chf-vf-note,
   .chf-vf-chip {
@@ -49,7 +40,7 @@
   }
 }
 
-/* the row between the header and the columns: there only while the chip or the main chat's note is (the columns take
+/* the row between the header and the columns: there only while the chip is (the columns take
    the height it needs; each pane keeps its scroll place, scroll-keep.ts). On a phone the page scrolls, so the row
    stays in sight under the app's top bar (2.5rem). */
 .chf-vf-layer {

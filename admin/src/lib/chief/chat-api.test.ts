@@ -134,11 +134,14 @@ class FakeStore implements ChatApiStore {
     return { message: m, repeated: false, reopened: false };
   }
   opened: OpenThreadInput[] = [];
+  /** the next open is a client key seen before: the thread opened the first time */
+  repeatOpen = false;
   async openThread(input: OpenThreadInput) {
     this.opened.push(input);
+    if (this.repeatOpen) return { thread: this.threads.at(-1)!, messages: [], repeated: true };
     const t = facts(this.threads.length + 1, { title: input.title, origin: input.origin, createdByName: input.by?.name ?? null });
     this.threads.push(t);
-    return { thread: t, messages: [] };
+    return { thread: t, messages: [], repeated: false };
   }
   closed: [number, string][] = [];
   async closeThread(id: number, _how: "admin", byName: string) {
@@ -301,14 +304,57 @@ describe("chief chat api: what's sent", () => {
   });
 
   it("checks a new thread: a title, and a first message or a main-chat message", () => {
-    assert.deepEqual(parseNewThread({ title: " Map  editor undo ", body: "it loses a stroke" }), { ok: true, title: "Map editor undo", body: "it loses a stroke", fromMessage: null, note: null, project: null });
-    assert.deepEqual(parseNewThread({ title: "Battles", fromMessage: 12 }), { ok: true, title: "Battles", body: null, fromMessage: 12, note: null, project: null });
+    assert.deepEqual(parseNewThread({ title: " Map  editor undo ", body: "it loses a stroke" }), { ok: true, title: "Map editor undo", body: "it loses a stroke", fromMessage: null, note: null, project: null, attachments: [], clientKey: null });
+    assert.deepEqual(parseNewThread({ title: "Battles", fromMessage: 12 }), { ok: true, title: "Battles", body: null, fromMessage: 12, note: null, project: null, attachments: [], clientKey: null });
     assert.equal((parseNewThread({ title: "Battles", body: "x", project: "acccess" }) as { project: string }).project, "acccess");
     assert.equal((parseNewThread({ title: "Battles", body: "x", project: "" }) as { project: null }).project, null);
     for (const bad of ["a b", "../x", 12, "x".repeat(81)]) assert.equal(parseNewThread({ title: "Battles", body: "x", project: bad }).ok, false, String(bad));
     assert.match((parseNewThread({ title: "Battles" }) as { message: string }).message, /first message/);
     assert.match((parseNewThread({ title: "ab", body: "x" }) as { message: string }).message, /3 characters/);
     assert.equal(parseNewThread({ title: "Battles", fromMessage: "12" }).ok, false);
+    assert.match((parseNewThread({ fromMessage: 12 }) as { message: string }).message, /title/, "a split still needs its title");
+    assert.equal(parseNewThread({ title: 12, body: "x" }).ok, false);
+  });
+
+  it("a new request (the rail's box): no title asked, made from its first sentence; its files and its key", () => {
+    const a = "ca_aaaaaaaaaaaaaaaaaaaa";
+    const b = "ca_bbbbbbbbbbbbbbbbbbbb";
+    assert.deepEqual(parseNewThread({ body: "The rail is too dark. Make it lighter, please.\nSee the screenshot.", project: "admin", attachments: [a, b, a], clientKey: "k-12345678" }), {
+      ok: true,
+      title: "The rail is too dark",
+      body: "The rail is too dark. Make it lighter, please.\nSee the screenshot.",
+      fromMessage: null,
+      note: null,
+      project: "admin",
+      attachments: [a, b],
+      clientKey: "k-12345678",
+    });
+    assert.equal((parseNewThread({ title: "", body: "help" }) as { title: string }).title, "help", "a short request is its own title, if it makes one");
+    assert.equal((parseNewThread({ title: null, body: "?!" }) as { title: string }).title, "A request", "no words that make a title");
+    assert.equal((parseNewThread({ body: `${"word ".repeat(40)}end` }) as { title: string }).title.length <= CHAT_LIMITS.titleMax, true);
+    assert.match((parseNewThread({ body: "", attachments: [a] }) as { message: string }).message, /first message/, "files alone open no thread");
+    for (const bad of [["../x"], [a, 12], a]) assert.equal(parseNewThread({ body: "hi there", attachments: bad }).ok, false, JSON.stringify(bad));
+    assert.match((parseNewThread({ body: "hi there", attachments: Array.from({ length: 11 }, (_, i) => `ca_${String.fromCharCode(97 + i).repeat(20)}`) }) as { message: string }).message, /10 attachments at most/);
+    assert.equal(parseNewThread({ body: "hi there", clientKey: "no" }).ok, false);
+  });
+
+  it("a new request opens a thread as its first message (files, project, key), the chief told; the same key again is that thread", async () => {
+    const a = "ca_aaaaaaaaaaaaaaaaaaaa";
+    viewer = IOANA;
+    const r = await out(await api().create(req("/api/chief/threads", "POST", { body: "Fix the login page. It loops.", project: "acccess", attachments: [a], clientKey: "k-12345678" })));
+    assert.equal(r.status, 201);
+    assert.equal((r.json.thread as { title: string }).title, "Fix the login page");
+    const o = store.opened.at(-1)!;
+    assert.deepEqual([o.title, o.origin, o.firstBody, o.project, o.firstAttachments, o.firstClientKey, o.by?.name, o.fromMessageId], ["Fix the login page", "user", "Fix the login page. It loops.", "acccess", [a], "k-12345678", "Ioana", null]);
+    assert.equal(posted, 1);
+    store.repeatOpen = true;
+    const again = await out(await api().create(req("/api/chief/threads", "POST", { body: "Fix the login page. It loops.", clientKey: "k-12345678" })));
+    assert.deepEqual([again.status, again.json.repeated], [200, true]);
+    assert.equal(posted, 1, "nothing new to tell");
+    store.repeatOpen = false;
+    const plain = await out(await api().create(req("/api/chief/threads", "POST", { body: "what runs on t3?" })));
+    assert.equal(plain.status, 201);
+    assert.deepEqual([store.opened.at(-1)!.project, store.opened.at(-1)!.firstAttachments, store.opened.at(-1)!.firstClientKey], [null, undefined, undefined]);
   });
 
   it("400 on bad JSON, 413 on too much, 429 past the limit, 503 before the migration", async () => {

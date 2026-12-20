@@ -18,6 +18,7 @@ import {
   keptText,
   messageDelivery,
   projectTag,
+  requestTitle,
   threadBadge,
   threadTitleRefusal,
   threadView,
@@ -60,7 +61,8 @@ export type ChatApiStore = {
   postUserMessage(input: { threadId: number | null; body: string; clientKey?: string | null; attachments?: readonly string[] }, w: Writer): Promise<{ message: ChatMessage; repeated: boolean; reopened: boolean }>;
   /** the messages' attachments (none before migration 0048) */
   attachmentsOf?(messageIds: number[]): Promise<Map<number, AttachmentView[]>>;
-  openThread(input: OpenThreadInput): Promise<{ thread: ThreadFacts; messages: ChatMessage[] }>;
+  /** `repeated`: the same first message's client key again, the thread opened the first time */
+  openThread(input: OpenThreadInput): Promise<{ thread: ThreadFacts; messages: ChatMessage[]; repeated?: boolean }>;
   closeThread(id: number, how: "admin", byName: string): Promise<boolean>;
   reopenThread(id: number, byName: string): Promise<boolean>;
   untoldCount(): Promise<number>;
@@ -353,14 +355,32 @@ export function parsePost(b: Record<string, unknown>): { ok: true; threadId: num
   return { ok: true, threadId, body, clientKey, attachments };
 }
 
-/** A new thread as asked for on the page: a title, and a first message or a main-chat message to make it from. */
-export function parseNewThread(b: Record<string, unknown>): { ok: true; title: string; body: string | null; fromMessage: number | null; note: string | null; project: string | null } | { ok: false; message: string } {
-  if (typeof b.title !== "string") return { ok: false, message: '"title" is the thread\'s title.' };
-  const title = keptText(b.title).replace(/\s+/g, " ");
-  const refused = threadTitleRefusal(title);
-  if (refused) return { ok: false, message: `${refused[0].toUpperCase()}${refused.slice(1)}.` };
+/** A new thread as asked for on the page, checked (parseNewThread). */
+export type NewThreadAsked = {
+  title: string;
+  body: string | null;
+  fromMessage: number | null;
+  note: string | null;
+  project: string | null;
+  /** the first message's uploads (their ids), the rail's New request box's */
+  attachments: string[];
+  clientKey: string | null;
+};
+
+/**
+ * A new thread as asked for on the page: a first message (the rail's New request box: its title made from it,
+ * requestTitle, when none is given; its attachments; a client key, so a retry is the thread opened the first time) or
+ * a main-chat message to make it from (Split into a thread: a title given).
+ */
+export function parseNewThread(b: Record<string, unknown>): ({ ok: true } & NewThreadAsked) | { ok: false; message: string } {
+  if (b.title !== undefined && b.title !== null && typeof b.title !== "string") return { ok: false, message: '"title" is the thread\'s title.' };
   const body = typeof b.body === "string" ? keptText(b.body) || null : null;
   if (body && body.length > CHAT_LIMITS.body) return { ok: false, message: `A message is ${CHAT_LIMITS.body} characters at most.` };
+  const given = typeof b.title === "string" ? keptText(b.title).replace(/\s+/g, " ") : "";
+  if (!given && !body) return { ok: false, message: b.fromMessage ? '"title" is the thread\'s title.' : "Say what the thread is about: its first message." };
+  const title = given || requestTitle(body ?? "");
+  const refused = threadTitleRefusal(title);
+  if (refused) return { ok: false, message: `${refused[0].toUpperCase()}${refused.slice(1)}.` };
   const fromMessage = b.fromMessage === undefined || b.fromMessage === null ? null : typeof b.fromMessage === "number" && Number.isSafeInteger(b.fromMessage) && b.fromMessage > 0 ? b.fromMessage : -1;
   if (fromMessage === -1) return { ok: false, message: '"fromMessage" is a main-chat message\'s number.' };
   const note = typeof b.note === "string" ? keptText(b.note) || null : null;
@@ -368,7 +388,14 @@ export function parseNewThread(b: Record<string, unknown>): { ok: true; title: s
   if (!body && !fromMessage) return { ok: false, message: "Say what the thread is about: its first message." };
   const project = b.project === undefined || b.project === null || b.project === "" ? null : typeof b.project === "string" && PROJECT_RE.test(b.project) ? b.project : undefined;
   if (project === undefined) return { ok: false, message: '"project" is a project\'s folder name.' };
-  return { ok: true, title, body, fromMessage, note, project };
+  const raw = b.attachments ?? [];
+  if (!Array.isArray(raw) || raw.some((x) => typeof x !== "string" || !ATTACHMENT_ID_RE.test(x))) return { ok: false, message: '"attachments" are the ids of your uploads.' };
+  const attachments = [...new Set(raw as string[])];
+  if (attachments.length > ATTACH_LIMITS.perMessage) return { ok: false, message: `A message has ${ATTACH_LIMITS.perMessage} attachments at most.` };
+  if (attachments.length && !body) return { ok: false, message: "Attachments go with the thread's first message: say what it is about." };
+  const clientKey = b.clientKey === undefined || b.clientKey === null ? null : typeof b.clientKey === "string" && CLIENT_KEY_RE.test(b.clientKey) ? b.clientKey : undefined;
+  if (clientKey === undefined) return { ok: false, message: '"clientKey": 8 to 64 letters, digits, - or _.' };
+  return { ok: true, title, body, fromMessage, note, project, attachments, clientKey };
 }
 
 // ─── The handlers ───────────────────────────────────────────────────────────
@@ -574,7 +601,11 @@ export function chatApi(d: ChatApiDeps) {
       }
     },
 
-    /** POST {title, body?, fromMessage?, note?}: a thread opened on the page (anyone), told to the chief by the line. */
+    /**
+     * POST {title?, body?, fromMessage?, note?, project?, attachments?, clientKey?}: a thread opened on the page (anyone:
+     * the rail's New request box, its title made from the request; Split into a thread), told to the chief by the line
+     * as any person's message is. The same client key again is the thread opened the first time (200, nothing new).
+     */
     async create(req: Request): Promise<NextResponse> {
       const me = await d.who(req);
       if (!me) return fail(401, "Sign in first.");
@@ -584,7 +615,18 @@ export function chatApi(d: ChatApiDeps) {
       if (!p.ok) return fail(400, p.message);
       try {
         if ((await d.store.sentRecently(me.subject)) >= CHAT_LIMITS.perWindow) return fail(429, `${CHAT_LIMITS.perWindow} messages in ${CHAT_LIMITS.windowMs / 60_000} minutes is the most: wait a little.`);
-        const r = await d.store.openThread({ title: p.title, origin: "user", fromMessageId: p.fromMessage, firstBody: p.body, note: p.note, project: p.project, by: me });
+        const r = await d.store.openThread({
+          title: p.title,
+          origin: "user",
+          fromMessageId: p.fromMessage,
+          firstBody: p.body,
+          note: p.note,
+          project: p.project,
+          by: me,
+          ...(p.attachments.length ? { firstAttachments: p.attachments } : {}),
+          ...(p.clientKey ? { firstClientKey: p.clientKey } : {}),
+        });
+        if (r.repeated) return json(200, { thread: threadSummary(r.thread, null, now(), await projectNames(d.store)), repeated: true });
         d.posted?.();
         return json(201, { thread: threadSummary(r.thread, null, now(), await projectNames(d.store)) });
       } catch (e) {

@@ -5,6 +5,7 @@
 // answers with it. See AGENTS.md "Chief of Staff page, step 2".
 
 import { answerLine, COS_CLI, lineName, type Told } from "./core";
+import { cleanChatText } from "./light-text";
 
 // ─── Limits ─────────────────────────────────────────────────────────────────
 
@@ -144,6 +145,48 @@ export function threadTitleRefusal(title: string): string | null {
   if (t.length > CHAT_LIMITS.titleMax) return `a thread's title is ${CHAT_LIMITS.titleMax} characters at most`;
   return null;
 }
+
+/** One line: hidden and control characters gone, whitespace folded. */
+const oneLine = (s: string) => cleanChatText(s).replace(/\s+/g, " ").trim();
+
+/** At most `max` characters, cut at a word with "…" (a single word too long is cut where it must). */
+export function cutAtWord(s: string, max: number): string {
+  const t = oneLine(s);
+  if (t.length <= max) return t;
+  const head = t.slice(0, max - 1);
+  const space = head.lastIndexOf(" ");
+  return `${(space >= Math.floor(max / 3) ? head.slice(0, space) : head).replace(/[\s,;:.–—-]+$/, "")}…`;
+}
+
+/**
+ * A thread's title made from what someone wrote (threadTitleRefusal's rule: one line, 3 to 120 characters): the first
+ * sentence of its first line (its full stop dropped), else the whole text on one line, cut at a word; null when
+ * neither makes a title (fewer than 3 characters).
+ */
+export function titleFromText(text: string): string | null {
+  const fit = (s: string) => {
+    const t = cutAtWord(s, CHAT_LIMITS.titleMax);
+    return threadTitleRefusal(t) ? null : t;
+  };
+  const firstLine = keptText(text).split("\n").find((l) => l.trim()) ?? "";
+  const first = (oneLine(firstLine).split(/(?<=[.!?…])\s+/)[0] ?? "").replace(/[.…]+$/, "");
+  return fit(first) ?? fit(text);
+}
+
+/** A request's thread title (the rail's New request box asks for none): titleFromText, else "A request". */
+export const requestTitle = (body: string) => titleFromText(body) ?? "A request";
+
+/**
+ * The main chat as the page names it since the owner's D-73 ("General thread + request box"): a row of the rail and a
+ * view as a thread is. Stored as before (thread_id null, `main` for the CLI and the connector); only its name changed.
+ */
+export const GENERAL = {
+  name: "General",
+  /** its rail row's second line and its header's */
+  line: "Quick questions and anything about no project",
+  /** how the CLI says it, the chief knowing it as the main chat */
+  cli: "General (the main chat)",
+} as const;
 
 /**
  * A thread's state as shown: closed once closed; needs you while one of its decisions waits for an answer (open and

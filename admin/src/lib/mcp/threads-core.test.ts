@@ -25,10 +25,10 @@ import {
 // The thread tools' pure parts: references, the awaiting rule, titles, projects, a message for a screen, call keys.
 
 describe("which thread a reference names", () => {
-  it("T-12, t12, T 12, #12, 12, the number 12, 'fil 12'; main and 'chat principal'", () => {
+  it("T-12, t12, T 12, #12, 12, the number 12, 'fil 12'; main, General and 'chat principal'", () => {
     for (const v of ["T-12", "t12", "T 12", "t-12", "#12", "12", " 12 ", "fil 12", "Thread T-12", "le fil 12"]) assert.deepEqual(parseThreadArg(v), { kind: "thread", id: 12 }, v);
     assert.deepEqual(parseThreadArg(12), { kind: "thread", id: 12 });
-    for (const v of ["main", "Main", "main chat", "chat principal", "Le chat principal", "principal"]) assert.deepEqual(parseThreadArg(v), { kind: "main" }, v);
+    for (const v of ["main", "Main", "main chat", "chat principal", "Le chat principal", "principal", "General", "général", "le fil Général", "fil general", "the General thread", "thread general"]) assert.deepEqual(parseThreadArg(v), { kind: "main" }, v);
   });
   it("anything else is no thread", () => {
     for (const v of ["", "T-", "T-0", "0", "-3", "12a", "T-12; drop", "M-12", "D-12", 0, -1, 1.5, null, undefined, {}, "1234567890"]) assert.equal(parseThreadArg(v), null, String(v));

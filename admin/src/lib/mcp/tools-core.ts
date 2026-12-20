@@ -241,7 +241,7 @@ export type WriteOutput = ToolOutput & { auditSpoken?: string };
 export function replyOutput(r: { ref: string | null; message: { id: number; at: Date }; repeated: boolean; reopened: boolean; text: string; chief: ChiefState; link: string | null; shownOnPage?: boolean; via?: MessageVia }): WriteOutput {
   const via = r.via ?? "claude_connector";
   const said = replySpoken({ ref: r.ref, text: r.text, reopened: r.reopened, chief: r.chief });
-  const plain = `C'est posté${r.ref ? ` dans le fil ${r.ref}` : " dans le chat principal"}.`;
+  const plain = `C'est posté${r.ref ? ` dans le fil ${r.ref}` : " dans le fil Général"}.`;
   return {
     spoken: checked(said.spoken, plain),
     auditSpoken: checked(said.audit, plain),
@@ -316,7 +316,7 @@ export function showOutput(s: {
   /** a thread of a closed project: shown on the page, its title never said */
   closedProject?: boolean;
 }): WriteOutput {
-  const spoken = checked(showSpoken({ ref: s.ref, title: s.closedProject ? null : s.title, pageOpen: s.pageOpen }), s.ref ? `Le fil ${s.ref} est affiché.` : "Le chat principal est affiché.");
+  const spoken = checked(showSpoken({ ref: s.ref, title: s.closedProject ? null : s.title, pageOpen: s.pageOpen }), s.ref ? `Le fil ${s.ref} est affiché.` : "Le fil Général est affiché.");
   return {
     spoken,
     auditSpoken: spoken,

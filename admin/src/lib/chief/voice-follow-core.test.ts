@@ -6,20 +6,21 @@ import { chipWords, focusThread, isBusy, VOICE_FOLLOW, voiceAction, type Busy, t
 // The page's rule for the voice focus (voice-follow-core.ts): switch, offer the chip, wait for the tab, or let it go.
 
 const IDLE: Busy = { typing: false, dictating: false, uploading: false, dialog: false, inCard: false };
-const base: VoiceFacts = { focus: { id: "vf-1", thread: 12, ageMs: 3_000 }, lastActed: null, visible: true, follow: true, busy: IDLE, threadId: null, openedByVoice: false, onDecisions: false };
+const base: VoiceFacts = { focus: { id: "vf-1", thread: 12, ageMs: 3_000 }, lastActed: null, visible: true, follow: true, busy: IDLE, shown: null, elsewhere: false };
 const act = (over: Partial<VoiceFacts>) => voiceAction({ ...base, ...over });
 
 describe("the page following Claude's voice", () => {
-  it("a new focus on a page seen, nothing in hand: switch, from the main chat, another thread or the Decisions tab", () => {
+  it("a new focus on a page seen, nothing in hand: switch, from General, another thread, an empty view or the Decisions tab", () => {
     assert.equal(act({}), "switch");
-    assert.equal(act({ threadId: 4 }), "switch");
-    assert.equal(act({ threadId: 4, onDecisions: true }), "switch");
-    assert.equal(act({ threadId: 12, onDecisions: true }), "switch", "its thread, but behind the Decisions tab");
+    assert.equal(act({ shown: 4 }), "switch");
+    assert.equal(act({ shown: undefined }), "switch");
+    assert.equal(act({ shown: 4, elsewhere: true }), "switch");
+    assert.equal(act({ shown: 12, elsewhere: true }), "switch", "its thread, but behind the Decisions tab or a phone's list");
   });
 
   it("acted on already (this tab, or before a reload): nothing; so a person's own click after it always wins", () => {
     assert.equal(act({ lastActed: "vf-1" }), "none");
-    assert.equal(act({ lastActed: "vf-1", threadId: 3 }), "none");
+    assert.equal(act({ lastActed: "vf-1", shown: 3 }), "none");
     assert.equal(act({ focus: null }), "none");
   });
 
@@ -46,20 +47,21 @@ describe("the page following Claude's voice", () => {
 
   it("Follow Claude's voice off: the chip only", () => {
     assert.equal(act({ follow: false }), "chip");
-    assert.equal(act({ follow: false, threadId: 12 }), "drop", "already on screen: nothing to offer");
+    assert.equal(act({ follow: false, shown: 12 }), "drop", "already on screen: nothing to offer");
   });
 
   it("its thread already on screen: nothing to do", () => {
-    assert.equal(act({ threadId: 12 }), "drop");
+    assert.equal(act({ shown: 12 }), "drop");
   });
 
-  it("the main chat: closes only a thread a voice focus opened, never one the person opened", () => {
+  it("General (main) as a thread: opened in the view over any thread, nothing when it shows already", () => {
     const main = { id: "vf-2", thread: null, ageMs: 1_000 };
-    assert.equal(act({ focus: main, threadId: 12, openedByVoice: true }), "switch");
-    assert.equal(act({ focus: main, threadId: 12, openedByVoice: false }), "drop");
-    assert.equal(act({ focus: main, threadId: null }), "drop", "shown already");
-    assert.equal(act({ focus: main, threadId: null, onDecisions: true }), "switch", "back to the chat");
-    assert.equal(act({ focus: main, threadId: 12, openedByVoice: true, busy: { ...IDLE, typing: true } }), "chip");
+    assert.equal(act({ focus: main, shown: 12 }), "switch", "it is no longer beside the thread: it takes the view");
+    assert.equal(act({ focus: main, shown: undefined }), "switch");
+    assert.equal(act({ focus: main, shown: null }), "drop", "shown already");
+    assert.equal(act({ focus: main, shown: null, elsewhere: true }), "switch", "back to the chat");
+    assert.equal(act({ focus: main, shown: 12, busy: { ...IDLE, typing: true } }), "chip");
+    assert.equal(act({ focus: main, shown: 12, follow: false }), "chip");
   });
 
   it("reads the focus's thread and says the chip", () => {
@@ -67,6 +69,6 @@ describe("the page following Claude's voice", () => {
     assert.equal(focusThread("main"), null);
     for (const bad of ["T-0", "12", "t-12", "T-12x", "", null, undefined, "T-1234567890"]) assert.equal(focusThread(bad), undefined, String(bad));
     assert.equal(chipWords(12), "Claude is on T-12");
-    assert.equal(chipWords(null), "Claude is on the main chat");
+    assert.equal(chipWords(null), "Claude is on General");
   });
 });

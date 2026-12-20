@@ -6,7 +6,7 @@
 // decisions' events (asked, asked again, questions, put off, answered, outcomes, withdrawn). See AGENTS.md "Chief of
 // Staff page, step 2" for what it can't show.
 
-import { elapsed, EVENT_LINE, STATE_WORDS, THREAD_STATES, WORKER_STATES, type ThreadState, type WorkerState } from "./chat-core";
+import { elapsed, EVENT_LINE, GENERAL, STATE_WORDS, THREAD_STATES, WORKER_STATES, type ThreadState, type WorkerState } from "./chat-core";
 import { plainLine } from "./light-text";
 
 // ─── The thread's own lines, read back ──────────────────────────────────────
@@ -92,7 +92,7 @@ export type TimelineInput = {
     closedHow: "auto" | "admin" | "chief" | null;
     closedBy: string | null;
   };
-  /** the main-chat message it was made from */
+  /** the message of General (the main chat) it was made from */
   from: { id: number; by: string | null; author: string; text: string } | null;
   /** its own lines, any order */
   lines: readonly { id: number; at: string; body: string }[];
@@ -141,7 +141,7 @@ export function buildTimeline(input: TimelineInput): TimelineItem[] {
     at: th.createdAt,
     kind: "opened",
     tone: "idle",
-    text: f ? `${by} from M-${f.id} in the main chat` : by,
+    text: f ? `${by} from M-${f.id} in ${GENERAL.name}` : by,
     detail: f && quote ? `${f.by ? name(f.by) : f.author === "chief" ? "the chief" : "someone"}: ${quote}` : null,
   });
 

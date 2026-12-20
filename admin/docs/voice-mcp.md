@@ -80,7 +80,8 @@ haven't written in it after.
 
 **Your page following Claude:** it never moves while you are typing, dictating, sending a file, answering a
 decision's card or in a dialog: a small "Claude is on T-12 · Show" chip appears at the top of the chat instead (30
-seconds). A thread you opened yourself stays open when Claude reads the main chat. To stop the page from moving at all,
+seconds). The main chat is the page's **General**, shown in place of the thread as any thread is: when Claude reads
+it, the page opens General (or offers the chip). To stop the page from moving at all,
 turn off **follow voice** in the chat bar's foot (beside the dictation language; this browser remembers it): then you
 only get the chip. The focus is kept in the admin's memory: a restart or a deploy forgets it.
 

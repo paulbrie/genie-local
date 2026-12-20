@@ -55,19 +55,21 @@ const readFollow = () => {
 };
 
 export type VoiceFollow = {
-  /** the note for the open thread's header (null: none now) */
+  /** the note for the view's header, a thread's or General's (null: none now) */
   headNote: ReactNode;
-  /** the chip, or the main chat's note, in a row of its own under the page header (null: none) */
+  /** the chip, in a row of its own under the page header (null: none) */
   layer: ReactNode;
   /** "Follow Claude's voice", for the chat bar: only on the connector's owner's page */
   toggle: ReactNode;
 };
 
 /**
- * The page's side: what a new voice focus does. `open` is the page's own "open this thread" (null: the main chat), the
- * one a click on a rail row calls (the Chat tab, on a phone the thread; the address and `seen` follow from it).
+ * The page's side: what a new voice focus does. `open` is the page's own "open this thread" (null: General, the main
+ * chat), the one a click on a rail row calls (the Chat tab, on a phone the view; the address and `seen` follow from it).
+ * `shown` is what the view shows (a thread, null for General, undefined for nothing yet); `elsewhere`, that the view
+ * isn't on screen (the Decisions tab, a phone's list).
  */
-export function useVoiceFollow({ chat, threadId, onDecisions, open }: { chat: Ready | null; threadId: number | null; onDecisions: boolean; open: (thread: number | null) => void }): VoiceFollow {
+export function useVoiceFollow({ chat, shown, elsewhere, open }: { chat: Ready | null; shown: number | null | undefined; elsewhere: boolean; open: (thread: number | null) => void }): VoiceFollow {
   const focus = chat?.voiceFocus ?? null;
   const owner = !!chat && "voiceFocus" in chat;
   const [follow, setFollow] = useState(() => (typeof window === "undefined" ? true : readFollow()));
@@ -75,7 +77,6 @@ export function useVoiceFollow({ chat, threadId, onDecisions, open }: { chat: Re
   const [chip, setChip] = useState<{ thread: number | null; id: string } | null>(null);
   const [note, setNote] = useState<{ thread: number | null; id: string } | null>(null);
   const acted = useRef<string | null | undefined>(undefined);
-  const voiceOpened = useRef<number | null>(null);
   const lastFieldAt = useRef(0);
   const receivedAt = useRef(0);
 
@@ -104,11 +105,6 @@ export function useVoiceFollow({ chat, threadId, onDecisions, open }: { chat: Re
     receivedAt.current = Date.now();
   }, [serverNow]);
 
-  // the person opened another thread (or the main chat) themselves: it is theirs, a main-chat focus won't close it
-  useEffect(() => {
-    if (threadId !== voiceOpened.current) voiceOpened.current = null;
-  }, [threadId]);
-
   const markActed = useCallback((id: string) => {
     acted.current = id;
     try {
@@ -120,7 +116,6 @@ export function useVoiceFollow({ chat, threadId, onDecisions, open }: { chat: Re
 
   const show = useCallback(
     (thread: number | null, id: string) => {
-      voiceOpened.current = thread;
       setChip(null);
       setNote({ thread, id });
       open(thread);
@@ -147,15 +142,14 @@ export function useVoiceFollow({ chat, threadId, onDecisions, open }: { chat: Re
       visible,
       follow,
       busy: busyNow(lastFieldAt.current),
-      threadId,
-      openedByVoice: threadId !== null && voiceOpened.current === threadId,
-      onDecisions,
+      shown,
+      elsewhere,
     });
     if (what === "none" || what === "wait") return;
     markActed(focus.id);
     if (what === "switch") show(thread, focus.id);
     else if (what === "chip") setChip({ thread, id: focus.id });
-  }, [focus, serverNow, visible, follow, threadId, onDecisions, markActed, show]);
+  }, [focus, serverNow, visible, follow, shown, elsewhere, markActed, show]);
 
   // the chip goes after 30 s, or once its thread is on screen anyway (the person opened it)
   useEffect(() => {
@@ -163,7 +157,7 @@ export function useVoiceFollow({ chat, threadId, onDecisions, open }: { chat: Re
     const t = setTimeout(() => setChip(null), VOICE_FOLLOW.chipMs);
     return () => clearTimeout(t);
   }, [chip]);
-  const offered = chip && (onDecisions || chip.thread !== threadId) ? chip : null;
+  const offered = chip && (elsewhere || chip.thread !== shown) ? chip : null;
   // (a note whose thread never came on screen doesn't wait for ever)
   useEffect(() => {
     if (!note) return;
@@ -181,23 +175,18 @@ export function useVoiceFollow({ chat, threadId, onDecisions, open }: { chat: Re
     }
   }, []);
 
-  const headNote = note && note.thread !== null && note.thread === threadId ? <VoiceNote key={note.id} onDone={noteDone} /> : null;
-  const layer =
-    offered || (note && note.thread === null) ? (
-      <div className="chf-vf-layer">
-        {offered ? (
-          <VoiceChip thread={offered.thread} onShow={() => show(offered.thread, offered.id)} onDismiss={() => setChip(null)} />
-        ) : (
-          <VoiceNote key={note!.id} onDone={noteDone} main />
-        )}
-      </div>
-    ) : null;
+  const headNote = note && note.thread === shown ? <VoiceNote key={note.id} onDone={noteDone} /> : null;
+  const layer = offered ? (
+    <div className="chf-vf-layer">
+      <VoiceChip thread={offered.thread} onShow={() => show(offered.thread, offered.id)} onDismiss={() => setChip(null)} />
+    </div>
+  ) : null;
   const toggle = owner ? <FollowVoiceToggle on={follow} onChange={setFollowing} /> : null;
   return { headNote, layer, toggle };
 }
 
 /** "Shown by Claude · voice": quiet, for 4 s, then gone; said politely to a screen reader (its text comes after its region). */
-function VoiceNote({ onDone, main = false }: { onDone: () => void; main?: boolean }) {
+function VoiceNote({ onDone }: { onDone: () => void }) {
   const [on, setOn] = useState(false);
   useEffect(() => {
     const a = setTimeout(() => setOn(true), 50);
@@ -207,14 +196,13 @@ function VoiceNote({ onDone, main = false }: { onDone: () => void; main?: boolea
       clearTimeout(b);
     };
   }, [onDone]);
-  const words = main ? "Main chat shown by Claude · voice" : "Shown by Claude · voice";
   return (
-    <span className="chf-vf-anchor" data-main={main ? "" : undefined}>
+    <span className="chf-vf-anchor">
       <span className="chf-vf-live" role="status" aria-live="polite">
         {on && (
           <Tooltip>
             <TooltipTrigger render={<span className="chf-vf-note" data-testid="voice-note" />}>
-              <AudioLines aria-hidden /> {words}
+              <AudioLines aria-hidden /> Shown by Claude · voice
             </TooltipTrigger>
             <TooltipContent side="bottom">Claude opened this through the connector, while you talk to it (Follow Claude&apos;s voice, in the chat bar).</TooltipContent>
           </Tooltip>

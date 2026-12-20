@@ -1356,9 +1356,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
 - **Threads** (`T-n`): a piece of work that takes a while, with its own messages, "where it stands" (the chief's
   summary, kept current), its decisions (`decide open --thread T-n`, or `chief_decisions.thread_id`), its staff and its
   outcomes. The chief opens them (`thread open --title … [--project …] [--ticket …] [--summary …] [--from M-n]`;
-  `--from` answers that message with a pointer card in the main chat), and so does anyone on the page (New thread, or
-  "Split into a thread" on a main-chat message: the message stays where it was, the thread quotes it and the main chat
-  gets a pointer card); a user's thread reaches the chief through the same line. The CLI: `thread post T-n "…"`,
+  `--from` answers that message with a pointer card in the main chat), and so does anyone on the page (New request at
+  the rail's top, below, or "Split into a thread" on a main-chat message: the message stays where it was, the thread
+  quotes it and the main chat gets a pointer card); a user's thread reaches the chief through the same line. The page
+  calls the main chat **General** (D-73, below); the CLI keeps `main` and its words say "General (the main chat)". The CLI: `thread post T-n "…"`,
   `thread summary T-n "…"`, `thread state T-n working|needs_you|done`, `thread staff T-n --name … --state
   running|waiting|finished|failed [--note …] [--agent <the id its Agent tool gave>] [--model <name>]` (`thread worker`
   is the same, kept as an alias; `--model`, migration 0054, is what a staffer that is no sub-agent of the chief's runs
@@ -1373,8 +1374,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   text otherwise, and so do pointer cards. `projectTag` (pure, in `chat-core.ts`) gives the display name of a known
   project (its folder name when it has none), else the stored text neutralised (controls, hidden and bidi characters
   dropped, 60 characters); the page is React text throughout. The server's projects (not archived) ride in the chat's
-  read (`projects`, `chat-store.projectChoices`: none where the table isn't there) for the names and for New thread's
-  optional project select; `POST /api/chief/threads` takes `project` (a folder name). The rail's search matches the
+  read (`projects`, `chat-store.projectChoices`: none where the table isn't there) for the names and for New request's
+  project select; `POST /api/chief/threads` takes `project` (a folder name). The rail's search matches the
   project's folder name and display name, on the page and on the server (`searchThreads`); the row's line no longer
   repeats the project (a ticket still shows as `#n` when there is no summary).
   States: working, needs you (the chief said so, or a decision of it waits: one put off doesn't count), done, closed. A
@@ -1386,13 +1387,13 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   ticket, mail, peer kept for later sources) and `from_message_id` say where it came from.
 - **The page** (`chief-page.tsx`, the chat in `chat-view.tsx` / `chat-parts.tsx`, the rest in `chief-extras.tsx` and
   `decisions-view.tsx`, the look in `chief-chat.css`; all `chf-` classes): tabs Chat and Decisions (on a phone, under
-  1280 px: Decide, Chat, Threads), the tab, the thread and the card in the address (`?tab=decide&thread=4&d=12`,
-  replaceState). Chat: the rail (search over titles, closed ones too; New thread; the main chat; the starred projects as
-  a filter, below; the threads grouped needs you / working / done with a dot for what changed since this person looked,
-  `chief_thread_seen`, a thread never looked at only for a change in the last day; at its foot the starred projects'
-  tickets), the main chat (50 a page, older on demand, the scroll kept; pointer cards, live, below; "Needs you · N"
-  pinned at its foot: Yes/No on the simple decisions, "On its card" for one-by-one kinds) and the thread open beside it
-  (where it stands, "closes by itself at …", its decision cards answerable in place by admins, read-only for members,
+  1024 px: Decide, Chat, Threads), the tab, the thread and the card in the address (`?tab=decide&thread=4&d=12`,
+  replaceState). Chat: the rail (New request at its top, below; search over titles, closed ones too; General pinned;
+  the starred projects as a filter, below; the threads grouped needs you / working / done with a dot for what changed
+  since this person looked, `chief_thread_seen`, a thread never looked at only for a change in the last day; at its
+  foot the starred projects' tickets) and the view beside it ("The chat's columns", below): General, the main chat (50
+  a page, older on demand, the scroll kept; pointer cards, live, below; "Needs you · N" pinned at its foot: Yes/No on
+  the simple decisions, "On its card" for one-by-one kinds), or the thread open in its place (where it stands, "closes by itself at …", its decision cards answerable in place by admins, read-only for members,
   Full card; "Staff at work · N" with how long and "no word for N min" after 20 min quiet; its timeline, below, in place
   of the ended staff, the outcomes and "what it came from"; its messages). Every message shows its author's name, and
   "member" on a member's. People's and the chief's text are both drawn with `light-text.ts` (never HTML; a `<script>` is
@@ -1404,13 +1405,14 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   section stays shown. States said on the page: first use, nothing waiting, no chief, a prompt on its screen ("waiting
   on a prompt", answers and messages kept), no Claude there, a staffer running long. Polling while the tab is visible:
   `/api/chief` and `/api/chief/chat` every 5 s, the team every 15 s, the tickets every 30 s.
-- **The chat bar**, at the foot of every view of the page: "to: Main chat / T-n …" (the thread open, or switched), Enter
-  sends, Shift+Enter a new line; beside it the chief's state and the just-sent message's (sent, the chief told,
-  waiting for the chief, read, answered); while the chat isn't on screen (Decisions, Threads on a phone), a strip with
-  the last exchange of where it writes and "Open the main chat". Files pasted, picked or dropped there are
+- **The chat bar**, at the foot of every view of the page: it writes to what is open, General or the thread (its
+  placeholder says which; no "to:" select since D-73), Enter sends, Shift+Enter a new line; beside it the chief's state
+  and the just-sent message's (sent, the chief told, waiting for the chief, read, answered); while the chat isn't on
+  screen (Decisions, Threads on a phone), a strip with the last exchange of where it writes and "Open General" (or
+  "Open T-n"). Files pasted, picked or dropped there are
   attachments (step 3, below): pictures and videos shown, any other file a chip to download. Messages from before it carry a pasted picture's path as `[screenshot: <path>]`
   under `/tmp/admin-terminal-pastes/`, still shown as a thumbnail (`GET /api/terminals/pastes/[file]`) while the file
-  is there. In the bar, in this order: "to:", the paperclip, the box, the microphone (dictation, below), Send.
+  is there. In the bar, in this order: the paperclip, the box, the microphone (dictation, below), Send.
 - **Dictation in the chat bar** (the owner: "in the main chat add support for dictating"; `chat-dictation.tsx`): a
   microphone button (`aria-pressed`) beside Send in every view's bar, and **Ctrl+Shift+Space** (⌃⇧Space on a Mac)
   anywhere on the page but a terminal or a dialog (the pictures' lightbox too); again, or Esc, stops it. The browser's Web Speech API, the same as
@@ -1532,7 +1534,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   so it follows the rail's width from 220 to 520 px and the phone's Threads tab).
 - **A thread's timeline** ("What happened · N", `Timeline` in `chat-view.tsx`; built by the server, `buildTimeline` in
   `timeline-core.ts`, pure and tested): one list, oldest first, made only of what is already recorded. Opened (by the
-  chief, a person, a ticket, a mail, a peer; "from M-n in the main chat" with who and the first 300 characters it said);
+  chief, a person, a ticket, a mail, a peer; "from M-n in General" with who and the first 300 characters it said);
   each staffer started, waiting, running again, started again, finished or failed "after N min" (from its last start),
   its note under it; each decision asked (its title), asked again, asked about (the question under it), put off (until
   when), answered (the option and who, the comment under it, and its decision card's "being passed on" / "the chief has
@@ -1582,7 +1584,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   digit is asked of the server too). Pointer cards show the number between the pill and the title (`.chf-pc-id`,
   `aria-hidden`: their name already says "Open thread T-n").
 - **Starred projects in the rail, and a project filter** (`ProjectFilter` in `chat-view.tsx`; `starredActivity`,
-  `liveOn`, `starredWords` in `tickets-core.ts`, tested; `starredLive` in `tickets.ts`): under the main chat, the
+  `liveOn`, `starredWords` in `tickets-core.ts`, tested; `starredLive` in `tickets.ts`): under General, the
   viewer's own starred projects (`project_stars`, not archived), by name, each a chip with its open threads' count and a
   dot when something is live on it: red when a thread on it needs you, amber when one is working or one of its tickets
   is in progress with a live claim (`claimOf` = live: a lease running, or its holder's terminal open; the terminals
@@ -1592,8 +1594,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   and the tickets block to that project (`aria-pressed`; again, or "All projects", resets); the search works within it,
   and the empty groups say so. The filter is in the address, `?project=<slug>` beside `tab` and `thread` (replaceState,
   checked with `PROJECT_RE`), so a reload keeps it; one that isn't starred shows as a pressed chip of its own, "not
-  starred", until reset. **The main chat is never filtered**: every message stays, and its pointer cards for other
-  projects too; the thread open stays open. Threads without a project show only under All projects. Nothing starred: no
+  starred", until reset. A new request sent while one is picked opens its thread on that project (D-73). **General
+  is never filtered**: every message stays, and its pointer cards for other projects too; the thread open stays open. Threads without a project show only under All projects. Nothing starred: no
   list (the tickets block says how to star one). The chat's read carries `starred` (additive; an older page ignores it,
   an older server's answer draws no list). On a phone (Threads tab) the chips are 36 px drawn and 46 px to the finger,
   rows 12 px apart. The look is `.chf-pf-*` in `chief-chat.css`.
@@ -1610,7 +1612,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   person (so two tabs don't both ring) and a per-person setting.
 - API: `GET /api/chief/chat?thread=<n>` (threads, the main chat's latest, the thread open), `POST /api/chief/chat
   {thread, body, clientKey}`, `GET /api/chief/chat/messages?thread=<n>|main&before=<id>`, `POST /api/chief/chat/seen
-  {thread}`, `GET /api/chief/threads?q=`, `POST /api/chief/threads {title, body?, fromMessage?, note?}`, `PATCH
+  {thread}`, `GET /api/chief/threads?q=`, `POST /api/chief/threads {title?, body?, fromMessage?, note?,
+  project?, attachments?, clientKey?}` (the title made of the body when left out, `requestTitle`; a split's
+  `fromMessage` still needs one; attachments, 10 at most, with a body only, claimed by the first message; a repeated
+  `clientKey` is the thread opened the first time, 200 `repeated`, else 201), `PATCH
   /api/chief/threads/[id] {action: close|reopen}`, `GET /api/chief/team`, `GET /api/chief/tickets`; anyone signed in
   except where said (`chat-api.ts`, injected deps, tested). `GET /api/chief/chat` also says `starred` (the rail's
   filter), each pointer card's live fields, and the thread open's `timeline`, and, to the Claude connector's owner's
@@ -1739,36 +1744,65 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   by its name and the wisp, not a colour; a name and time above each, once per run of one author's messages within 5
   minutes (`followsPrevious`, `GROUP_MS`); 70% of the stream wide at most, 85% under 768 px; pointer cards and the
   page's own lines centred, not bubbles; attachments on their message's side. Tokens only, light and dark.
-- **Resizing the panes** (the owner: "I'd also like to be able to extend/resize the left bar of the chat"):
+- **Resizing the rail** (the owner: "I'd also like to be able to extend/resize the left bar of the chat"):
   `pane-resize.tsx`. On a desktop the rail has a handle on its right edge (an 8 px band, a line on hover and focus,
   `role="separator"`, `aria-orientation="vertical"`, `aria-valuenow/min/max`; arrows 16 px, Home and End to the
-  bounds; a double click back to 264 px): 220 to 520 px, and never so wide that the main chat keeps under 360 px. The
-  main chat beside a thread (from xl, the side column, below) has the same on its left edge (320 to 960 px, 400 by
-  default, the thread keeping 360). The width is a CSS variable on the chat's grid (`--chf-rail-w`, `--chf-side-w`) set
-  as the pointer moves (pointer capture; the page marked `data-pane-resizing` meanwhile: no text selected, no iframe or
-  terminal taking the pointer), so nothing re-renders; kept per person in this browser (`admin.chief.rail.<name>`,
-  `admin.chief.side.<name>`) and put back in a layout effect, before the first paint of the chat (the chat is drawn
-  in the browser once its data came, so there is no flash). The handle finds its grid from its own element (a
-  parent's ref isn't attached yet when a child's first layout effect runs). Not on a phone. The rail's maximum counts
-  the main chat at the right.
-- **The chat's columns** (the owner, 2026-12-19: "Thread in the middle"; `layout-core.ts` pure and tested,
-  `scroll-keep.ts`): from 1280 px, with a thread open, rail | the open thread, taking the width | the main chat as a
-  side column (400 px, its handle above); with no thread open, rail | main chat. There is one layout: a two-button
-  switch with today's "Main chat in the middle" (and `?layout=`, `admin.chief.layout.<name>`) was tried the same day
-  and dropped, an old address's `?layout=` and a stored choice being ignored. Below 1280 px: the thread in the main
-  chat's place from 1024, the tabs on a phone. The selected rail row reads as joined to the column beside the rail:
-  the rail's right border is a line drawn under its rows (`::after`), the current row has the page's background and a
-  2 px primary bar at its left and covers that line, and a scrollbar that takes room (a mouse's) sits at the rail's
-  left (`direction: rtl` on the scrolling list only). **The panes are in the page in the order on screen, not moved by
-  CSS `order`**, so Tab and a screen reader go as the eye (rail, thread, main chat, then the chat bar; landmarks
-  "Threads", "Thread T-n", "Main chat"): opening or leaving a thread only adds or removes the thread's pane, so the
-  main chat is never remade (its stream, nothing reloaded); each scrolling pane notes its place as it scrolls and puts
-  it back after a change of size (`useScrollKeeper`: at the end stays at the end, else the first message or section in
-  sight stays where it was; a scroll the browser makes itself during the change isn't noted). **The chat bar** is
-  outside the columns, at the page's foot under all three: its draft, dictation and an upload under way carry through
-  a thread opened or left. It writes to the thread open, else to the main chat ("to:" says which). From 1280 to about
-  1500 px the thread takes priority: the main chat starts at 400 px and gives way down to 320, the thread keeping at
-  least 360 (a 1300 px window with the sidebar folded: rail 264, thread 580, main chat 400).
+  bounds; a double click back to 264 px): 220 to 520 px, and never so wide that the view beside it (General or the
+  thread) keeps under 360 px (`MAIN_MIN`). The width is a CSS variable on the chat's grid (`--chf-rail-w`) set as the
+  pointer moves (pointer capture; the page marked `data-pane-resizing` meanwhile: no text selected, no iframe or
+  terminal taking the pointer), so nothing re-renders; kept per person in this browser (`admin.chief.rail.<name>`)
+  and put back in a layout effect, before the first paint of the chat (the chat is drawn in the browser once its data
+  came, so there is no flash). The handle finds its grid from its own element (a parent's ref isn't attached yet when a
+  child's first layout effect runs). Not on a phone. (The main chat's side column and its handle, `--chf-side-w`,
+  `admin.chief.side.<name>`, went with D-73, below; a width stored for it is ignored.)
+- **The chat's columns: General as a thread** (the owner, 2026-12-20, D-73, option (c) "General thread + request
+  box": "it is confusing to have the main chat open to the right; … In this way it is clear what the chat is connected
+  to, and we don't need the extra 'to' select"; `layout-core.ts` pure and tested, `scroll-keep.ts`). From 1024 px:
+  rail | the view, one column that is either **General** (the main chat, named so on the page; no stored data changed,
+  `thread_id` null as before) or the thread open; never the main chat beside a thread (the 2026-12-19 "Thread in the
+  middle" side column is gone). The view takes the width, its text at a reading measure of 48rem centred in it (the
+  padding grows, the borders and the scroll keep the whole width); no empty third column. `columnsOf()` is the model
+  (`rail`, `view`, and `project` once the project's panel, step 2 of D-73, is the third column). With nothing picked
+  (no `?thread=`), General shows (`NOTHING_PICKED` in layout-core.ts, the one constant to change: `"empty"` gives a
+  quiet "open General or a thread" view instead, the composer then disabled, and the address says `?thread=general`
+  when General is picked). General is pinned first in the rail (a pin where a thread's pill is, its line "Quick
+  questions and anything about no project", `GENERAL` in chat-core.ts) and opens as a thread does, with a thread's
+  header ("General", its line, who reads it, the voice note) and none of a thread's own parts (the state pill, T-n,
+  project, ticket, who opened it, Close / Reopen, where it stands, "closes by itself", staff, the timeline, the
+  in-thread decision cards): it is never closed and belongs to no project. It keeps its own: "Split into a thread" on
+  its messages, the chief's pointer cards ("Chief of Staff opened a thread", `thread open --from M-n`), "Needs you · N"
+  at its foot. The selected rail row reads as joined to the view: the rail's right border is a line drawn under its
+  rows (`::after`), the current row has the page's background and a 2 px primary bar at its left and covers that line,
+  and a scrollbar that takes room (a mouse's) sits at the rail's left (`direction: rtl` on the scrolling list only).
+  **The panes are in the page in the order on screen, not moved by CSS `order`**, so Tab and a screen reader go as the
+  eye (rail, the view, then the chat bar; landmarks "Threads", "General, the main chat" or "Thread T-n"): General's
+  pane stays in the page, hidden, while a thread is open, so it is never remade (its stream, its scroll place, nothing
+  reloaded; drawn hidden at first, behind a phone's list, it opens at its end the first time it shows); a thread opened
+  adds its pane, left removes it (it opens at its end, as before). Each scrolling pane notes
+  its place as it scrolls and puts it back after a change of size (`useScrollKeeper`: at the end stays at the end, else
+  the first message or section in sight stays where it was; a scroll the browser makes itself during the change isn't
+  noted). Below 1024 px (a phone): the tabs, Threads the list (the New request box, the search, General, the filter,
+  the threads) and Chat the view, its "← Threads" going back to the list (hidden from 1024, the rail being beside it).
+  **The chat bar** is outside the columns, at the page's foot: it always writes to what is open, General or the thread
+  (`composerTarget` in layout-core.ts: its label and placeholder, "Reply in T-4…", "Message the chief in General…"),
+  never elsewhere; **there is no "to:" select** (removed with D-73, with its code and tests). Each view keeps its own
+  draft, text and attachments (`composerTarget(…).key`, `general` or `t<n>`; `useAttachDraft(focus, scope)`), so
+  switching between General and a thread keeps both and nothing goes where it wasn't written; a message sent goes to
+  where it was written even if the view changed while it was being sent.
+- **New request** (D-73; `RequestBox` in chief-extras.tsx, at the rail's top where "New thread" was: the same act, so
+  the two are one): a box, "New request…", Enter sends, Shift+Enter a new line. Sending ALWAYS
+  opens a new thread with the words as its first message, as a person-opened thread always did (`POST
+  /api/chief/threads {body, project, attachments?, clientKey}`), the chief told by the same line, and opens it. Its
+  title is made of the words (`requestTitle` in chat-core.ts, pure, tested: the first sentence of the first line, its
+  full stop dropped, else the whole text on one line, cut at a word to 120; "A request" when nothing makes one), shown
+  under the box before it goes ("New thread: <title>"); its project is the starred-project filter picked in the rail,
+  else none, and a select beside the title changes it for this request. Files pasted, picked or dropped in the box and
+  dictation (its own microphone; Ctrl+Shift+Space dictates where the focus is, the box or the chat bar, one at a time)
+  work in it as in the chat bar; files go with the first message and need words with them. A retried send with the
+  same `clientKey` is the thread already opened (200 `repeated`, nothing told twice). Quick questions go in General
+  (General's row says what it is for; the box's description says so to a screen reader). Nothing in the rail moves when
+  the focus comes to the box or leaves it (the title's line shows once there are words): a box folded on blur moved
+  the rows under the click that blurred it.
 - Data: migration 0048 (additive): `chief_attachments` (public id, message (set null when it goes), position, origin
   chief or user, who sent it and whether an admin, label, kind, type, extension, size, SHA-256, width, height,
   duration, state uploading/ready/removed and why, the parts received); not declared in schema.ts. A build live before
@@ -1975,7 +2009,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `details.openThreads` (each open thread, those waiting for the owner first: `id` "T-12", `shortTitle` 40 characters
   cut at a word, `state`, `project`, `awaitingOwner`) and `awaitingRule`; when some wait, its second sentence names up
   to three by number and short title in place of the counts (which stay in `details`). `read_thread {thread, limit?}`
-  (read-only; `thread` T-12, 12, t12, "fil 12", or main; `parseThreadArg`): the last `limit` messages (10, at most 30)
+  (read-only; `thread` T-12, 12, t12, "fil 12", or main, also "General", "le fil Général", "chat principal";
+  `parseThreadArg`; the main chat is spoken "le fil Général" since D-73, the tools' descriptions and parameters
+  unchanged, so the voice agent's plan at ElevenLabs doesn't move): the last `limit` messages (10, at most 30)
   without the page's own lines, each with `from` chief / owner / person, its name, `member`, `via`, the time, the text
   as the page shows it but plain (`messageText`: no marks, an old pasted picture's path as "[picture]", secrets
   masked, 2,000 characters cut at a sentence's end with "… (N more characters on the page)") and its attachments by
@@ -2042,8 +2078,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   decision's card; or with **"follow voice"** off (the chat bar's foot, beside dictation's line, only on the owner's
   page; `aria-pressed`, the shared tooltip; on by default, kept in this browser, `admin.chief.followVoice`). A hidden
   tab decides when it is seen again (under 60 s), else shows nothing; a page opened within the minute opens it. The
-  keyboard's focus never moves. `main` closes the open thread only when a voice focus opened it, never one the person
-  opened; its thread already on screen: nothing. Each focus acts once, so a person's own click afterwards always wins.
+  keyboard's focus never moves. `main` is General, a thread of the page's like the others since D-73: it opens General
+  in the view as a click on its row would (the old rule, closing the thread beside the main chat only when a voice
+  focus had opened it, went with the side column), and the note hangs from General's header; its thread (or General)
+  already on screen: nothing; the chip says "Claude is on General". Each focus acts once, so a person's own click afterwards always wins.
   What it can't do: a page opened more than a minute after the call shows nothing (though the tool said "dès qu'elle
   est ouverte"), `pageOpen` is "a page read the chat in the last 20 s", not "the person sees it", and the tool can't
   know whether the page switched or offered the chip. Tried 2026-12-19 on a throwaway admin (`next dev`, its own
@@ -2119,7 +2157,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   "by voice / Claude" mark. Not tried: Claude itself, a real chief terminal told by the line, a production build.
   The voice focus: `voice-focus.test.ts` (set, a new id each call, 10 minutes, per owner, the page's last read and
   "open" at 20 s, 500 subjects, who may get it), `voice-follow-core.test.ts` (the page's rule: switch, chip, wait,
-  drop, none; busy, follow off, too old, acted on, the main chat), `api.test.ts` (show_thread through the SDK: spoken
+  drop, none; busy, follow off, too old, acted on, General), `api.test.ts` (show_thread through the SDK: spoken
   both ways, details, not found, the audit; a read-only connection; read_thread, reply_thread and create_task setting
   it, a refused one not; another person and the shared login never), `spoken-core.test.ts` (its sentence over hostile
   titles; no sentence says "chef"), `chat-api.test.ts` (`voiceFocus` to the owner's session only, each read noted).

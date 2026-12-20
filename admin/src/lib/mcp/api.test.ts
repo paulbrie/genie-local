@@ -716,7 +716,7 @@ describe("step 2: the threads", () => {
     assert.match(out.spoken, new RegExp(`^Le fil T-${th.id}, Passerelle vocale : brancher, attend ta décision D-41, à prendre sur la page Chief of Staff\\. Le Chief of Staff a écrit il y a 5 minutes, en 2 phrases ; la première : Le build est vert…$`));
     const main = await tool(s, t.access_token, "read_thread", { thread: "main" });
     assert.equal(main.out.details!.thread, "main");
-    assert.equal(main.out.spoken, "Le chat principal n'a pas encore de message.");
+    assert.equal(main.out.spoken, "Le fil Général n'a pas encore de message.");
     const none = await tool(s, t.access_token, "read_thread", { thread: "T-999" });
     assert.equal(none.isError, true);
     assert.equal(none.out.spoken, "Je ne trouve pas le fil T-999.");
@@ -974,7 +974,7 @@ describe("the voice focus: the owner's page follows (show_thread, the voice focu
     assert.equal(d.focus.expiresAt, new Date(s.store.now + 10 * 60_000).toISOString());
     assert.equal(d.link, `${ORIGIN}/admin/chief?thread=${th.id}`);
     const main = await tool(s, t.access_token, "show_thread", { thread: "main" });
-    assert.equal(main.out.spoken, "Le chat principal est affiché sur la page Chief of Staff.");
+    assert.equal(main.out.spoken, "Le fil Général est affiché sur la page Chief of Staff.");
     assert.equal(s.voice.focusOf(OWNER)!.thread, null);
     // a thread there isn't, or not a thread's name: said so, the focus unchanged
     const none = await tool(s, t.access_token, "show_thread", { thread: "T-999" });

@@ -351,15 +351,31 @@ type ListProps = {
 /**
  * A stream of messages, oldest first, an "Earlier messages" button while there are more. Kept at its end while the
  * end is in sight (or after one's own message); left where it is while reading further up, and where it was when its
- * pane changes width (useScrollKeeper, when it is the pane's scrolling part).
+ * pane changes width (useScrollKeeper, when it is the pane's scrolling part). One drawn hidden (General, kept in the
+ * page behind a phone's list) opens at its end the first time it is shown.
  */
 export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenThread, onSplit, empty, stream, label }: ListProps) {
   const endRef = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const shownStream = useRef<string | null>(null);
   const lastId = useRef<number | null>(null);
+  // whether its end was shown once with a size (a stream drawn hidden, General behind a phone's list, has none)
+  const placed = useRef(false);
   const [older, setOlder] = useState(false);
   const keep = useScrollKeeper(":scope > *");
+
+  // (drawn hidden: its end shown the first time it has a size; the scroll keeper has no place noted for it yet)
+  useEffect(() => {
+    const box = endRef.current?.parentElement;
+    if (!box) return;
+    const ro = new ResizeObserver(() => {
+      if (placed.current || !box.clientHeight) return;
+      placed.current = true;
+      endRef.current?.scrollIntoView({ block: "end" });
+    });
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     const el = endRef.current;
@@ -377,6 +393,7 @@ export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenTh
     const fresh = shownStream.current !== stream;
     const grew = last && last.id !== lastId.current;
     if (fresh || (grew && (atEnd.current || last.mine))) endRef.current?.scrollIntoView({ block: "end" });
+    if (fresh) placed.current = !!endRef.current?.parentElement?.clientHeight;
     shownStream.current = stream;
     lastId.current = last?.id ?? null;
   }, [stream, last]);

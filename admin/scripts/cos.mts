@@ -21,8 +21,9 @@
 // MEMBER: a request that approves nothing), and answer here:
 //
 //   … chat unread [--peek]                  people's messages you haven't read (marked read, unless --peek)
-//   … chat read <M-n…> | --thread <T-n> | main [--last <n>]
+//   … chat read <M-n…> | --thread <T-n> | main [--last <n>]   (main, or general: General, the main chat)
 //   … chat post [--thread <T-n>] [--re <M-n…>] [--attach <path> …] "…"   (or --text "…", - for stdin, --text-file <path>)
+//     (without --thread: in General, as the page names the main chat since the owner's D-73)
 //     --attach (repeated, 10 at most): a file on this server, COPIED now into the attachments' store
 //     (CHIEF_ATTACHMENTS_DIR, else ~/.local/share/spiridush/chief-attachments); its type checked from its bytes: a
 //     picture or a video (PNG, JPEG, GIF, WebP, AVIF; MP4, WebM, MOV) is shown in the message on the page, anything
@@ -92,6 +93,7 @@ import { attachmentsOfMessages, evictable, filesReady, FilesNotReady, keptBytes,
 import { makeRoom } from "../src/lib/chief/attach-sweep";
 import {
   CHAT_LIMITS,
+  GENERAL,
   isThreadState,
   isWorkerState,
   keptText,
@@ -136,6 +138,7 @@ const USAGE = `usage: cos decide open --kind <${DECISION_KINDS.join("|")}> --tit
           | decide withdraw <n> [--why "…"]          (decide open --thread <T-n>: in that thread)
           | chat unread [--peek] | chat read <M-n…> | chat read --thread <T-n> | chat read main [--last <n>]
           | chat post [--thread <T-n>] [--re <M-n…>] [--attach <path> …] "…"   (or --text "…", - for stdin, --text-file <path>)
+              (main, or no --thread: ${GENERAL.cli}, "General" on the page)
           | thread open --title "…" [--project <slug>] [--ticket <n>] [--summary "…"] [--from <M-n>]
           | thread post <T-n> [--attach <path> …] "…" | thread summary <T-n> "…" | thread state <T-n> <${THREAD_STATES.join("|")}>
           | thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
@@ -565,7 +568,7 @@ async function post(db: Db, threadId: number | null, values: Values, rest: strin
     throw e;
   }
   console.log(
-    `Posted ${messageRef(r.message.id)} in ${threadId === null ? "the main chat" : threadRef(threadId)}${files.length ? ` with ${attachmentsLine(files).slice(1)}` : ""}${r.answered.length ? `; it answers ${r.answered.map(messageRef).join(", ")}` : ""}.`,
+    `Posted ${messageRef(r.message.id)} in ${threadId === null ? GENERAL.cli : threadRef(threadId)}${files.length ? ` with ${attachmentsLine(files).slice(1)}` : ""}${r.answered.length ? `; it answers ${r.answered.map(messageRef).join(", ")}` : ""}.`,
   );
   for (const f of files) {
     const what = f.kind === "file" ? `a file, offered on the page as a download only${f.note ? ` (${f.note})` : ""}` : f.mime;
@@ -617,7 +620,7 @@ async function chat(db: Db, command: string | undefined, rest: string[], values:
     const last = values.last ? Number(values.last) : 30;
     if (!Number.isSafeInteger(last) || last <= 0 || last > 200) throw new Usage("--last: 1 to 200");
     if (typeof values.thread === "string") return show(db, await readStream(db, tRef(values.thread), last), cli, !!values.peek, "Nothing in that thread yet.");
-    if (rest[0] === "main") return show(db, await readStream(db, null, last), cli, !!values.peek, "Nothing in the main chat yet.");
+    if (rest[0] === "main" || rest[0]?.toLowerCase() === "general") return show(db, await readStream(db, null, last), cli, !!values.peek, `Nothing in ${GENERAL.cli} yet.`);
     if (!rest.length) throw new Usage("chat read <M-n…> | chat read --thread <T-n> | chat read main");
     const wanted = rest.map((x) => {
       const n = parseRef(x, "M");
@@ -645,10 +648,10 @@ async function thread(db: Db, command: string | undefined, rest: string[], value
     const summary = typeof values.summary === "string" ? keptText(values.summary === "-" ? await stdinText() : values.summary) : null;
     if (summary && summary.length > CHAT_LIMITS.summary) throw new ChiefError(`--summary is ${CHAT_LIMITS.summary} characters at most`);
     const fromMessageId = typeof values.from === "string" ? parseRef(values.from, "M") : null;
-    if (typeof values.from === "string" && !fromMessageId) throw new Usage("--from names a main-chat message: M-12");
+    if (typeof values.from === "string" && !fromMessageId) throw new Usage(`--from names a message of ${GENERAL.cli}: M-12`);
     const r = await openThread(db, { title, origin: "chief", project, ticket, summary, fromMessageId });
     console.log(`Opened ${threadRef(r.thread.id)}: ${r.thread.title}`);
-    if (fromMessageId) console.log(`A card in the main chat points to it, answering ${messageRef(fromMessageId)}.`);
+    if (fromMessageId) console.log(`A card in ${GENERAL.cli} points to it, answering ${messageRef(fromMessageId)}.`);
     console.log(`Keep "where it stands" current (${cli} thread summary ${threadRef(r.thread.id)} "…"), report its staff (thread staff), ask with decide open --thread ${threadRef(r.thread.id)}.`);
     return;
   }

@@ -21,6 +21,7 @@ describe("the stand-in agent", () => {
     assert.deepEqual(fr("Lis-moi le fil 12"), { kind: "tool", tool: "read_thread", params: { thread: "T-12" } });
     assert.deepEqual(fr("read thread T-4"), { kind: "tool", tool: "read_thread", params: { thread: "T-4" } });
     assert.deepEqual(fr("Quoi de neuf dans le chat principal ?"), { kind: "tool", tool: "read_thread", params: { thread: "main" } });
+    assert.deepEqual(fr("Quoi de neuf dans le fil Général ?"), { kind: "tool", tool: "read_thread", params: { thread: "main" } });
     assert.deepEqual(fr("Montre le fil 7"), { kind: "tool", tool: "show_thread", params: { thread: "T-7" } });
     assert.deepEqual(fr("Réponds dans le fil 1 : oui, vas-y, on livre vendredi."), { kind: "tool", tool: "reply_thread", params: { thread: "T-1", text: "oui, vas-y, on livre vendredi." } });
     assert.deepEqual(fr("Dis dans le chat principal : bonjour à tous"), { kind: "tool", tool: "reply_thread", params: { thread: "main", text: "bonjour à tous" } });

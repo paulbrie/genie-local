@@ -215,6 +215,7 @@ export function useLightbox(pictures: AttachmentView[]): { open: (id: string) =>
 // ─── The chat bar's draft ───────────────────────────────────────────────────
 
 type Draft = { key: string; name: string; size: number; kind: "image" | "video" | "file"; preview: string | null; share: number; id: string | null; view: AttachmentView | null; abort: AbortController };
+const EMPTY: Draft[] = [];
 
 // (the browser's claim, for the tray only until the server says what it is from its bytes)
 const kindOf = (f: File): Draft["kind"] => (f.type.startsWith("image/") ? "image" : f.type.startsWith("video/") ? "video" : "file");
@@ -222,12 +223,19 @@ const kindOf = (f: File): Draft["kind"] => (f.type.startsWith("image/") ? "image
 /**
  * The attachments of the message being written: `add` sends files at once (a refusal is said and the file dropped),
  * `ids` are the ready ones for the message, `clear` after it is sent; `tray`, `pick` and `dropProps` for the bar.
+ * `scope` is whose draft they are (the chat bar's: the view it writes to, each with its own files, kept while another
+ * view shows); one upload under way finishes in the scope it was added to.
  */
-export function useAttachDraft(focus?: { current: HTMLElement | null }) {
-  const [items, setItems] = useState<Draft[]>([]);
+export function useAttachDraft(focus?: { current: HTMLElement | null }, scope = "") {
+  const [all, setAll] = useState<Record<string, Draft[]>>({});
+  const items = all[scope] ?? EMPTY;
+  const setItems = (f: (list: Draft[]) => Draft[], s = scope) => setAll((m) => ({ ...m, [s]: f(m[s] ?? []) }));
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const patch = useCallback((key: string, p: Partial<Draft>) => setItems((list) => list.map((d) => (d.key === key ? { ...d, ...p } : d))), []);
+  const patch = useCallback(
+    (key: string, p: Partial<Draft>) => setAll((m) => Object.fromEntries(Object.entries(m).map(([s, list]) => [s, list.map((d) => (d.key === key ? { ...d, ...p } : d))]))),
+    [],
+  );
 
   // (the handlers read what is on screen and do their side effects themselves, never in a state updater, which React
   // may run twice)
@@ -249,14 +257,15 @@ export function useAttachDraft(focus?: { current: HTMLElement | null }) {
         abort: new AbortController(),
       }),
     );
-    setItems((list) => [...list, ...fresh]);
+    const s = scope;
+    setItems((list) => [...list, ...fresh], s);
     fresh.forEach((d, i) => {
       uploadAttachment(chosen[i], { signal: d.abort.signal, onProgress: (share) => patch(d.key, { share }), onStarted: (id) => patch(d.key, { id }) })
         .then((view) => patch(d.key, { view, share: 1 }))
         .catch((e: unknown) => {
           if (d.abort.signal.aborted) return;
           toast.error(`${d.name}: ${e instanceof UploadFailed ? e.message : "the admin can't be reached right now."}`);
-          setItems((l) => l.filter((x) => x.key !== d.key));
+          setItems((l) => l.filter((x) => x.key !== d.key), s);
           if (d.preview) URL.revokeObjectURL(d.preview);
         });
     });
@@ -273,10 +282,10 @@ export function useAttachDraft(focus?: { current: HTMLElement | null }) {
     setItems((list) => list.filter((x) => x.key !== key));
   };
 
-  /** After the message went: its attachments are its own now (nothing dropped). */
-  const clear = () => {
-    for (const d of items) if (d.preview) URL.revokeObjectURL(d.preview);
-    setItems([]);
+  /** After the message went (from `s`, the scope it was sent from): its attachments are its own now (nothing dropped). */
+  const clear = (s = scope) => {
+    for (const d of all[s] ?? []) if (d.preview) URL.revokeObjectURL(d.preview);
+    setItems(() => [], s);
   };
 
   const ready = items.filter((d) => d.view);

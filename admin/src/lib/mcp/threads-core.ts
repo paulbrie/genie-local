@@ -4,20 +4,19 @@
 // again post once. See AGENTS.md "The Claude connector".
 
 import { cleanChatText } from "../chief/light-text";
-import { CHAT_LIMITS, keptText, parseRef, threadTitleRefusal, type ThreadState, type ThreadView } from "../chief/chat-core";
+import { CHAT_LIMITS, cutAtWord, parseRef, threadTitleRefusal, titleFromText, type ThreadState, type ThreadView } from "../chief/chat-core";
 import { SECRET_PATTERNS } from "../repo-file-guard";
 import { sha256Hex } from "./core";
-import { sentencesOf } from "./spoken-core";
 
 // ─── Which thread ───────────────────────────────────────────────────────────
 
 export type ThreadArg = { kind: "main" } | { kind: "thread"; id: number };
 
-const MAIN_WORDS = new Set(["main", "main chat", "principal", "chat principal", "le chat principal", "general", "général"]);
+const MAIN_WORDS = new Set(["main", "main chat", "principal", "chat principal", "le chat principal", "general", "général", "general thread", "the general thread"]);
 
 /**
  * A thread as Claude names it: `T-12`, `t12`, `T 12`, `#12`, `12` (or the number 12), "fil 12", "thread 12"; `main`
- * (or "chat principal") for the main chat. Null: not a thread's name.
+ * (or "General", "le fil Général", "chat principal") for General, the main chat. Null: not a thread's name.
  */
 export function parseThreadArg(v: unknown): ThreadArg | null {
   if (typeof v === "number") return Number.isSafeInteger(v) && v > 0 ? { kind: "thread", id: v } : null;
@@ -25,6 +24,7 @@ export function parseThreadArg(v: unknown): ThreadArg | null {
   const s = v.trim().toLowerCase().replace(/\s+/g, " ");
   if (MAIN_WORDS.has(s)) return { kind: "main" };
   const bare = s.replace(/^(?:le |the )?(?:fil|thread) /, "").replace(/^t\s*-?\s*(?=\d)/, "T-");
+  if (MAIN_WORDS.has(bare)) return { kind: "main" };
   const id = parseRef(bare, "T");
   return id ? { kind: "thread", id } : null;
 }
@@ -65,17 +65,8 @@ export function awaitingOwner(f: AwaitingFacts): boolean {
 
 // ─── Titles ─────────────────────────────────────────────────────────────────
 
-/** One line: hidden and control characters gone, whitespace folded. */
-const oneLine = (s: string) => cleanChatText(s).replace(/\s+/g, " ").trim();
-
-/** At most `max` characters, cut at a word with "…" (a single word too long is cut where it must). */
-export function cutAtWord(s: string, max: number): string {
-  const t = oneLine(s);
-  if (t.length <= max) return t;
-  const head = t.slice(0, max - 1);
-  const space = head.lastIndexOf(" ");
-  return `${(space >= Math.floor(max / 3) ? head.slice(0, space) : head).replace(/[\s,;:.–—-]+$/, "")}…`;
-}
+/** At most `max` characters, cut at a word with "…" (chat-core's, where the page's request box shares it). */
+export { cutAtWord };
 
 /** A thread's short title for get_factory_status and the lists: one line, 40 characters at most, cut at a word. */
 export const SHORT_TITLE = 40;
@@ -84,19 +75,12 @@ export const shortTitle = (title: string) => cutAtWord(title, SHORT_TITLE);
 /**
  * A task's thread title (chat-core's threadTitleRefusal: one line, 3 to 120 characters): the title given when it will
  * do (cut at a word when longer), else the description's first sentence (its first line), else its first 120
- * characters.
+ * characters (chat-core's titleFromText, the page's New request box's rule too).
  */
 export function taskTitle(given: string | null | undefined, description: string): string {
-  const max = CHAT_LIMITS.titleMax;
-  const fit = (s: string) => {
-    const t = cutAtWord(s, max);
-    return threadTitleRefusal(t) ? null : t;
-  };
-  const g = given ? fit(given) : null;
-  if (g) return g;
-  const firstLine = keptText(description).split("\n").find((l) => l.trim()) ?? "";
-  const first = (sentencesOf(oneLine(firstLine))[0] ?? "").replace(/[.…]+$/, "");
-  return fit(first) ?? fit(description) ?? "Tâche dictée";
+  const g = given ? cutAtWord(given, CHAT_LIMITS.titleMax) : null;
+  if (g && !threadTitleRefusal(g)) return g;
+  return titleFromText(description) ?? "Tâche dictée";
 }
 
 // ─── Which project ──────────────────────────────────────────────────────────

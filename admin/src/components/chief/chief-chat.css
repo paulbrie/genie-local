@@ -265,28 +265,26 @@
   @apply -ml-1 flex items-center gap-1 rounded px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:text-muted-foreground;
 }
 
-/* ─── The chat: rail | thread | main chat ──────────────────────────────── */
+/* ─── The chat: rail | view (General or a thread) ──────────────────────── */
 
-/* one pane on a phone (data-pane), the rail and the main chat from lg, a thread in the main chat's place below xl and
-   beside the rail from xl, the main chat then the side column. The rail's and the main chat's widths are variables a
-   drag on their edge sets (pane-resize.tsx): unset, the defaults */
+/* one pane on a phone (data-pane), the rail and the view from lg: General, or a thread in its place (data-view; the
+   project's panel, a third column, is step 2). The rail's width is a variable a drag on its edge sets (pane-resize.tsx):
+   unset, the default */
 .chf-chat {
   @apply flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[var(--chf-rail-w,264px)_minmax(0,1fr)];
 }
 
-.chf-chat[data-thread] {
-  @apply xl:grid-cols-[var(--chf-rail-w,264px)_minmax(360px,1fr)_var(--chf-side-w,minmax(320px,400px))];
-}
-
 .chf-rail,
 .chf-main,
-.chf-thread {
+.chf-thread,
+.chf-empty-view {
   @apply hidden min-h-0 flex-col;
 }
 
 .chf-chat[data-pane="rail"] .chf-rail,
 .chf-chat[data-pane="main"] .chf-main,
-.chf-chat[data-pane="thread"] .chf-thread {
+.chf-chat[data-pane="thread"] .chf-thread,
+.chf-chat[data-pane="empty"] .chf-empty-view {
   @apply flex;
 }
 
@@ -308,19 +306,22 @@
   @apply relative lg:flex;
 }
 
-.chf-chat[data-thread] .chf-main {
-  @apply lg:hidden xl:flex xl:border-l;
+.chf-chat:not([data-view="general"]) .chf-main {
+  @apply lg:hidden;
 }
 
 .chf-thread {
   @apply relative lg:flex;
 }
 
+/* nothing picked (layout-core.ts NOTHING_PICKED "empty"): what to pick, quiet, in the view's middle */
+.chf-empty-view {
+  @apply items-center justify-center gap-2 px-6 py-10 text-center text-sm text-muted-foreground lg:flex lg:flex-1 [&_svg]:size-6 [&_svg]:opacity-60;
+}
+
 /*
- * From xl, with a thread open: the rail, the thread (the flexible width, never under 360 px: the main chat gives way
- * first, 400 to 320 px, and the handles' bounds keep it) and the main chat as the side column (--chf-side-w, its
- * handle on its left edge; 320 to 960 px, 400 until dragged). The panes are in that order in the page. No thread open:
- * the rail and the main chat; below xl a thread takes the main chat's place.
+ * From lg: the rail and the view, General or the thread open, which takes the width (never under 360 px, MAIN_MIN: the
+ * rail's handle keeps it) with its text at a reading measure (below). The panes are in that order in the page.
  */
 /*
  * The rail's row of what the middle shows (the thread open, or the main chat) runs into that column: the rail's edge
@@ -363,8 +364,7 @@
   @apply xl:shadow-[inset_2px_0_0_var(--color-primary),inset_0_0_0_2px_var(--color-ring)];
 }
 
-/* a pane's edge that resizes it: a thin line on hover and focus, an 8 px band to grab, desktops only (the side
-   column's only beside the middle one, from xl) */
+/* a pane's edge that resizes it (the rail's): a thin line on hover and focus, an 8 px band to grab, desktops only */
 .chf-resize {
   @apply absolute inset-y-0 z-10 hidden w-2 cursor-col-resize touch-none outline-none select-none lg:block;
 }
@@ -374,7 +374,7 @@
 }
 
 .chf-resize[data-edge="left"] {
-  @apply -left-1 lg:hidden xl:block;
+  @apply -left-1;
 }
 
 .chf-resize::after {
@@ -471,8 +471,45 @@
   @apply max-w-full hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none;
 }
 
-.chf-new-project {
-  @apply h-8 w-full rounded-md border bg-background px-2 text-sm;
+/* General, pinned first: a pin at its right where a thread's state pill is, its line (what it is for) whole */
+.chf-rail-pin {
+  @apply mt-1 size-3.5 shrink-0 text-muted-foreground;
+}
+
+.chf-rail-general .chf-rail-line {
+  @apply whitespace-normal;
+}
+
+/*
+ * The New request box at the rail's top (chief-extras.tsx RequestBox): the chat bar's box, its tray and buttons, and,
+ * once there are words, under the box what it opens (the title made of them, its project).
+ */
+.chf-req {
+  @apply flex flex-col gap-1.5;
+}
+
+.chf-req[data-dropping] {
+  @apply rounded-md bg-accent outline-2 outline-offset-2 outline-ring outline-dashed;
+}
+
+.chf-req-what {
+  @apply flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-4 text-muted-foreground;
+}
+
+.chf-req-title {
+  @apply min-w-0 flex-1 basis-full truncate [&_b]:font-medium [&_b]:text-foreground;
+}
+
+.chf-req-project {
+  @apply h-6 max-w-full min-w-0 cursor-pointer truncate rounded border bg-background px-1 text-[11px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.chf-req-row {
+  @apply flex items-center gap-1.5;
+}
+
+.chf-req-send {
+  @apply ml-auto h-9 shrink-0;
 }
 
 /*
@@ -548,25 +585,9 @@
   @apply mt-0;
 }
 
-.chf-new {
-  @apply flex flex-col gap-2 border-y bg-background p-3;
-}
-
-.chf-new-row {
-  @apply flex items-center gap-2;
-}
-
 /* the panes' heads */
 .chf-pane-head {
   @apply flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b px-4 py-2.5;
-}
-
-.chf-pane-title {
-  @apply text-sm font-semibold;
-}
-
-.chf-pane-note {
-  @apply text-xs text-muted-foreground;
 }
 
 /* ─── Messages ──────────────────────────────────────────────────────────── */
@@ -1041,8 +1062,9 @@
   @apply flex flex-wrap items-start gap-2 border-b px-4 py-2.5;
 }
 
+/* back to the list, on a phone only: from lg the rail is beside the view */
 .chf-thread-back {
-  @apply -ml-1.5 xl:hidden;
+  @apply -ml-1.5 lg:hidden;
 }
 
 .chf-thread-titles {
@@ -1079,6 +1101,21 @@
 
 .chf-thread-in {
   @apply border-t px-4 pt-3;
+}
+
+/* the view's text at a reading measure: past 48rem of it, the padding grows and keeps it centred (the borders and the
+   scroll still take the view's whole width) */
+@media (width >= 64rem) {
+  .chf-main > .chf-thread-head,
+  .chf-main > .chf-stream,
+  .chf-main > .chf-foot,
+  .chf-thread > .chf-thread-head,
+  .chf-thread > .chf-pane-head,
+  .chf-thread-facts,
+  .chf-thread-in,
+  .chf-thread-scroll .chf-stream {
+    padding-inline: max(1rem, calc((100% - 48rem) / 2));
+  }
 }
 
 .chf-tdec {
@@ -1584,14 +1621,6 @@
 
 .chf-tray-x {
   @apply inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground [&_svg]:size-3.5;
-}
-
-.chf-bar-to {
-  @apply flex h-9 shrink-0 items-center gap-1 rounded-md border bg-muted/40 pl-2 text-xs text-muted-foreground;
-}
-
-.chf-bar-to select {
-  @apply h-full max-w-28 cursor-pointer truncate bg-transparent pr-1 text-xs font-medium text-foreground outline-none sm:max-w-56;
 }
 
 .chf-bar-input {

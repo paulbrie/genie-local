@@ -24,7 +24,7 @@ export const FOLLOW_VOICE_KEY = "admin.chief.followVoice";
 /** This tab's last focus acted on (sessionStorage), so a reload never plays it again. */
 export const VOICE_ACTED_KEY = "admin.chief.voiceActed";
 
-/** A focus's thread: a number, or null for the main chat; undefined when it is neither. */
+/** A focus's thread: a number, or null for General (the main chat, `main`); undefined when it is neither. */
 export function focusThread(v: string | null | undefined): number | null | undefined {
   if (v === "main") return null;
   const m = /^T-(\d{1,9})$/.exec(v ?? "");
@@ -57,11 +57,10 @@ export type VoiceFacts = {
   /** "Follow Claude's voice" (default on) */
   follow: boolean;
   busy: Busy;
-  /** the thread open on the page, and whether a voice focus opened it (not the person) */
-  threadId: number | null;
-  openedByVoice: boolean;
-  /** the Decisions tab is on screen (the Chat or, on a phone, the Threads tab otherwise) */
-  onDecisions: boolean;
+  /** what the page's view shows: a thread's number, null for General (the main chat), undefined for nothing yet */
+  shown: number | null | undefined;
+  /** the view isn't on screen: the Decisions tab, or a phone's Threads list */
+  elsewhere: boolean;
 };
 
 /**
@@ -69,23 +68,20 @@ export type VoiceFacts = {
  * - `switch`: open its thread as a click on its row would (the Chat tab, on a phone the thread), with the note;
  * - `chip`: offer "Claude is on T-12 · Show" instead (the person is busy, or follows not), 30 s;
  * - `wait`: the tab isn't seen: decide when it is, if the focus is still under 60 s old;
- * - `drop`: let it go, showing nothing (too old, already on screen, or the main chat over a thread the person opened);
+ * - `drop`: let it go, showing nothing (too old, or already on screen);
  * - `none`: nothing new (no focus, or this one was acted on already).
  * `switch`, `chip` and `drop` make it acted on: it never pulls the page again, so a person's own click always wins.
+ * General (`main`) is one more view as a thread is (the owner's D-73): it opens in the view, over any thread.
  */
 export function voiceAction(f: VoiceFacts): "switch" | "chip" | "wait" | "drop" | "none" {
   const v = f.focus;
   if (!v || v.id === f.lastActed) return "none";
   if (v.ageMs >= VOICE_FOLLOW.maxAgeMs) return "drop";
   if (!f.visible) return "wait";
-  if (v.thread === null) {
-    // the main chat: shown already, or behind a thread the person opened themselves (that one stays)
-    if (f.threadId === null && !f.onDecisions) return "drop";
-    if (f.threadId !== null && !f.openedByVoice) return "drop";
-  } else if (v.thread === f.threadId && !f.onDecisions) return "drop";
+  if (v.thread === f.shown && !f.elsewhere) return "drop";
   if (!f.follow || isBusy(f.busy)) return "chip";
   return "switch";
 }
 
-/** The chip's words: "Claude is on T-12", "Claude is on the main chat". */
-export const chipWords = (thread: number | null) => `Claude is on ${thread === null ? "the main chat" : `T-${thread}`}`;
+/** The chip's words: "Claude is on T-12", "Claude is on General". */
+export const chipWords = (thread: number | null) => `Claude is on ${thread === null ? "General" : `T-${thread}`}`;

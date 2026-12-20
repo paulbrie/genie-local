@@ -444,7 +444,7 @@ export function useVoiceCall(who: string | null): VoiceCall {
                 <p className="chf-vc-confirm-head">
                   {s.pending.tool === "reply_thread" ? (
                     <>
-                      Post in <b>{s.pending.where === "main" ? "the main chat" : s.pending.where}</b>
+                      Post in <b>{s.pending.where === "main" ? "General" : s.pending.where}</b>
                       {s.pending.whereTitle ? <span className="chf-vc-muted"> · {s.pending.whereTitle}</span> : null}?
                     </>
                   ) : (

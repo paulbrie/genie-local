@@ -24,9 +24,9 @@ const norm = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** "T-12", "t12", "12", "fil 12", "thread 12" in a sentence: the thread's number; "main"/"principal": the main chat. */
+/** "T-12", "t12", "12", "fil 12", "thread 12" in a sentence: the thread's number; "General", "main"/"principal": General, the main chat. */
 function threadIn(s: string): string | null {
-  if (/\b(chat principal|main chat|principal)\b/.test(s)) return "main";
+  if (/\b(chat principal|main chat|principal|general)\b/.test(s)) return "main";
   const m = /\b(?:t\s*-?\s*|fil\s+|thread\s+|numero\s+|#)(\d{1,6})\b/.exec(s) ?? /\b(\d{1,6})\b/.exec(s);
   return m ? `T-${m[1]}` : null;
 }

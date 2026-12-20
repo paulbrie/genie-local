@@ -271,7 +271,7 @@ describe("step 2's templates pass for a spread of inputs", () => {
     assert.match(threadSpoken({ ...base, decisions: [41, 42], last: null }), /attend deux décisions, D-41 et D-42, à prendre sur la page Chief of Staff/);
     assert.match(threadSpoken({ ...base, awaiting: false, view: "working", last: last("Oui, vas-y.", { kind: "owner" }) }), /est en cours\. Tu as écrit il y a 5 minutes : Oui, vas-y\.$/);
     assert.match(threadSpoken({ ...base, awaiting: false, last: last("Premier point. Second point. Troisième.", { kind: "person", name: "Ioana", member: true }) }), /Ioana, membre du serveur, a écrit il y a 5 minutes, en 3 phrases ; la première : Premier point…$/);
-    assert.match(threadSpoken({ ...base, ref: null, title: null, view: null, awaiting: false, last: last("", chief, 2) }), /^Dans le chat principal, le Chief of Staff a envoyé 2 pièces jointes il y a 5 minutes\.$/);
+    assert.match(threadSpoken({ ...base, ref: null, title: null, view: null, awaiting: false, last: last("", chief, 2) }), /^Dans le fil Général, le Chief of Staff a envoyé 2 pièces jointes il y a 5 minutes\.$/);
     const long = threadSpoken({ ...base, last: last("mot ".repeat(200)) });
     assert.ok(long.endsWith("…") && long.length <= 240, long);
     const speakers: Speaker[] = [chief, { kind: "owner" }, { kind: "person", name: "Ana-Maria O'Neil", member: false }, { kind: "person", name: null, member: true }, { kind: "person", name: "x_y/z", member: false }];
@@ -292,7 +292,7 @@ describe("step 2's templates pass for a spread of inputs", () => {
     assert.equal(r.audit, "C'est posté dans le fil T-6. Le Chief of Staff va le lire.");
     const words = "un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze";
     const cut = replySpoken({ ref: null, text: words, reopened: true, chief: "none" }).spoken;
-    assert.equal(cut, "C'est posté dans le chat principal, en commençant par : un deux trois quatre cinq six sept huit neuf dix onze douze… Le fil était fermé : il est rouvert, et le Chief of Staff ne tourne pas, ton message l'attendra.");
+    assert.equal(cut, "C'est posté dans le fil Général, en commençant par : un deux trois quatre cinq six sept huit neuf dix onze douze… Le fil était fermé : il est rouvert, et le Chief of Staff ne tourne pas, ton message l'attendra.");
     assert.ok(!cut.includes("treize"), `never more than ${ECHO_WORDS} words`);
     for (const h of HOSTILE)
       for (const chief of ["running", "prompt", "no_claude", "none", "unknown"] as ChiefState[])
@@ -360,7 +360,7 @@ describe("the voice focus: show_thread's sentence", () => {
   it("the thread by number and short title, or the main chat; shown now, or once a page is open; never the word chef", () => {
     assert.equal(showSpoken({ ref: "T-12", title: "Passerelle vocale", pageOpen: true }), "Le fil T-12, Passerelle vocale, est affiché sur la page Chief of Staff.");
     assert.equal(showSpoken({ ref: "T-12", title: "Passerelle vocale", pageOpen: false }), "Le fil T-12, Passerelle vocale, s'affichera sur la page Chief of Staff dès qu'elle est ouverte.");
-    assert.equal(showSpoken({ ref: null, title: null, pageOpen: true }), "Le chat principal est affiché sur la page Chief of Staff.");
+    assert.equal(showSpoken({ ref: null, title: null, pageOpen: true }), "Le fil Général est affiché sur la page Chief of Staff.");
     assert.equal(showSpoken({ ref: "T-3", title: null, pageOpen: true }), "Le fil T-3 est affiché sur la page Chief of Staff.");
     for (const h of HOSTILE)
       for (const pageOpen of [true, false]) {
@@ -442,7 +442,7 @@ describe("a voice call's write read back before it's posted", () => {
     assert.equal(short.spoken, "Je poste dans le fil T-12 : « Oui, vas-y, on livre vendredi ». Je confirme ?");
     assert.ok(!short.audit.includes("vendredi"));
     const main = confirmSpoken({ kind: "reply", ref: null, text: "Bonjour." });
-    assert.equal(main.spoken, "Je poste dans le chat principal : « Bonjour ». Je confirme ?");
+    assert.equal(main.spoken, "Je poste dans le fil Général : « Bonjour ». Je confirme ?");
     const task = confirmSpoken({ kind: "task", project: "Portail", text: "Ajoute un export CSV des factures." });
     assert.equal(task.spoken, "J'ouvre une tâche pour Portail : « Ajoute un export CSV des factures ». Je confirme ?");
     const long = confirmSpoken({ kind: "reply", ref: "T-12", text: "Un mot ".repeat(200) });

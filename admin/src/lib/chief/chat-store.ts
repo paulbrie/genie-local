@@ -603,6 +603,8 @@ export type OpenThreadInput = {
   firstClientKey?: string | null;
   /** where the first message came from (the Claude connector's; migration 0052) */
   firstVia?: MessageVia | null;
+  /** the first message's attachments: the person's own uploads, ready (claimUploads, as a message's); the page's New request box */
+  firstAttachments?: readonly string[];
   /** more to write in the same transaction once the thread is there (the connector's mcp_tasks row) */
   inTx?: (t: Db, threadId: number) => Promise<void>;
 };
@@ -610,7 +612,8 @@ export type OpenThreadInput = {
 /**
  * A new thread. The chief's (`thread open`) from a main-chat message posts a pointer card in the main chat, which
  * answers that message. A person's from a main-chat message (split) starts with a `split` message naming it, which
- * the chief is told of; a person's New thread starts with their first message.
+ * the chief is told of; a person's new request (the rail's box) starts with their first message and its attachments,
+ * all in one transaction: an upload that isn't theirs and ready, and there is no thread.
  */
 export async function openThread(db: Db, input: OpenThreadInput): Promise<{ thread: ThreadFacts; messages: ChatMessage[]; repeated: boolean }> {
   return ready(async () => {
@@ -629,7 +632,7 @@ export async function openThread(db: Db, input: OpenThreadInput): Promise<{ thre
       if (input.fromMessageId) {
         [from] = await rows<MessageRow>(t, sql`select ${M_COLUMNS} from chief_messages m where m.id = ${input.fromMessageId}`);
         if (!from) throw new ChatError(`There's no message M-${input.fromMessageId}.`, 404);
-        if (from.thread_id !== null) throw new ChatError(`M-${input.fromMessageId} is in thread T-${from.thread_id}, not in the main chat: only a main-chat message becomes a thread.`, 409);
+        if (from.thread_id !== null) throw new ChatError(`M-${input.fromMessageId} is in thread T-${from.thread_id}, not in General (the main chat): only a message of General becomes a thread.`, 409);
         if (from.author === "system") throw new ChatError("A line of the page's own doesn't become a thread.", 409);
       }
       const by = input.by ?? null;
@@ -655,10 +658,13 @@ export async function openThread(db: Db, input: OpenThreadInput): Promise<{ thre
       }
       if (input.firstBody && by) {
         const via = input.firstVia ?? null;
-        await t.execute(
+        const [first] = await rows<{ id: number }>(
+          t,
           sql`insert into chief_messages (thread_id, author, kind, body, by_subject, by_user_id, by_name, by_admin, client_key${via ? sql`, via` : sql``})
-              values (${tid}, 'user', 'text', ${keptText(input.firstBody)}, ${by.subject}, ${by.userId}, ${by.name}, ${by.admin}, ${key}${via ? sql`, ${via}` : sql``})`,
+              values (${tid}, 'user', 'text', ${keptText(input.firstBody)}, ${by.subject}, ${by.userId}, ${by.name}, ${by.admin}, ${key}${via ? sql`, ${via}` : sql``})
+              returning id`,
         );
+        if (input.firstAttachments?.length) await claimUploads(t, first.id, input.firstAttachments, by.subject);
       }
       if (by) await t.execute(sql`insert into chief_thread_seen (subject, thread_id, seen_at) values (${by.subject}, ${tid}, now()) on conflict (subject, thread_id) do update set seen_at = now()`);
       if (input.inTx) await input.inTx(t, tid);
