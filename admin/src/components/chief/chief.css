@@ -126,6 +126,33 @@
   @apply opacity-75;
 }
 
+/* A waiting decision (data-state="open"; a put-off one is "snoozed" and stays flat): a faint amber tint, the page's
+   amber (the "push" pill's) ; the selected one a step stronger, its pill a step deeper so it stays visible on it */
+.chf-row[data-state="open"] {
+  @apply bg-amber-50/80 dark:bg-amber-500/[0.07];
+}
+
+.chf-row[data-state="open"]:hover {
+  @apply bg-amber-100/70 dark:bg-amber-500/10;
+}
+
+.chf-row[data-state="open"][data-selected] {
+  @apply bg-amber-100 dark:bg-amber-500/15;
+}
+
+.chf-row[data-state="open"] .chf-pill[data-tone="work"] {
+  @apply bg-amber-200/80 dark:bg-amber-500/20;
+}
+
+/* the quiet ink (--muted-foreground) of a waiting row darkened, as the rail's is, to keep 4.5:1 on the tint */
+.chf-row[data-state="open"] {
+  --muted-foreground: oklch(0.5 0 0);
+}
+
+.dark .chf-row[data-state="open"] {
+  --muted-foreground: oklch(0.708 0 0);
+}
+
 .chf-num {
   @apply w-7 shrink-0 pt-px font-mono text-xs font-medium tabular-nums;
 }

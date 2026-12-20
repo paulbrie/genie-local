@@ -315,6 +315,7 @@ export function DecisionsView({ data: ready, admin, who, problem, mobile, load, 
         className="chf-row"
         data-selected={current?.number === d.number ? "" : undefined}
         data-dim={dim ? "" : undefined}
+        data-state={d.state}
         aria-current={current?.number === d.number ? "true" : undefined}
         onClick={() => pick(d.number)}
         onKeyDown={(e) => {
