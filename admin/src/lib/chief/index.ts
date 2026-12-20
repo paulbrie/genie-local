@@ -2,8 +2,11 @@ import "server-only";
 
 import { db } from "@/db";
 import { getTeam, sessionOfTerminal } from "@/lib/agent-team";
+import { getRunningInfo } from "@/lib/app-run-status";
 import { chiefOf } from "@/lib/chief-of-staff";
+import { listRepos } from "@/lib/git-graph";
 import { chiefVoice } from "@/lib/mcp/voice";
+import { runSlug } from "@/lib/run-slug";
 import { readSessionToken, SESSION_COOKIE, sessionEmail, verifySessionToken } from "@/lib/session";
 import { sendBrief } from "@/lib/task-delegate";
 import { chiefSessions, paneStatus } from "@/lib/terminals";
@@ -18,6 +21,9 @@ import { chatApi, type ChatApi } from "./chat-api";
 import * as chat from "./chat-store";
 import { COS_CLI, DELIVERY } from "./core";
 import { ChiefDelivery } from "./delivery";
+import { gitCache, projectGit } from "./git-glance";
+import { projectPanelRows } from "./panel";
+import { panelApi, type PanelApi } from "./panel-api";
 import type { TeamSource } from "./team-core";
 import { ChiefNotReady } from "./store";
 import { starredLive, starredTickets } from "./tickets";
@@ -50,6 +56,8 @@ const g = globalThis as unknown as {
   __chiefNow?: { at: number; value: Promise<ChiefNow> };
   __chiefTeam?: { at: number; value: Promise<TeamSource> };
   __chiefTerms?: { at: number; value: Promise<Terms> };
+  __chiefRuns?: { at: number; value: Promise<Set<string> | null> };
+  __chiefGit?: ReturnType<typeof gitCache>;
 };
 
 /** Every 10 s, a sweep when anything waits: never throws, never holds the process up. */
@@ -316,6 +324,7 @@ export function chatRoutes(): ChatApi {
       projects: () => chat.projectChoices(db),
       threadLines: (id) => chat.threadLines(db, id),
       starredLive: (subject) => starredLive(db, subject),
+      setProject: (id, project) => chat.setThreadProject(db, id, project),
     },
     who: viewerOfRequest,
     chief: chiefNow,
@@ -324,6 +333,44 @@ export function chatRoutes(): ChatApi {
     terminals: terminalsNow,
     // (the Claude connector's voice focus, for its owner's page only: src/lib/mcp/voice.ts)
     voice: chiefVoice,
+  });
+}
+
+/**
+ * What runs now (lib/app-run-status.ts, the sidebar's dots: a pid or a port), by run slug, kept 5 s whoever looks;
+ * null when it can't be read.
+ */
+function runsNow(): Promise<Set<string> | null> {
+  const c = g.__chiefRuns;
+  if (c && Date.now() - c.at < 5_000) return c.value;
+  const value = getRunningInfo().then(
+    (list) => new Set(list.map((r) => r.slug)),
+    () => null,
+  );
+  g.__chiefRuns = { at: Date.now(), value };
+  return value;
+}
+
+/**
+ * The handlers of /api/chief/project (src/app/api/chief/project): the project panel beside a thread. Its git is its Git
+ * page's repositories (listRepos), or this server's own (ADMIN_REPO) when the project's folder is a clone of it, kept
+ * 30 s per project (git-glance.ts).
+ */
+export function panelRoutes(): PanelApi {
+  g.__chiefGit ??= gitCache();
+  const git = g.__chiefGit;
+  return panelApi({
+    rows: (slug, ticket) => projectPanelRows(db, slug, ticket),
+    who: viewerOfRequest,
+    running: async (p) => {
+      const runs = await runsNow();
+      if (!runs) return null;
+      // (as the sidebar: an app runs when its dev or start server is up; its port shown when it has one)
+      const up = p.apps.filter((a) => runs.has(runSlug(p.slug, a.slug, "dev")) || runs.has(runSlug(p.slug, a.slug, "start")));
+      return { running: up.length > 0, ports: up.flatMap((a) => (a.port == null ? [] : [a.port])).sort((x, y) => x - y) };
+    },
+    git: (slug) => git(slug, async () => projectGit(await listRepos(slug), { adminRepo: process.env.ADMIN_REPO || "/opt/project" })),
+    terminals: terminalsNow,
   });
 }
 

@@ -2,7 +2,7 @@
 
 import { ArrowLeft, MessagesSquare, Pin, Search, X } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Wisp } from "@/components/brand/wisp";
@@ -14,7 +14,7 @@ import { AUTO_CLOSE_MS, elapsed, GENERAL, railGroup, railLabel, threadMatches } 
 import { isYesNo, optionsOf, YES_VERB } from "@/lib/chief/core";
 import { plainLine } from "@/lib/chief/light-text";
 import { compactAge, liveOn, starredWords, type StarredProject } from "@/lib/chief/tickets-core";
-import { columnsOf, type View } from "@/lib/chief/layout-core";
+import { columnsFor, PANEL_QUERY, panelCollapsed, panelFor, panelKey, panelMode, type View } from "@/lib/chief/layout-core";
 import { foldTimeline, linesInTimeline, TIMELINE_SHOWN, type TimelineItem } from "@/lib/chief/timeline-core";
 import { confirmDialog, promptDialog } from "@/lib/ask";
 import { formatDateTime } from "@/lib/format";
@@ -22,11 +22,12 @@ import { CHIEF_RECOUNT_EVENT } from "@/lib/use-nav-badges";
 
 import { postAnswers } from "./answers-client";
 import { call, errorOf } from "./chat-client";
-import { MessageList, ProjectTag, StaffState, ThreadPill } from "./chat-parts";
+import { MessageList, ProjectTag, QuickDecision, StaffState, ThreadPill, useQuickAnswer } from "./chat-parts";
 import { RequestBox, TicketsBlock } from "./chief-extras";
 import { agoText, clock, DeliveryPill, KindChip } from "./decision-card";
 import { LightText } from "./light-text";
 import { MAIN_MIN, PaneHandle, type PaneSpec } from "./pane-resize";
+import { CollapseButton, PanelColumn, PanelSheet, ProjectButton, ProjectPanel } from "./project-panel";
 import { useScrollKeeper } from "./scroll-keep";
 import "./chief.css";
 import "./chief-chat.css";
@@ -102,15 +103,36 @@ function useSeen(threadId: number | null, lastId: number | null, shown: boolean)
 // ─── The view ───────────────────────────────────────────────────────────────
 
 /**
+ * Whether a media query matches, right from the first render (the chat is drawn only in the browser, once its data
+ * came), so the project panel's column is there at once rather than a frame later; follows its changes.
+ */
+function useMedia(query: string): boolean {
+  return useSyncExternalStore(
+    (on) => {
+      const mq = window.matchMedia(query);
+      mq.addEventListener("change", on);
+      return () => mq.removeEventListener("change", on);
+    },
+    () => window.matchMedia(query).matches,
+    () => false,
+  );
+}
+
+/** The project panel's column (or its strip) beside the view now, in px; 0 when there is none. */
+function panelWidth(g: HTMLElement): number {
+  return g.querySelector<HTMLElement>(":scope > .chf-pp-col")?.getBoundingClientRect().width ?? 0;
+}
+
+/**
  * The rail, resizable on a desktop (pane-resize.tsx), remembered per person; the view beside it, General or a thread,
- * keeps MAIN_MIN.
+ * keeps MAIN_MIN, the project panel beside a thread its own width.
  */
 function railSpec(who: string): PaneSpec {
   return {
     cssVar: "--chf-rail-w",
     storageKey: `admin.chief.rail.${who}`,
     min: 220,
-    max: (g) => Math.min(520, g.getBoundingClientRect().width - MAIN_MIN),
+    max: (g) => Math.min(520, g.getBoundingClientRect().width - MAIN_MIN - panelWidth(g)),
     edge: "right",
     label: "Resize the threads' list",
   };
@@ -121,8 +143,9 @@ function railSpec(who: string): PaneSpec {
  * filter, the threads grouped Needs you / Working / Done with a dot for what changed since this person looked) and the
  * view beside it (layout-core.ts): General, the main chat as a thread is shown (paged, pointer cards into threads,
  * "Needs you" pinned at its foot), or the thread open (where it stands, its decisions, staff, timeline, its messages).
- * From 1024 px the rail and the view (the project's panel, a third column, is step 2); below, one at a time (a phone's
- * Chat and Threads tabs). The panes are in the page in the order they're seen, so Tab and a screen reader follow the
+ * From 1024 px the rail and the view, and from 1280 px beside a thread its project's panel (project-panel.tsx), a third
+ * column or its strip; below, one at a time (a phone's Chat and Threads tabs), the panel a sheet from the thread's
+ * header. The panes are in the page in the order they're seen, so Tab and a screen reader follow the
  * eye; each keeps its scroll (scroll-keep.ts); opening or leaving a thread only adds or takes away its pane, General
  * hidden meanwhile, never remade.
  * Anyone signed in writes; only admins answer decisions and close threads (the routes check it too). A message is
@@ -159,21 +182,73 @@ export function ChatView(p: ChatViewProps) {
     [reload, onThread],
   );
 
+  // The project panel (step 2 of D-73) beside a thread: what it is about from the rail's row (known before the thread is
+  // read, so the columns don't move when it comes), a column from 1280 px (or its strip, collapsed by this person), a
+  // sheet from the thread's header below; none beside General.
+  const row = threadId ? (chat.threads.find((t) => t.id === threadId) ?? thread) : null;
+  const panel = panelFor(view, row);
+  const wide = useMedia(PANEL_QUERY);
+  const who = chat.me.name;
+  // (the page draws the chat only in the browser, once its data came: no server render to match)
+  const [collapsed, setCollapsed] = useState(() => typeof window !== "undefined" && panelCollapsed(localStorage.getItem(panelKey(who))));
+  const collapse = useCallback(
+    (v: boolean) => {
+      setCollapsed(v);
+      localStorage.setItem(panelKey(who), v ? "closed" : "open");
+    },
+    [who],
+  );
+  const mode = panelMode(panel, wide, collapsed);
+  // (the sheet belongs to the thread it was opened on: another thread, the column or another tab closes it)
+  const [sheetFor, setSheetFor] = useState<number | null>(null);
+  const sheetOpen = mode === "sheet" && sheetFor !== null && sheetFor === threadId;
+  const panelLabel = panel ? (panel.kind === "unset" ? "No project" : panel.label) : "";
+  // (a card opened from the sheet shows on the Decisions tab: the sheet goes; a thread opened from it closes it anyway)
+  const fullCard = (n: number) => {
+    setSheetFor(null);
+    p.onFullCard(n);
+  };
+  const panelBody = (control?: ReactNode) =>
+    panel && threadId ? (
+      <ProjectPanel panel={panel} chat={chat} thread={thread} threadId={threadId} decisions={p.decisions} admin={p.admin} reload={reload} onThread={onThread} onFullCard={fullCard} control={control} />
+    ) : null;
+
   // The panes in the order they're seen (keyed: a thread opened is put in its place beside General, which is only
-  // hidden meanwhile, so it is never made again for it). The project's panel will be the third column (step 2).
-  const panes: Record<ReturnType<typeof columnsOf>[number], ReactNode[]> = {
+  // hidden meanwhile, so it is never made again for it), then the project panel's column.
+  const panes: Record<ReturnType<typeof columnsFor>[number], ReactNode[]> = {
     rail: [<Rail key="rail" {...p} handle={!p.mobile && <PaneHandle spec={spec} controls="chf-rail" />} />],
     view: [
       <GeneralPane key="general" {...p} onOpenThread={openThread} onSplit={split} shown={view.kind === "general" && (!p.mobile || pane === "main")} />,
-      threadId ? <ThreadPanel key="thread" {...p} detail={thread} onOpenThread={openThread} shown={!!thread && (!p.mobile || pane === "thread")} /> : null,
+      threadId ? (
+        <ThreadPanel
+          key="thread"
+          {...p}
+          detail={thread}
+          onOpenThread={openThread}
+          shown={!!thread && (!p.mobile || pane === "thread")}
+          projectButton={mode === "sheet" ? <ProjectButton label={panelLabel} open={sheetOpen} onOpen={() => setSheetFor(threadId)} /> : null}
+        />
+      ) : null,
       view.kind === "empty" ? <EmptyView key="empty" /> : null,
     ],
-    project: [],
+    project:
+      mode === "column" || mode === "strip"
+        ? [
+            <PanelColumn key="project" mode={mode} label={panelLabel} onCollapse={collapse}>
+              {panelBody(<CollapseButton onCollapse={collapse} />)}
+            </PanelColumn>,
+          ]
+        : [],
   };
 
   return (
-    <div className="chf-chat" data-pane-grid="" data-view={view.kind} data-pane={pane}>
-      {columnsOf().flatMap((c) => panes[c])}
+    <div className="chf-chat" data-pane-grid="" data-view={view.kind} data-pane={pane} data-panel={mode}>
+      {columnsFor(mode).flatMap((c) => panes[c])}
+      {mode === "sheet" && (
+        <PanelSheet open={sheetOpen} onOpenChange={(o) => setSheetFor(o ? threadId : null)} label={panelLabel}>
+          {sheetOpen && panelBody()}
+        </PanelSheet>
+      )}
     </div>
   );
 }
@@ -440,20 +515,8 @@ function GeneralPane(p: ChatViewProps & { onOpenThread: (id: number) => void; on
 
 /** "Needs you · N", pinned at General's foot: the decisions waiting, oldest first, Yes/No on the simple ones. */
 function NeedsYou({ waiting, admin, reload, onFullCard, onAll, onOpenThread }: { waiting: DecisionView[]; admin: boolean; reload: () => void; onFullCard: (n: number) => void; onAll: () => void; onOpenThread: (id: number) => void }) {
-  const [busy, setBusy] = useState(false);
+  const { busy, answer } = useQuickAnswer(reload);
   const shown = waiting.slice(0, 3);
-  const answer = async (d: DecisionView, option: string) => {
-    setBusy(true);
-    try {
-      const sent = await postAnswers("card", [{ number: d.number, act: "answer", option }]);
-      const r = sent?.results[0];
-      if (r && !r.ok) toast.error(r.message ?? "Not recorded.");
-      else if (r) toast.success(`D-${d.number}: ${option}. Recorded${sent?.waitsFor ? "; it waits for the chief" : ", and the chief is told"}.`);
-    } finally {
-      setBusy(false);
-      reload();
-    }
-  };
   return (
     <div className="chf-needs" role="region" aria-label="Decisions waiting for you">
       <div className="chf-needs-head">
@@ -464,30 +527,7 @@ function NeedsYou({ waiting, admin, reload, onFullCard, onAll, onOpenThread }: {
       </div>
       <ul>
         {shown.map((d) => (
-          <li key={d.number} className="chf-needs-row">
-            <button type="button" className="chf-needs-title" onClick={() => onFullCard(d.number)} title="Open its card">
-              <span className="chf-mono">D-{d.number}</span> {d.title}
-            </button>
-            {d.threadId && (
-              <button type="button" className="chf-link chf-muted chf-needs-thread" onClick={() => onOpenThread(d.threadId!)}>
-                T-{d.threadId}
-              </button>
-            )}
-            {admin && isYesNo(d.options) && !d.oneByOne ? (
-              <span className="chf-needs-quick">
-                <Button size="xs" disabled={busy} onClick={() => void answer(d, "Yes")} aria-label={`Yes to D-${d.number}`}>
-                  Yes
-                </Button>
-                <Button size="xs" variant="outline" disabled={busy} onClick={() => void answer(d, "No")} aria-label={`No to D-${d.number}`}>
-                  No
-                </Button>
-              </span>
-            ) : (
-              <Button size="xs" variant="outline" onClick={() => onFullCard(d.number)}>
-                {admin ? (d.oneByOne ? "On its card" : "Choose") : "Read"}
-              </Button>
-            )}
-          </li>
+          <QuickDecision key={d.number} d={d} admin={admin} busy={busy} onAnswer={(x, o) => void answer(x, o)} onFullCard={onFullCard} onOpenThread={onOpenThread} />
         ))}
       </ul>
       {waiting.length > shown.length && (
@@ -501,7 +541,7 @@ function NeedsYou({ waiting, admin, reload, onFullCard, onAll, onOpenThread }: {
 
 // ─── A thread ───────────────────────────────────────────────────────────────
 
-function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThread: (id: number) => void; shown: boolean }) {
+function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThread: (id: number) => void; shown: boolean; projectButton?: ReactNode }) {
   const { detail: t, threadId } = p;
   const s = useStream(`t${threadId}`, String(threadId), t?.messages ?? [], t?.hasMore ?? false);
   useSeen(threadId, s.messages.at(-1)?.id ?? null, p.shown && !!t);
@@ -575,6 +615,7 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
             </span>
           </div>
         </div>
+        {p.projectButton}
         {p.admin && (
           <Button size="sm" variant="outline" className="chf-thread-close" onClick={() => void close(t.closedAt ? "reopen" : "close")}>
             {t.closedAt ? "Reopen" : "Close thread"}

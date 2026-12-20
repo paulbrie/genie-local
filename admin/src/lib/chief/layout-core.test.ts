@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { columnsOf, composerTarget, NOTHING_PICKED, viewOf } from "./layout-core";
+import { columnsFor, columnsOf, composerTarget, NOTHING_PICKED, PANEL_FROM, PANEL_QUERY, panelCollapsed, panelFor, panelKey, panelMode, viewOf } from "./layout-core";
 
 describe("the chief page's columns", () => {
   it("the rail and the view, never the main chat as a side column", () => {
@@ -43,5 +43,50 @@ describe("where the composer writes", () => {
   it("a draft per view: General's and each thread's keys differ", () => {
     const keys = [composerTarget(viewOf(null, true)), composerTarget(viewOf(3, true)), composerTarget(viewOf(4, true))].map((t) => t?.key);
     assert.equal(new Set(keys).size, 3);
+  });
+});
+
+describe("the project's panel beside a thread (step 2 of D-73)", () => {
+  const known = { id: 4, project: "armata", projectTag: { label: "Armata", known: true }, ticket: 12 };
+
+  it("what it is about: a project of this server, a tag only, or none", () => {
+    assert.deepEqual(panelFor({ kind: "thread", id: 4 }, known), { kind: "project", slug: "armata", label: "Armata", ticket: 12 });
+    assert.deepEqual(panelFor({ kind: "thread", id: 4 }, { ...known, projectTag: { label: "armata-v9", known: false }, project: "armata-v9" }), { kind: "tag", slug: "armata-v9", label: "armata-v9" });
+    assert.deepEqual(panelFor({ kind: "thread", id: 4 }, { ...known, project: null, projectTag: null }), { kind: "unset" });
+    // (a known project's label falls back to its folder name)
+    assert.deepEqual(panelFor({ kind: "thread", id: 4 }, { ...known, projectTag: { label: "", known: true } }), { kind: "project", slug: "armata", label: "armata", ticket: 12 });
+  });
+
+  it("no panel for General, nothing picked, or a thread not known yet (or another one)", () => {
+    assert.equal(panelFor({ kind: "general" }, known), null);
+    assert.equal(panelFor({ kind: "empty" }, known), null);
+    assert.equal(panelFor({ kind: "thread", id: 4 }, null), null);
+    assert.equal(panelFor({ kind: "thread", id: 5 }, known), null);
+  });
+
+  it("a column from 1280 px (a strip once collapsed), a sheet below, none without a panel", () => {
+    assert.equal(PANEL_FROM, 1280);
+    assert.equal(PANEL_QUERY, "(min-width: 1280px)");
+    const p = panelFor({ kind: "thread", id: 4 }, known);
+    assert.equal(panelMode(p, true, false), "column");
+    assert.equal(panelMode(p, true, true), "strip");
+    assert.equal(panelMode(p, false, false), "sheet");
+    assert.equal(panelMode(p, false, true), "sheet", "collapsing is the column's: under 1280 px the sheet is always there to open");
+    assert.equal(panelMode(null, true, false), "none");
+    assert.equal(panelMode(null, false, false), "none");
+    assert.equal(panelMode({ kind: "unset" }, true, false), "column", "a thread of no project has its panel too (its own facts)");
+  });
+
+  it("the third column while a column or a strip; General keeps the width", () => {
+    assert.deepEqual(columnsFor("column"), ["rail", "view", "project"]);
+    assert.deepEqual(columnsFor("strip"), ["rail", "view", "project"]);
+    assert.deepEqual(columnsFor("sheet"), ["rail", "view"]);
+    assert.deepEqual(columnsFor(panelMode(panelFor({ kind: "general" }, known), true, false)), ["rail", "view"]);
+  });
+
+  it("collapsed is remembered per person in this browser, open unless they collapsed it", () => {
+    assert.equal(panelKey("Paul"), "admin.chief.panel.Paul");
+    assert.equal(panelCollapsed("closed"), true);
+    for (const raw of [null, "open", "", "1", "true"]) assert.equal(panelCollapsed(raw), false);
   });
 });

@@ -5,9 +5,9 @@ import { strict as assert } from "node:assert";
 import { beforeEach, describe, it } from "node:test";
 
 import type { Viewer } from "./api";
-import { chatApi, NOT_ADMIN_CLOSE, parseNewThread, parsePost, type ChatApiStore, type ChatData, type TeamData, type TicketsData } from "./chat-api";
+import { chatApi, NOT_ADMIN_CLOSE, NOT_ADMIN_PROJECT, parseNewThread, parsePost, type ChatApiStore, type ChatData, type TeamData, type TicketsData } from "./chat-api";
 import { CHAT_LIMITS } from "./chat-core";
-import { ChatNotReady, type ChatMessage, type OpenThreadInput, type ThreadFacts, type Writer } from "./chat-store";
+import { ChatError, ChatNotReady, type ChatMessage, type OpenThreadInput, type ThreadFacts, type Writer } from "./chat-store";
 import type { TeamSource, ThreadWorkerIn } from "./team-core";
 import type { StarredTickets } from "./tickets";
 import { focusForSubject, VoiceFocusStore } from "../mcp/voice-focus";
@@ -157,6 +157,14 @@ class FakeStore implements ChatApiStore {
     t.closedAt = null;
     return true;
   }
+  projectsSet: [number, string | null][] = [];
+  async setProject(id: number, project: string | null) {
+    this.projectsSet.push([id, project]);
+    const t = this.threads.find((x) => x.id === id);
+    if (!t) throw new ChatError(`There's no thread T-${id}.`, 404);
+    t.project = project;
+    return t;
+  }
   async untoldCount() {
     return this.messages.filter((m) => m.author === "user" && !m.toldAt).length;
   }
@@ -242,6 +250,37 @@ describe("chief chat api: who may do what", () => {
     assert.equal((await out(await api().patch(req("/api/chief/threads/1", "PATCH", { action: "reopen" }), "1"))).json.changed, true);
     assert.equal((await api().patch(req("/api/chief/threads/x", "PATCH", { action: "close" }), "x")).status, 404);
     assert.equal((await api().patch(req("/api/chief/threads/1", "PATCH", { action: "delete" }), "1")).status, 400);
+  });
+});
+
+describe("chief chat api: a thread's project set from the page (the project panel's Set project)", () => {
+  it("an admin sets it to a project, or clears it; the thread comes back tagged", async () => {
+    (store as ChatApiStore).projects = async () => [{ slug: "armata", name: "Armata" }];
+    const r = await out(await api().patch(req("/api/chief/threads/1", "PATCH", { action: "project", project: "armata" }), "1"));
+    assert.equal(r.status, 200);
+    assert.equal(r.json.changed, true);
+    const t = r.json.thread as { project: string; projectTag: { label: string; known: boolean } };
+    assert.deepEqual([t.project, t.projectTag.label, t.projectTag.known], ["armata", "Armata", true]);
+    assert.equal((await api().patch(req("/api/chief/threads/1", "PATCH", { action: "project", project: null }), "1")).status, 200);
+    assert.deepEqual(store.projectsSet, [
+      [1, "armata"],
+      [1, null],
+    ]);
+  });
+
+  it("a member can't: 403 in words, nothing changed", async () => {
+    viewer = IOANA;
+    const r = await out(await api().patch(req("/api/chief/threads/1", "PATCH", { action: "project", project: "armata" }), "1"));
+    assert.equal(r.status, 403);
+    assert.equal(r.json.error, NOT_ADMIN_PROJECT);
+    assert.deepEqual(store.projectsSet, []);
+  });
+
+  it("a folder name only; an unknown thread is 404", async () => {
+    for (const project of ["a/b", "", 7, "x".repeat(81)])
+      assert.equal((await api().patch(req("/api/chief/threads/1", "PATCH", { action: "project", project }), "1")).status, 400, String(project));
+    assert.equal((await api().patch(req("/api/chief/threads/99", "PATCH", { action: "project", project: "armata" }), "99")).status, 404);
+    assert.deepEqual(store.projectsSet, [[99, "armata"]]);
   });
 });
 

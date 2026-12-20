@@ -2,15 +2,19 @@
 
 import { ArrowUp, Check, ChevronRight, Split } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { toast } from "sonner";
 
 import { Wisp } from "@/components/brand/wisp";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { DecisionView } from "@/lib/chief/api";
 import type { MessageView, ProjectTagView, ThreadCard } from "@/lib/chief/chat-api";
 import { staffWords, THREAD_LABEL, waitingWords, workingNow, type MessageDelivery, type ThreadView } from "@/lib/chief/chat-core";
+import { isYesNo } from "@/lib/chief/core";
 import { BASE_PATH } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 
+import { postAnswers } from "./answers-client";
 import { Attachments, useLightbox } from "./attachments";
 import { agoText, clock } from "./decision-card";
 import { LightText } from "./light-text";
@@ -91,6 +95,78 @@ export function ProjectTag({ tag }: { tag: ProjectTagView }) {
       <TooltipTrigger render={<span className="chf-ptag" data-known={tag.known ? "" : undefined} />}>{tag.label}</TooltipTrigger>
       <TooltipContent side="top">{tag.known && tag.label !== tag.slug ? `${tag.label} · ${tag.slug}` : tag.label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** A decision answered from a quick row (General's "Needs you", the project panel): one at a time, then a read again. */
+export function useQuickAnswer(reload: () => void) {
+  const [busy, setBusy] = useState(false);
+  const answer = async (d: DecisionView, option: string) => {
+    setBusy(true);
+    try {
+      const sent = await postAnswers("card", [{ number: d.number, act: "answer", option }]);
+      const r = sent?.results[0];
+      if (r && !r.ok) toast.error(r.message ?? "Not recorded.");
+      else if (r) toast.success(`D-${d.number}: ${option}. Recorded${sent?.waitsFor ? "; it waits for the chief" : ", and the chief is told"}.`);
+    } finally {
+      setBusy(false);
+      reload();
+    }
+  };
+  return { busy, answer };
+}
+
+/**
+ * A decision waiting, on one line: its number and title (a click opens its card), its thread (`thread`: a button opening
+ * it; none for the thread open), and Yes / No for an admin when it is a simple one, else "Choose" or "On its card" (the
+ * one-by-one kinds), "Read" for a member. General's "Needs you" and the project panel draw the same row.
+ */
+export function QuickDecision({
+  d,
+  admin,
+  busy,
+  onAnswer,
+  onFullCard,
+  onOpenThread,
+  thread = d.threadId,
+  note,
+}: {
+  d: DecisionView;
+  admin: boolean;
+  busy: boolean;
+  onAnswer: (d: DecisionView, option: string) => void;
+  onFullCard: (n: number) => void;
+  onOpenThread: (id: number) => void;
+  thread?: number | null;
+  /** a quiet word under the title ("put off until 14:00") */
+  note?: string | null;
+}) {
+  return (
+    <li className="chf-needs-row">
+      <button type="button" className="chf-needs-title" onClick={() => onFullCard(d.number)} title="Open its card">
+        <span className="chf-mono">D-{d.number}</span> {d.title}
+      </button>
+      {thread && (
+        <button type="button" className="chf-link chf-muted chf-needs-thread" onClick={() => onOpenThread(thread)}>
+          T-{thread}
+        </button>
+      )}
+      {admin && isYesNo(d.options) && !d.oneByOne ? (
+        <span className="chf-needs-quick">
+          <Button size="xs" disabled={busy} onClick={() => onAnswer(d, "Yes")} aria-label={`Yes to D-${d.number}`}>
+            Yes
+          </Button>
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => onAnswer(d, "No")} aria-label={`No to D-${d.number}`}>
+            No
+          </Button>
+        </span>
+      ) : (
+        <Button size="xs" variant="outline" onClick={() => onFullCard(d.number)}>
+          {admin ? (d.oneByOne ? "On its card" : "Choose") : "Read"}
+        </Button>
+      )}
+      {note && <span className="chf-needs-note">{note}</span>}
+    </li>
   );
 }
 

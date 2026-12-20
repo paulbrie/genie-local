@@ -79,6 +79,8 @@ export type ChatApiStore = {
   threadLines?(threadId: number): Promise<{ id: number; at: Date; body: string }[]>;
   /** this subject's starred projects and their tickets in progress, for the rail's list (none where unknown) */
   starredLive?(subject: string): Promise<StarredLive>;
+  /** a thread's project set (a folder name) or cleared, as the CLI's `thread project` (chat-store setThreadProject) */
+  setProject?(id: number, project: string | null): Promise<ThreadFacts>;
 };
 
 export type ChatApiDeps = {
@@ -405,6 +407,7 @@ const json = (status: number, body: unknown) => NextResponse.json(body, { status
 const fail = (status: number, message: string) => json(status, { error: message });
 
 export const NOT_ADMIN_CLOSE = "Only this server's admins close or reopen a thread. You can write in it; the chief closes it when the work is done.";
+export const NOT_ADMIN_PROJECT = "Only this server's admins set a thread's project. You can say which in the thread; the chief sets it.";
 
 /** A store's refusal or "not ready" in words; anything else is thrown on. */
 function refusal(e: unknown): NextResponse {
@@ -668,17 +671,32 @@ export function chatApi(d: ChatApiDeps) {
       return json(200, { starred: s.projects.length, projects, now: t.toISOString(), terminals: !!terms, staleDays: STALE_DAYS } satisfies TicketsData);
     },
 
-    /** PATCH {action: close|reopen}: an admin's only (403 otherwise, nothing changed). */
+    /**
+     * PATCH {action: close|reopen} or {action: "project", project: <folder name>|null} (the project panel's Set project,
+     * what the CLI's `thread project` does): an admin's only (403 otherwise, nothing changed).
+     */
     async patch(req: Request, idText: string): Promise<NextResponse> {
       const me = await d.who(req);
       if (!me) return fail(401, "Sign in first.");
-      if (!me.admin) return fail(403, NOT_ADMIN_CLOSE);
+      const j0 = me.admin ? null : await jsonOf(req);
+      if (!me.admin) return fail(403, j0?.ok && j0.body.action === "project" ? NOT_ADMIN_PROJECT : NOT_ADMIN_CLOSE);
       const id = threadParam(idText);
       if (!id) return fail(404, "No such thread.");
       const j = await jsonOf(req);
       if (!j.ok) return j.res;
       const action = j.body.action;
-      if (action !== "close" && action !== "reopen") return fail(400, '"action": close or reopen.');
+      if (action === "project") {
+        const project = j.body.project ?? null;
+        if (project !== null && (typeof project !== "string" || !PROJECT_RE.test(project))) return fail(400, '"project": a project\'s folder name, or null for none.');
+        if (!d.store.setProject) return fail(503, "Setting a thread's project isn't ready on this server.");
+        try {
+          const f = await d.store.setProject(id, project);
+          return json(200, { changed: true, thread: threadSummary(f, null, now(), await projectNames(d.store)) });
+        } catch (e) {
+          return refusal(e);
+        }
+      }
+      if (action !== "close" && action !== "reopen") return fail(400, '"action": close, reopen or project.');
       try {
         const changed = action === "close" ? await d.store.closeThread(id, "admin", me.name) : await d.store.reopenThread(id, me.name);
         const [f] = await d.store.threadsByIds([id]);

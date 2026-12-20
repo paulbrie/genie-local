@@ -1643,7 +1643,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   project?, attachments?, clientKey?}` (the title made of the body when left out, `requestTitle`; a split's
   `fromMessage` still needs one; attachments, 10 at most, with a body only, claimed by the first message; a repeated
   `clientKey` is the thread opened the first time, 200 `repeated`, else 201), `PATCH
-  /api/chief/threads/[id] {action: close|reopen}`, `GET /api/chief/team`, `GET /api/chief/tickets`; anyone signed in
+  /api/chief/threads/[id] {action: close|reopen|project, project?}` (`project`: a folder name or null, admins only,
+  the CLI's `thread project`), `GET /api/chief/project?slug=&ticket=` (the project panel's, below), `GET
+  /api/chief/team`, `GET /api/chief/tickets`; anyone signed in
   except where said (`chat-api.ts`, injected deps, tested). `GET /api/chief/chat` also says `starred` (the rail's
   filter), each pointer card's live fields, and the thread open's `timeline`, and, to the Claude connector's owner's
   own session only, `voiceFocus` (the thread Claude last showed them: "The Claude connector", the voice focus; each
@@ -1660,7 +1662,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `--model` is refused there in words, `information_schema` asked only then) and a build before it on one after. Tests: `chat-core.test.ts`, `light-text.test.ts`, `chat-print.test.ts`, `team-core.test.ts`,
   `tickets-core.test.ts`, `timeline-core.test.ts`, `chat-api.test.ts` (a store in memory: authorisation, a member's
   close, the team and tickets with and without the terminals, the live card, the timeline, the starred projects),
-  `title-badge.test.ts`;
+  `title-badge.test.ts`, the project panel's `layout-core.test.ts`, `panel-core.test.ts`, `panel-api.test.ts` and
+  `git-glance.test.ts` (throwaway repositories in a temporary folder); `panel.test.ts` needs
+  `CHIEF_PANEL_TEST_DATABASE_URL` (migrated);
   `chat-store.test.ts` needs `CHIEF_CHAT_TEST_DATABASE_URL` (migrated; it also runs `scripts/cos.mts thread staff` on
   it), `CHIEF_TEST_PRE47_DATABASE_URL` (migrated to 0044) and `CHIEF_TEST_PRE54_DATABASE_URL` (migrated to 0053). Not built yet: notifications, a page to answer the chief's
   permission prompts.
@@ -1788,8 +1792,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   rail | the view, one column that is either **General** (the main chat, named so on the page; no stored data changed,
   `thread_id` null as before) or the thread open; never the main chat beside a thread (the 2026-12-19 "Thread in the
   middle" side column is gone). The view takes the width, its text at a reading measure of 48rem centred in it (the
-  padding grows, the borders and the scroll keep the whole width); no empty third column. `columnsOf()` is the model
-  (`rail`, `view`, and `project` once the project's panel, step 2 of D-73, is the third column). With nothing picked
+  padding grows, the borders and the scroll keep the whole width); no empty third column beside General. `columnsOf()`
+  is the model (`rail`, `view`, and `project`: the project panel beside a thread, below). With nothing picked
   (no `?thread=`), General shows (`NOTHING_PICKED` in layout-core.ts, the one constant to change: `"empty"` gives a
   quiet "open General or a thread" view instead, the composer then disabled, and the address says `?thread=general`
   when General is picked). General is pinned first in the rail (a pin where a thread's pill is, its line "Quick
@@ -1830,6 +1834,54 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   (General's row says what it is for; the box's description says so to a screen reader). Nothing in the rail moves when
   the focus comes to the box or leaves it (the title's line shows once there are words): a box folded on blur moved
   the rows under the click that blurred it.
+- **The project panel** (step 2 of D-73, the owner: "show in the 3rd column the project view … In this way it is clear
+  what the chat is connected to"; what matters most in it: "Open/in progress tickets, git, waiting decisions and related
+  threads"; a panel of its own, not the project's page embedded; `project-panel.tsx`, the layout in `layout-core.ts`
+  (`panelFor`, `panelMode`, `columnsFor`, `panelKey`), what it lists in `panel-core.ts`, both pure and tested). Beside a
+  thread, never beside General (it keeps the width). From 1280 px (`PANEL_FROM`, the viewport's width) it is the third
+  column, rail | thread | panel, 360 to 420 px (`--chf-panel-w: clamp(360px, 24vw, 420px)`; the thread takes the rest:
+  about 590 px at 1440 beside the app's sidebar, 430 at 1280; the rail's drag leaves the panel its width); its header's
+  button collapses it to a 44 px strip whose handle (the project's name, written up the strip) shows it again; the
+  choice is kept per person in this browser (`admin.chief.panel.<name>`, "closed" or "open"). Below 1280 px and on a
+  phone, a "Project" button in the thread's header opens it as a sheet from the right (base-ui's: the focus inside,
+  Escape or Close, the focus back on the button; 420 px at most, the whole screen on a phone); a thread or a card
+  opened from it closes it. What the panel is about comes from the rail's row (`panelFor`), so the columns are set
+  before the thread is read; the viewport is read before the first paint (`useSyncExternalStore`), so the column is
+  there at once. **A project of this server** (`projectTag.known`): its header (the running dot and ports, as the
+  sidebar has them: an app whose `dev` or `start` runs; its name, a link to its page; "archived"; Board · Files · Git
+  · Scripts, its pages; there is no Terminals page of a project, terminals aren't tied to one; its production address),
+  then **Tickets** (its open ones: in progress first, then to do, each in the board's order, 8 shown and "+n more on
+  the board"; the rows are the rail's tickets block's, `TicketLine`: who holds it (a terminal's name, the Chief of
+  Staff's crown, "no live claim", "nobody on it": a ticket records a terminal, never a person, so "you" can't be
+  said), age, stale, its threads' and decisions' chips; the thread's own ticket tinted with a "this thread" chip, shown
+  even past the 8, or a line saying it is done or another project's; a click opens it on its board, as the rail's
+  rows), **Git** (the branch, ahead and behind its origin by the refs already fetched: the panel never fetches, the
+  uncommitted changes, the last 5 commits, short sha, subject on one line, age; "history" to its Git page; a project
+  with its apps' repositories shows the first and names the others; one with none says so), **Decisions** (the
+  project's and its threads': open ones oldest first, then put off with until when, as General's "Needs you" rows,
+  `QuickDecision` in chat-parts.tsx: Yes/No in place for an admin on a simple one, "On its card" for one-by-one kinds,
+  "Choose" for options; then "With the chief", the answered ones latest first, 3 and "+n more"), **Threads** (the
+  project's others, needs you then working, a click opens one; done and closed folded with their count, the fold kept
+  per person, `admin.chief.panel.done.<name>`). **Git of the server's own repository**: a project folder that is
+  another clone of the repository the admin runs from (`ADMIN_REPO`, else /opt/project; its first repository's
+  origin the same as the admin's, compared without credentials, scheme, `.git` or case: `remoteKey`), as
+  projects/genie-local is, shows that repository's git, saying so and naming both folders: the old clone isn't what
+  is worked on. `git-glance.ts`: read-only git (`GIT_OPTIONAL_LOCKS=0`, so a status never takes the index's lock an
+  agent's commit could meet; no prompt; `GIT_CEILING_DIRECTORIES` at the folder's parent), kept 30 s per project,
+  one read at a time, a stale one answered at once while it is read again, and none kept: "reading" after 1.2 s
+  rather than a wait (the panel asks again every 2 s, its placeholder git's very height). **A tag only** (no project
+  of that folder name here) **or no project**: no tickets or git, said so; the thread's own staff (at work first),
+  its decisions (open ones answerable as above) and "What happened" (its timeline's latest 5), the tag's other threads;
+  and, for an admin, **Set project** (a select of this server's projects, "None (drop the tag …)"): `PATCH
+  /api/chief/threads/[id] {action: "project", project}`, the store's `setThreadProject` the CLI's `thread project`
+  uses (a member 403, in words). **Data**: `GET /api/chief/project?slug=<folder>&ticket=<n>` (`panel-api.ts`,
+  injected deps, tested; its SQL `panel.ts`, the db handed in, tested on Postgres with `CHIEF_PANEL_TEST_DATABASE_URL`,
+  migrated): anyone signed in, as the page, nothing changed by it; `{known: false}` for a folder name no project has;
+  else the project, its tickets grouped and judged as the tickets block's (`groupTickets`, the terminals asked only
+  when something is held), its git; `no-store`. Asked when the panel shows, every 30 s while the tab is visible, at
+  once when it comes back. The decisions and threads come from the page's own reads (`/api/chief`, `/api/chief/chat`,
+  every 5 s), held until the panel's first answer so nothing moves under the eye as it fills; each section says when
+  it has nothing. No migration, no stored data changed.
 - Data: migration 0048 (additive): `chief_attachments` (public id, message (set null when it goes), position, origin
   chief or user, who sent it and whether an admin, label, kind, type, extension, size, SHA-256, width, height,
   duration, state uploading/ready/removed and why, the parts received); not declared in schema.ts. A build live before

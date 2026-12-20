@@ -418,15 +418,20 @@ export function TicketsBlock({
   );
 }
 
-/** One ticket: its dot on the line, #number and title (one line), age; under them the holder and the T-/D- chips. */
-function TicketLine({ slug, t, now, onOpenThread, onFullCard }: { slug: string; t: TicketView; now: string; onOpenThread: (id: number) => void; onFullCard: (n: number) => void }) {
+/**
+ * One ticket: its dot on the line, #number and title (one line), age; under them the holder and the T-/D- chips. Also
+ * the project panel's (project-panel.tsx), where `mine` marks the thread's own ticket and `thread` is the thread open
+ * (its own chip left out: it's the one beside).
+ */
+export function TicketLine({ slug, t, now, onOpenThread, onFullCard, mine = false, thread = null }: { slug: string; t: TicketView; now: string; onOpenThread: (id: number) => void; onFullCard: (n: number) => void; mine?: boolean; thread?: number | null }) {
   const ip = t.status === "in_progress";
   // (an older server's view has no claim: nothing said about it)
   const warn = ip && t.holder && t.claim === "lapsed" ? "no live claim" : ip && !t.holder ? "nobody on it" : null;
-  const words = ticketWords(t, now, CHIEF_TITLE);
+  const words = `${ticketWords(t, now, CHIEF_TITLE)}${mine ? ", this thread's ticket" : ""}`;
   const who = t.holder || warn;
+  const links = thread ? t.links.filter((l) => !(l.kind === "thread" && l.id === thread)) : t.links;
   return (
-    <li className="chf-tk-row" data-st={ip ? "ip" : "todo"} data-stale={t.stale ? "" : undefined}>
+    <li className="chf-tk-row" data-st={ip ? "ip" : "todo"} data-stale={t.stale ? "" : undefined} data-mine={mine ? "" : undefined}>
       <span className="chf-tk-mark" aria-hidden />
       <Tip
         text={
@@ -449,7 +454,7 @@ function TicketLine({ slug, t, now, onOpenThread, onFullCard }: { slug: string; 
         {t.stale && <TriangleAlert />}
         {now ? compactAge(t.since, now) : ""}
       </span>
-      {(who || t.links.length > 0) && (
+      {(who || links.length > 0 || mine) && (
         <span className="chf-tk-sub">
           {who && (
             <span className="chf-tk-who" aria-hidden>
@@ -469,9 +474,14 @@ function TicketLine({ slug, t, now, onOpenThread, onFullCard }: { slug: string; 
               )}
             </span>
           )}
-          {t.links.length > 0 && (
+          {(links.length > 0 || mine) && (
             <span className="chf-tk-chips">
-              {t.links.map((l) =>
+              {mine && (
+                <span className="chf-tk-chip chf-tk-mine" aria-hidden>
+                  this thread
+                </span>
+              )}
+              {links.map((l) =>
                 l.kind === "thread" ? (
                   <Tip key={`t${l.id}`} text={`T-${l.id} ${l.title}`}>
                     <button type="button" className="chf-tk-chip" onClick={() => onOpenThread(l.id)} aria-label={`Open thread T-${l.id}: ${l.title}`}>
