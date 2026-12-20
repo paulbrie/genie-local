@@ -63,7 +63,9 @@ verified, so start with a key that can manage agents (ElevenAgents) and put a cr
 
 3. **Make it**: `npm run -s voice -- agent apply` makes the eight client tools, then the agent, and keeps the agent's
    id here. Run plan again any time: it shows anything changed by hand in their dashboard, and apply puts it back (a
-   tool on the agent that isn't ours is taken off the agent, never deleted from the account).
+   tool on the agent that isn't ours is taken off the agent, never deleted from the account). A tool's parameters are
+   compared by what they mean: ElevenLabs gives them back with fields of its own filled in at their defaults
+   (`description: ""`, `enum: null`, `is_omitted: false`, `constant_value: ""` and so on), which plan doesn't count.
 
 4. **The admin's switch**: add `VOICE_CALL=on` to the admin's unit, e.g. `sudo systemctl edit admin.service`, then in
    the `[Service]` section `Environment=VOICE_CALL=on`, and restart the admin (or deploy, which restarts it).
@@ -200,7 +202,12 @@ local fake conversation server in Chromium with a fake microphone (the audio rea
 and Cancel, a drop, their end, their time limit, a 401, the microphone blocked, a phone); their code loaded only when a
 call starts.
 
-**Not verified**: anything against ElevenLabs itself (no request was made to them: no key yet); WebRTC (LiveKit) at
+Against ElevenLabs itself (2026-12-20): `agent apply` made the eight client tools and the agent; read back (GET of
+each tool), every parameter's name, type and description and every required list was kept as sent, with their own
+fields added at their defaults. Plan counted those as changes to every tool's parameters until the comparison left
+their defaults out (`schemaOf` in elevenlabs-core.ts); it now says the tools are as voice/agent.ts makes them.
+
+**Not verified**: anything else against ElevenLabs itself (no call has been made yet); WebRTC (LiveKit) at
 all; how long their conversation token lasts (their page doesn't say; a signed URL lasts 15 minutes); whether their
 API accepts every field as sent (the names are their API reference's); `require_origin_header` (set off so the
 server's token request, which has no Origin, isn't refused); voice quality; French recognition of thread numbers and
@@ -214,6 +221,8 @@ project names; Safari, an iPhone, a locked phone; real latency; their bill.
 - Retention and Zero Retention Mode: https://elevenlabs.io/docs/agents-platform/customization/privacy/retention
 - The conversation token: https://elevenlabs.io/docs/api-reference/conversations/get-webrtc-token
 - API keys' restrictions: https://elevenlabs.io/docs/api-reference/authentication
+- A tool's parameters and their defaults (ObjectJsonSchemaProperty, LiteralJsonSchemaProperty), read 2026-12-20:
+  https://elevenlabs.io/docs/api-reference/tools/get
 - The agents, tools and conversations endpoints and their fields: their API reference
   (https://elevenlabs.io/docs/api-reference) and its generated client `@elevenlabs/elevenlabs-js` 2.85.0
 - The browser SDK: `@elevenlabs/client` 1.44.0 (npm, published 2026-12-16), its code read

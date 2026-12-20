@@ -2,7 +2,9 @@
 // cli.test.ts) and a test instance's browser run (ELEVENLABS_API_BASE): the calls the voice call makes and nothing
 // else, with their paths, the key in `xi-api-key`, their 401 for a wrong key, and failures on demand. It keeps every
 // request it got (the key it carried, never logged) so a test can say what was sent, and that nothing was. Not their
-// behaviour beyond the shapes their API reference gives (2026-12-19): no validation of the agent's settings.
+// behaviour beyond the shapes their API reference gives (2026-12-19): no validation of the agent's settings. A tool is
+// kept as they keep one (`theirTool`, read from their API on 2026-12-20): their own settings and the parameters'
+// fields filled in at their defaults, so a plan compares what they really give back.
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -27,6 +29,41 @@ export type FakeElevenLabs = {
   writes(): FakeRequest[];
   close(): Promise<void>;
 };
+
+/**
+ * A schema node as they give it back: every field they have filled in at its default, what was sent kept over it. Read
+ * from their API on 2026-12-20 (GET /v1/convai/tools/<id> of the tools `agent apply` made): an object gains
+ * description "", dynamic_variable "", is_omitted false; a literal gains enum null, is_system_provided false,
+ * dynamic_variable "", allowed_values null, allowed_values_dynamic_variable "", constant_value "", is_omitted false.
+ */
+function theirNode(v: unknown): unknown {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+  const n = v as Record<string, unknown>;
+  const node = { description: "", dynamic_variable: "", is_omitted: false };
+  if (n.type === "object") {
+    const properties = Object.fromEntries(Object.entries((n.properties ?? {}) as Record<string, unknown>).map(([k, p]) => [k, theirNode(p)]));
+    return { ...node, ...n, properties };
+  }
+  if (n.type === "array") return { ...node, ...n, items: theirNode(n.items) };
+  return { ...node, enum: null, is_system_provided: false, allowed_values: null, allowed_values_dynamic_variable: "", constant_value: "", ...n };
+}
+
+/** A client tool as they give it back: their settings for it at their defaults, the parameters filled in as above. */
+const theirTool = (c: Record<string, unknown>): Record<string, unknown> => ({
+  disable_interruptions: false,
+  interruption_mode: "allow",
+  force_pre_tool_speech: false,
+  pre_tool_speech: "auto",
+  assignments: [],
+  tool_call_sound: null,
+  tool_call_sound_behavior: "auto",
+  tool_error_handling_mode: "auto",
+  large_result_handling: { enabled: true, max_text_result_length: null, max_voice_result_length: null },
+  dynamic_variables: { dynamic_variable_placeholders: {} },
+  execution_mode: "immediate",
+  ...structuredClone(c),
+  ...(c.parameters === undefined ? {} : { parameters: theirNode(structuredClone(c.parameters)) }),
+});
 
 const merge = (a: unknown, b: unknown): unknown => {
   if (a && b && typeof a === "object" && typeof b === "object" && !Array.isArray(a) && !Array.isArray(b)) {
@@ -107,7 +144,7 @@ export async function fakeElevenLabs(o: { key: string; signedUrl?: string }): Pr
     }
     if (m === "POST" && p === "/v1/convai/tools") {
       const id = `tool_fake${++n}`;
-      const t = { id, tool_config: structuredClone((body as { tool_config: Record<string, unknown> }).tool_config) };
+      const t = { id, tool_config: theirTool((body as { tool_config: Record<string, unknown> }).tool_config) };
       fake.tools.set(id, t);
       return send(res, 200, t);
     }
@@ -117,7 +154,7 @@ export async function fakeElevenLabs(o: { key: string; signedUrl?: string }): Pr
       if (!t) return send(res, 404, { detail: { status: "not_found", message: "Tool not found" } });
       if (m === "GET") return send(res, 200, t);
       if (m === "PATCH") {
-        t.tool_config = structuredClone((body as { tool_config: Record<string, unknown> }).tool_config);
+        t.tool_config = theirTool((body as { tool_config: Record<string, unknown> }).tool_config);
         return send(res, 200, t);
       }
     }

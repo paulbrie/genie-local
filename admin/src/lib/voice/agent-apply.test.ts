@@ -58,10 +58,13 @@ describe("agent plan and apply", () => {
     }
   });
 
-  it("again: nothing to change, nothing written", async () => {
+  it("again: nothing to change, nothing written (their tools given back as they keep them, defaults filled in)", async () => {
     const t = await setup();
     try {
       const { agentId } = await applyAgent(t.client, null, t.desired, t.tools, t.keep);
+      const ids = (t.fake.agents.get(agentId)!.conversation_config as { agent: { prompt: { tool_ids: string[] } } }).agent.prompt.tool_ids;
+      const read = (await t.client.getTool(ids[CALL_TOOLS.indexOf("read_thread")]))!.tool_config as { parameters: Record<string, unknown> & { properties: Record<string, Record<string, unknown>> }; execution_mode: unknown };
+      assert.deepEqual([read.parameters.is_omitted, read.parameters.properties.thread.enum, read.parameters.properties.thread.constant_value, read.execution_mode], [false, null, "", "immediate"]);
       const before = t.fake.writes().length;
       const plan = await planAgent(t.client, agentId, t.desired, t.tools);
       assert.deepEqual([plan.changes, plan.fields.length], [false, 0]);

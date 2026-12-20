@@ -2218,8 +2218,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   bursting, the client events the driver reads. Its eight client tools are made through their tools API (`tool_ids`;
   inline `prompt.tools` is deprecated) from `callToolConfigs()`: `TOOL_INPUTS`' zod as their literal schema (a union
   such as a thread as a string), `TOOL_META`'s descriptions, a `confirm` on the writes, 20 s each. Plan reads the
-  agent and its tools and prints each setting added or changed (`fieldChanges`: only ours, theirs left alone) and
-  writes nothing; apply makes or patches the tools, then makes the agent (its id kept, `setAgentId`) or patches it; a
+  agent and its tools and prints each setting added or changed (`fieldChanges`: only ours, theirs left alone; a tool's
+  parameters by what they mean, `schemaOf`: ElevenLabs gives them back with its own fields at their defaults, `enum:
+  null`, `is_omitted: false` and the like, seen on 2026-12-20, and the fake does the same) and writes nothing; apply makes or patches the tools, then makes the agent (its id kept, `setAgentId`) or patches it; a
   tool on the agent that isn't ours is taken off it, never deleted; an agent lost there is made again. Both refuse
   without a key or an origin (`--origin`, else the unit's APP_PUBLIC_HOSTS read by `systemctl show`).
 - **The CLI** (`npm --prefix /opt/project/admin run -s voice -- …`; `VOICE_DATABASE_URL`, else `MCP_DATABASE_URL`, else

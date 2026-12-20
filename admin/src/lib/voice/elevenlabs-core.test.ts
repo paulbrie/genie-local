@@ -9,6 +9,7 @@ import {
   failureWords,
   fieldChanges,
   keyShapeRefusal,
+  schemaOf,
   theirUsage,
   toolPlans,
   transportOf,
@@ -125,5 +126,70 @@ describe("the agent's plan", () => {
         ["x", "detach", "id-x", []],
       ],
     );
+  });
+
+  // read_thread's parameters as GET /v1/convai/tools/<id> gave them back on 2026-12-20, for the tool `agent apply` made
+  // from callToolConfigs(): every field we sent the same, theirs added at their defaults.
+  const OURS = {
+    type: "object",
+    required: ["thread"],
+    properties: {
+      thread: { type: "string", description: "The thread: T-12 (also 12 or t12), or main for the main chat" },
+      limit: { type: "integer", description: "How many of its latest messages: 10 by default, 30 at most" },
+    },
+  };
+  const theirLiteral = { enum: null, is_system_provided: false, dynamic_variable: "", allowed_values: null, allowed_values_dynamic_variable: "", constant_value: "", is_omitted: false };
+  const THEIRS = {
+    description: "",
+    dynamic_variable: "",
+    is_omitted: false,
+    type: "object",
+    required: ["thread"],
+    properties: {
+      thread: { type: "string", description: "The thread: T-12 (also 12 or t12), or main for the main chat", ...theirLiteral },
+      limit: { type: "integer", description: "How many of its latest messages: 10 by default, 30 at most", ...theirLiteral },
+    },
+  };
+
+  it("a tool's parameters as they give them back (their defaults filled in) are ours: the same, nothing to update", () => {
+    const tool: ToolConfig = { type: "client", name: "read_thread", description: "Read a thread", parameters: OURS, expects_response: true, response_timeout_secs: 20 };
+    const live = { ...tool, parameters: THEIRS, disable_interruptions: false, pre_tool_speech: "auto", assignments: [], tool_call_sound: null, execution_mode: "immediate" };
+    assert.deepEqual(
+      toolPlans([tool], [{ id: "id-r", tool_config: live }]).map((p) => [p.action, p.changes]),
+      [["same", []]],
+    );
+    assert.deepEqual(schemaOf(THEIRS), OURS);
+    const none = { type: "object", required: [], properties: {} };
+    assert.deepEqual(schemaOf({ ...none, description: "", dynamic_variable: "", is_omitted: false }), schemaOf(none));
+  });
+
+  it("…but anything that changes what the agent knows of an argument still counts", () => {
+    const tool: ToolConfig = { type: "client", name: "t", description: "d", parameters: OURS, expects_response: true, response_timeout_secs: 20 };
+    type Schema = { required: string[]; properties: Record<string, Record<string, unknown>> };
+    const changed = (edit: (p: Schema) => void) => {
+      const p = structuredClone(THEIRS) as unknown as Schema;
+      edit(p);
+      return toolPlans([tool], [{ id: "id", tool_config: { ...tool, parameters: p } }])[0].changes;
+    };
+    const cases: [string, (p: Schema) => void][] = [
+      ["a property dropped", (p) => delete p.properties.limit],
+      ["a property added there", (p) => void (p.properties.extra = { type: "string", description: "x", ...theirLiteral })],
+      ["a description emptied", (p) => void (p.properties.thread.description = "")],
+      ["a description changed", (p) => void (p.properties.thread.description = "other words")],
+      ["a type changed", (p) => void (p.properties.limit.type = "string")],
+      ["an enum set", (p) => void (p.properties.thread.enum = ["main"])],
+      ["the required list emptied", (p) => void (p.required = [])],
+      ["a dynamic variable set", (p) => void (p.properties.thread.dynamic_variable = "system__thread")],
+      ["a constant value set", (p) => void (p.properties.limit.constant_value = 5)],
+      ["an argument omitted", (p) => void (p.properties.limit.is_omitted = true)],
+      ["a parameter told it's the system's", (p) => void (p.properties.thread.is_system_provided = true)],
+    ];
+    for (const [what, edit] of cases) assert.deepEqual(changed(edit), ["parameters"], what);
+  });
+
+  it("a parameter called \"description\" is a name, not their field: dropped there, it counts", () => {
+    const ours = { type: "object", required: ["description"], properties: { description: { type: "string", description: "What to do" } } };
+    assert.deepEqual(schemaOf({ ...ours, properties: { description: { ...ours.properties.description, ...theirLiteral } } }), ours);
+    assert.deepEqual(schemaOf({ ...ours, properties: { description: { type: "string", description: "", ...theirLiteral } } }), { ...ours, properties: { description: { type: "string" } } });
   });
 });

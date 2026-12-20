@@ -191,6 +191,49 @@ export type ToolConfig = { type: "client"; name: string; description: string; pa
 
 export type LiveTool = { id: string; tool_config: Record<string, unknown> };
 
+/**
+ * A field of a parameters schema at the value they fill in when nobody set it (their tools API reference,
+ * ObjectJsonSchemaProperty and LiteralJsonSchemaProperty, https://elevenlabs.io/docs/api-reference/tools/get, read
+ * 2026-12-20; and what GET /v1/convai/tools/<id> gave back that day for the tools `agent apply` made).
+ */
+const SCHEMA_DEFAULTS: Record<string, unknown> = {
+  description: "",
+  dynamic_variable: "",
+  is_omitted: false,
+  constant_value: "",
+  enum: null,
+  is_system_provided: false,
+  allowed_values: null,
+  allowed_values_dynamic_variable: "",
+  required_constraints: null,
+  additional_properties: null,
+};
+
+/**
+ * A parameters schema with the fields at their defaults left out (null as unset, an empty `required` or `properties`
+ * as none), so ours and theirs compare by what they mean: everything set, a property, a type, a description, an enum,
+ * a required list or a dynamic variable, still counts. `properties`' keys are names (a parameter may be called
+ * "description"), each value a schema; so are `items` and `any_of`'s.
+ */
+export function schemaOf(v: unknown): unknown {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (x === undefined || x === null || (k in SCHEMA_DEFAULTS && same(x, SCHEMA_DEFAULTS[k]))) continue;
+    if (k === "required" && Array.isArray(x) && !x.length) continue;
+    if (k === "properties" && typeof x === "object" && !Array.isArray(x)) {
+      const props = Object.entries(x as Record<string, unknown>);
+      if (props.length) out[k] = Object.fromEntries(props.map(([name, p]) => [name, schemaOf(p)]));
+    } else if (k === "items") out[k] = schemaOf(x);
+    else if (k === "any_of" && Array.isArray(x)) out[k] = x.map(schemaOf);
+    else out[k] = x;
+  }
+  return out;
+}
+
+/** A tool's setting as compared: the parameters by what they mean (`schemaOf`), the rest as they are. */
+const toolValue = (k: string, v: unknown) => (k === "parameters" ? schemaOf(v) : v);
+
 /** What happens to each tool: made, changed (which settings), left, or detached from the agent (never deleted). */
 export type ToolPlan = { name: string; action: "create" | "update" | "same"; id: string | null; changes: string[] } | { name: string; action: "detach"; id: string; changes: [] };
 
@@ -199,7 +242,7 @@ export function toolPlans(desired: readonly ToolConfig[], live: readonly LiveToo
   const out: ToolPlan[] = desired.map((d) => {
     const l = byName.get(d.name);
     if (!l) return { name: d.name, action: "create", id: null, changes: [] };
-    const changes = (Object.keys(d) as (keyof ToolConfig)[]).filter((k) => k !== "name" && !same(l.tool_config[k], d[k]));
+    const changes = (Object.keys(d) as (keyof ToolConfig)[]).filter((k) => k !== "name" && !same(toolValue(k, l.tool_config[k]), toolValue(k, d[k])));
     return { name: d.name, action: changes.length ? "update" : "same", id: l.id, changes };
   });
   const wanted = new Set(desired.map((d) => d.name));
