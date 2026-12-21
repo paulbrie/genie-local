@@ -25,6 +25,7 @@ import { QuickDecision, StaffState, ThreadPill, useQuickAnswer } from "./chat-pa
 import { TicketLine } from "./chief-extras";
 import { clock } from "./decision-card";
 import { DelegatedWork, reportedWork } from "./delegated-work";
+import { PanelPush } from "./panel-push";
 import { StaffTerminal } from "./staff-terminal";
 import "./chief.css";
 import "./chief-chat.css";
@@ -68,7 +69,7 @@ function Tip({ text, children, side = "top" }: { text: ReactNode; children: Reac
  * GET /api/chief/project for the project open beside the thread: at once, every 30 s while the tab is visible, at once
  * when it comes back, and every 2 s for a while when its git isn't read yet (the server never waits on git).
  */
-function usePanelData(slug: string | null, ticket: number | null) {
+function usePanelData(slug: string | null, ticket: number | null, revision: number) {
   const key = slug ? `${slug}#${ticket ?? ""}` : "";
   const [got, setGot] = useState<{ key: string; data: PanelData | null; error: string | null } | null>(null);
   useEffect(() => {
@@ -106,14 +107,14 @@ function usePanelData(slug: string | null, ticket: number | null) {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", back);
     };
-  }, [slug, ticket, key]);
+  }, [slug, ticket, key, revision]);
   return got?.key === key ? got : null;
 }
 
 function PanelWork({ thread, team, chat }: ProjectPanelProps) {
   if (!thread?.workers.length) return null;
   return (
-    <DelegatedWork
+    <DelegatedWork inline
       key={thread.id}
       title={`T-${thread.id} · ${thread.title}`}
       now={chat.now}
@@ -137,7 +138,8 @@ export function ProjectPanel(p: ProjectPanelProps) {
 
 function KnownProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: "project" }> }) {
   const { panel, chat, threadId } = p;
-  const got = usePanelData(panel.slug, panel.ticket);
+  const [revision, refresh] = useState(0);
+  const got = usePanelData(panel.slug, panel.ticket, revision);
   const data = got?.data ?? null;
   const known = data?.known ? data : null;
   const name = known?.project.name ?? panel.label;
@@ -200,7 +202,7 @@ function KnownProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: 
         {got?.error && !data && <p className="chf-pp-none chf-pp-error">{got.error}</p>}
         {data && !data.known && <p className="chf-pp-none">No project of the folder name {panel.slug} on this server any more: its tickets and git can&apos;t be shown.</p>}
         <Tickets data={known} slug={panel.slug} threadId={threadId} board={`${base}/tasks`} onOpenThread={(id) => p.onThread(id)} onFullCard={p.onFullCard} />
-        <Git git={known ? known.git : null} now={known?.now ?? chat.now} href={`${base}/git`} />
+        <Git slug={panel.slug} admin={p.admin} refresh={() => refresh(n => n + 1)} git={known ? known.git : null} now={known?.now ?? chat.now} href={`${base}/git`} />
         {/* (the page's own data has these at once; held until the panel's first answer, so they don't move down as the
             tickets and git above them come: the panel fills once) */}
         {got ? (
@@ -305,11 +307,12 @@ function Tickets({ data, slug, threadId, board, onOpenThread, onFullCard }: { da
   );
 }
 
-function Git({ git, now, href }: { git: PanelGit | null; now: string; href: string }) {
+function Git({ slug, admin, refresh, git, now, href }: { slug: string; admin: boolean; refresh: () => void; git: PanelGit | null; now: string; href: string }) {
   const g = git;
   return (
     <section className="chf-pp-sec" aria-labelledby="chf-pp-git" aria-busy={!g || g.state === "reading"}>
       <SectionHead id="chf-pp-git" title="Git">
+        {admin && g?.state === "ok" && <PanelPush key={slug} slug={slug} git={g} refresh={refresh} />}
         <Link className="chf-pp-more" href={href}>
           history <ArrowRight aria-hidden />
         </Link>

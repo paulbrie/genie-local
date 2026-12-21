@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { ChevronRight, GitBranch } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { elapsed } from "@/lib/chief/chat-core";
@@ -27,7 +28,8 @@ export function reportedWork(w: WorkerView, member: TeamMember | null): Assignme
   };
 }
 
-export function DelegatedWork({ workers, now, title }: { workers: Assignment[]; now: string; title: string }) {
+export function DelegatedWork({ workers, now, title, inline = false }: { workers: Assignment[]; now: string; title: string; inline?: boolean }) {
+  const [expanded, setExpanded] = useState(true);
   if (!workers.length) return null;
   const counts = new Map<MemberState, number>();
   for (const w of workers) counts.set(w.state, (counts.get(w.state) ?? 0) + 1);
@@ -37,6 +39,56 @@ export function DelegatedWork({ workers, now, title }: { workers: Assignment[]; 
       {workers.map(w => <span key={w.key} className={`flex-1 ${bars[w.state]}`} />)}
     </span>
   );
+  const tree = (
+    <ul className="ml-2 border-l pl-4">
+      {workers.map(w => (
+        <li key={w.key} className="relative pt-2 before:absolute before:top-7 before:-left-4 before:w-4 before:border-t">
+          <details className="group rounded-lg border open:bg-muted/30">
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg p-2 hover:bg-muted">
+              <ChevronRight aria-hidden className="size-4 shrink-0 group-open:rotate-90" />
+              <span className="min-w-0 flex-1">
+                <strong className="font-medium">{w.name}</strong>
+                <span className="block text-xs text-muted-foreground">
+                  {[w.model, w.since && elapsed(w.since, new Date(w.endedAt ?? now))].filter(Boolean).join(" · ")}
+                </span>
+              </span>
+              <StaffState state={w.state} />
+            </summary>
+            <dl className="grid gap-2 border-t p-3 text-xs">
+              {[
+                ["Thread", w.thread && `T-${w.thread.id} · ${w.thread.title}`],
+                ["Brief", w.brief], ["Chief’s note", w.note], ["Worker update", w.doing],
+                ["Started", w.since && formatDateTime(w.since)],
+                ["Last report", w.updatedAt && formatDateTime(w.updatedAt)],
+                ["Ended", !w.updatedAt && w.endedAt && formatDateTime(w.endedAt)],
+              ].map(([label, value]) => value && (
+                <div key={String(label)}>
+                  <dt className="font-medium text-muted-foreground">{label}</dt>
+                  <dd className="whitespace-pre-wrap">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+        </li>
+      ))}
+    </ul>
+  );
+  if (inline) {
+    return (
+      <section className="shrink-0 [overflow-wrap:anywhere]" aria-label="Delegated work">
+        <button type="button" className="grid w-full cursor-pointer gap-2 rounded-md py-1 text-left text-xs hover:bg-muted"
+          aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
+          <span className="flex items-center gap-2">
+            <ChevronRight aria-hidden className={expanded ? "size-4 shrink-0 rotate-90" : "size-4 shrink-0"} />
+            <strong className="chf-h">Delegated work</strong>
+            <span className="ml-auto text-right text-muted-foreground">{summary}</span>
+          </span>
+          {progress}
+        </button>
+        <div hidden={!expanded}>{tree}</div>
+      </section>
+    );
+  }
   return (
     <Dialog>
       <DialogTrigger className="grid min-w-0 shrink-0 cursor-pointer gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted">
@@ -56,38 +108,7 @@ export function DelegatedWork({ workers, now, title }: { workers: Assignment[]; 
         </div>
         <div className="min-w-0 overflow-y-auto overscroll-contain pr-1 [overflow-wrap:anywhere]">
           <h3 className="flex items-center gap-2 font-medium"><GitBranch aria-hidden className="size-4 shrink-0" />{title}</h3>
-          <ul className="ml-2 border-l pl-4">
-            {workers.map(w => (
-              <li key={w.key} className="relative pt-2 before:absolute before:top-7 before:-left-4 before:w-4 before:border-t">
-                <details className="group rounded-lg border open:bg-muted/30">
-                  <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg p-2 hover:bg-muted">
-                    <ChevronRight aria-hidden className="size-4 shrink-0 group-open:rotate-90" />
-                    <span className="min-w-0 flex-1">
-                      <strong className="font-medium">{w.name}</strong>
-                      <span className="block text-xs text-muted-foreground">
-                        {[w.model, w.since && elapsed(w.since, new Date(w.endedAt ?? now))].filter(Boolean).join(" · ")}
-                      </span>
-                    </span>
-                    <StaffState state={w.state} />
-                  </summary>
-                  <dl className="grid gap-2 border-t p-3 text-xs">
-                    {[
-                      ["Thread", w.thread && `T-${w.thread.id} · ${w.thread.title}`],
-                      ["Brief", w.brief], ["Chief’s note", w.note], ["Worker update", w.doing],
-                      ["Started", w.since && formatDateTime(w.since)],
-                      ["Last report", w.updatedAt && formatDateTime(w.updatedAt)],
-                      ["Ended", !w.updatedAt && w.endedAt && formatDateTime(w.endedAt)],
-                    ].map(([label, value]) => value && (
-                      <div key={String(label)}>
-                        <dt className="font-medium text-muted-foreground">{label}</dt>
-                        <dd className="whitespace-pre-wrap">{value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </details>
-              </li>
-            ))}
-          </ul>
+          {tree}
         </div>
       </DialogContent>
     </Dialog>

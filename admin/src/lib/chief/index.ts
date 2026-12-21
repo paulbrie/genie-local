@@ -470,6 +470,10 @@ function runsNow(): Promise<Set<string> | null> {
   return value;
 }
 
+export function refreshPanelGit() {
+  delete g.__chiefGit;
+}
+
 /**
  * The handlers of /api/chief/project (src/app/api/chief/project): the project panel beside a thread. Its git is its Git
  * page's repositories (listRepos), or this server's own (ADMIN_REPO) when the project's folder is a clone of it, kept

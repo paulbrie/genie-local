@@ -128,6 +128,17 @@ function useMedia(query: string): boolean {
   );
 }
 
+function projectSpec(who: string): PaneSpec {
+  return {
+    cssVar: "--chf-panel-w",
+    storageKey: `admin.chief.projectWidth.${who}`,
+    min: 320,
+    max: grid => grid.clientWidth - MAIN_MIN - (grid.querySelector<HTMLElement>(":scope > .chf-rail")?.offsetWidth ?? 264),
+    edge: "left",
+    label: "Resize the project panel",
+  };
+}
+
 /** The project panel's column (or its strip) beside the view now, in px; 0 when there is none. */
 function panelWidth(g: HTMLElement): number {
   return g.querySelector<HTMLElement>(":scope > .chf-pp-col")?.getBoundingClientRect().width ?? 0;
@@ -165,6 +176,7 @@ export function ChatView(p: ChatViewProps) {
   const { chat, threadId, view } = p;
   const thread = chat.thread && chat.thread.id === threadId ? chat.thread : null;
   const pane = p.mobile ? (p.phonePane === "threads" ? "rail" : view.kind === "thread" ? "thread" : view.kind === "general" ? "main" : "empty") : undefined;
+  const panelSpec = useMemo(() => projectSpec(chat.me.name), [chat.me.name]);
   const spec = useMemo(() => railSpec(chat.me.name), [chat.me.name]);
 
   // (stable, so a read re-renders only the messages that changed: MessageItem is memoised)
@@ -245,6 +257,7 @@ export function ChatView(p: ChatViewProps) {
       mode === "column" || mode === "strip"
         ? [
             <PanelColumn key="project" mode={mode} label={panelLabel} onCollapse={collapse}>
+              {mode === "column" && <PaneHandle spec={panelSpec} controls="chf-pp" />}
               {panelBody(<CollapseButton onCollapse={collapse} />)}
             </PanelColumn>,
           ]

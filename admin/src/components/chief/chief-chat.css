@@ -276,7 +276,11 @@
 }
 
 .chf-chat[data-panel="column"] {
-  @apply xl:grid-cols-[var(--chf-rail-w,264px)_minmax(0,1fr)_var(--chf-panel-w)];
+  /* Bound both saved widths immediately when returning from General or a collapsed panel. */
+  @media (width >= 80rem) {
+    --rail: clamp(220px, var(--chf-rail-w, 264px), 100% - 680px);
+    grid-template-columns: var(--rail) minmax(0, 1fr) clamp(320px, var(--chf-panel-w), 100% - var(--rail) - 360px);
+  }
 }
 
 .chf-chat[data-panel="strip"] {
@@ -1987,13 +1991,21 @@
 /* ─── The project panel beside a thread (project-panel.tsx; step 2 of D-73) ─ */
 
 /*
- * From xl the third column (360 to 420 px: --chf-panel-w), or a strip with its handle once collapsed; under xl the same
+ * From xl the third column (resizable, initially 360 to 420 px: --chf-panel-w), or a strip with its handle once collapsed; under xl the same
  * content in a sheet (the whole screen on a phone). Quiet headings as the rail's, the tickets as the rail's block draws
  * them (its rows are a container's: .chf-pp-tk), meta text foreground at 60% in light and muted-foreground in dark, as
  * the tickets' and the timeline's. --chf-pp-ground: what a ticket's or a timeline's dot is cut out of.
  */
 .chf-pp-col {
   @apply relative hidden min-h-0 flex-col border-l bg-background xl:flex;
+}
+
+.chf-pp-col > .chf-resize::after {
+  @apply top-1/2 h-10 w-1 -translate-y-1/2 rounded-full bg-foreground/25;
+}
+
+.chf-pp-col > .chf-resize:is(:hover, :focus-visible)::after {
+  @apply bg-foreground/70;
 }
 
 .chf-pp-col[data-mode="strip"] {

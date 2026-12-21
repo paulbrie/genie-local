@@ -76,7 +76,7 @@ export async function pushBranch(
   repoDir: string,
   view: GraphView,
   env: Record<string, string> = {},
-  opts: { timeoutMs?: number; onStart?: (dir: string, branch: string) => void } = {},
+  opts: { expected?: { branch: string; sha: string }; timeoutMs?: number; onStart?: (dir: string, branch: string) => void } = {},
 ): Promise<{ dir: string; branch: string; pushed: number; created: boolean }> {
   return withRepoLock("push", async () => {
     const dir = await dirOf(repoDir, view);
@@ -88,6 +88,10 @@ export async function pushBranch(
       () => false,
     );
     const ref = `refs/heads/${sync.branch}`;
+    if (opts.expected && (opts.expected.branch !== sync.branch ||
+        (await git(dir, ["rev-parse", "--short", ref])).trim() !== opts.expected.sha)) {
+      throw new Error("Branch or latest commit changed. Review the new commits before pushing.");
+    }
     opts.onStart?.(dir, sync.branch);
     try {
       await git(dir, ["push", "--porcelain", ...(hasUpstream ? [] : ["--set-upstream"]), "origin", `${ref}:${ref}`], opts.timeoutMs ?? 120_000, env);
