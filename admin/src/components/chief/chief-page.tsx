@@ -16,7 +16,7 @@ import { openTerminal } from "@/store/terminals";
 
 import { ChiefModelPicker } from "./chief-model-picker";
 import { ChatView } from "./chat-view";
-import { ChatBar, TeamButton, TeamPanel, useTeam } from "./chief-extras";
+import { ChatBar, useTeam } from "./chief-extras";
 import { DecisionsView } from "./decisions-view";
 import { type UsageBy, UsageTotal, UsageView } from "./usage-view";
 import { useVoiceCall } from "./voice-call";
@@ -105,7 +105,6 @@ export function ChiefPage() {
   // (a phone: the header's roll call keeps its numbers and drops its words, so the header keeps two lines)
   const narrow = useIsMobile("(max-width: 639px)");
   const team = useTeam();
-  const [teamOpen, setTeamOpen] = useState(false);
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((t) => t + 1), []);
   // The page keeps its address (replaceState, no navigation); the project filter whatever the tab.
@@ -220,7 +219,6 @@ export function ChiefPage() {
           </span>
         )}
         {admin && chief && <ChiefModelPicker chief={chatReady?.chief ?? chief} reload={reload} />}
-        <TeamButton team={team?.team ?? null} now={team?.now ?? ""} compact={narrow} open={teamOpen} onToggle={() => setTeamOpen((v) => !v)} />
         <UsageTotal on={admin} compact={narrow} open={current === "usage"} onOpen={() => go("usage")} />
         <div className="chf-tabs" role="tablist" aria-label="Chief of Staff">
           {tabs.map((t) => (
@@ -243,7 +241,6 @@ export function ChiefPage() {
         </span>
       </header>
       <div className="chf-notes">
-        {teamOpen && <TeamPanel team={team?.team ?? null} now={team?.now ?? new Date().toISOString()} chiefName={chiefName} onOpenThread={(id) => onThread(id)} onClose={() => setTeamOpen(false)} />}
         {error && <p className="chf-banner" data-tone="warn">{error}</p>}
         {page && !page.ready && <p className="chf-banner" data-tone="warn">{page.message}</p>}
         {chat && !chat.ready && page?.ready && <p className="chf-banner" data-tone="warn">{chat.message}</p>}

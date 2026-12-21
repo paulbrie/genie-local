@@ -173,7 +173,7 @@ export type ThreadSummary = {
   ticket: number | null;
   /** one line under the title: where it stands, else its project and ticket, else who opened it */
   line: string;
-  openerLine?: boolean;
+  openerLine?: "google" | "person";
   badge: string;
   waitingDecisions: number;
   openDecisions: number;
@@ -258,7 +258,7 @@ export function threadSummary(f: ThreadFacts, seen: Map<number, Date> | null, no
     projectTag: tagOf(f.project, projects),
     ticket: f.ticket,
     line,
-    ...(!f.summary && !f.ticket && f.origin === "user" && f.createdByName ? { openerLine: true } : {}),
+    ...(!f.summary && !f.ticket && f.origin === "user" && f.createdByName ? { openerLine: f.createdBySubject?.startsWith("user:") ? "google" : "person" } : {}),
     badge: threadBadge({ view, waitingDecisions: f.waitingDecisions, liveWorkers: f.liveWorkers, lastOutcome: f.lastOutcome, startedLive: iso(f.startedLive) }, now),
     waitingDecisions: f.waitingDecisions,
     openDecisions: f.openDecisions,
