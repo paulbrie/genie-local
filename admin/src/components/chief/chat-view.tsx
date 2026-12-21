@@ -25,6 +25,8 @@ import { CHIEF_RECOUNT_EVENT } from "@/lib/use-nav-badges";
 
 import { postAnswers } from "./answers-client";
 import { call, errorOf } from "./chat-client";
+import { ChiefModel, chiefLabel } from "./chief-model";
+import { ThreadTokens } from "./thread-usage";
 import { DelegatedWork, reportedWork } from "./delegated-work";
 import { MessageList, ProjectTag, QuickDecision, StaffState, ThreadPill, useQuickAnswer } from "./chat-parts";
 import { RequestBox, TicketsBlock } from "./chief-extras";
@@ -344,7 +346,7 @@ function Rail({ chat, threadId, view, onThread, reload, mobile, onFullCard, hand
         >
           <span className="chf-dot" data-on={chat.main.unread ? "" : undefined} />
           <span className="chf-rail-main">
-            <span className="chf-rail-title">{GENERAL.name}</span>
+            <span className="chf-rail-title">{GENERAL.name} <ChiefModel chief={chat.chief} /></span>
             <span className="chf-rail-line">{GENERAL.line}</span>
           </span>
           <Pin className="chf-rail-pin" aria-hidden />
@@ -357,7 +359,7 @@ function Rail({ chat, threadId, view, onThread, reload, mobile, onFullCard, hand
                 {g.label} · {g.items.length}
               </h2>
               {g.items.map((t) => (
-                <RailItem key={t.id} t={t} now={chat.now} current={t.id === threadId && !mobile} onOpen={() => onThread(t.id)} />
+                <RailItem chief={chat.chief} key={t.id} t={t} now={chat.now} current={t.id === threadId && !mobile} onOpen={() => onThread(t.id)} />
               ))}
             </section>
           ) : null,
@@ -438,7 +440,7 @@ function ProjectFilter({ starred, value, onChange }: { starred: StarredProject[]
  * the state pill at the right. Its name to a screen reader starts with the number (railLabel). A working thread's line,
  * what it is doing now (Muse's, or the latest staff line: doing-line.tsx), runs under the title across the row.
  */
-function RailItem({ t, now, current, onOpen }: { t: ThreadSummary; now: string; current: boolean; onOpen: () => void }) {
+function RailItem({ chief, t, now, current, onOpen }: { chief: Ready["chief"]; t: ThreadSummary; now: string; current: boolean; onOpen: () => void }) {
   return (
     <button
       type="button"
@@ -448,7 +450,7 @@ function RailItem({ t, now, current, onOpen }: { t: ThreadSummary; now: string; 
       data-doing={t.doing ? "" : undefined}
       onClick={onOpen}
       aria-current={current ? "true" : undefined}
-      aria-label={`${railLabel({ id: t.id, title: t.title, view: t.view, badge: t.badge, projectLabel: t.projectTag?.label, line: t.line, unread: t.unread })}${t.doing ? `, ${doingWords(t.doing, now)}` : ""}`}
+      aria-label={`${railLabel({ id: t.id, title: t.title, view: t.view, badge: t.badge, projectLabel: t.projectTag?.label, line: t.line, unread: t.unread })}, ${chiefLabel(chief, !!t.closedAt)}${t.doing ? `, ${doingWords(t.doing, now)}` : ""}`}
     >
       <span className="chf-dot" data-on={t.unread ? "" : undefined} />
       <span className="chf-rail-main">
@@ -456,6 +458,7 @@ function RailItem({ t, now, current, onOpen }: { t: ThreadSummary; now: string; 
         {t.doing && <DoingLine doing={t.doing} now={now} place="rail" />}
         <span className="chf-rail-sub">
           <span className="chf-rail-id">T-{t.id}</span>
+          <ChiefModel chief={chief} closed={!!t.closedAt} />
           {t.projectTag && <ProjectTag tag={t.projectTag} />}
           {t.line && <span className="chf-rail-line">{t.line}</span>}
         </span>
@@ -488,7 +491,7 @@ function GeneralPane(p: ChatViewProps & { onOpenThread: (id: number) => void; on
           <ArrowLeft /> Threads
         </Button>
         <div className="chf-thread-titles">
-          <h2 className="chf-thread-title">{GENERAL.name}</h2>
+          <h2 className="chf-thread-title">{GENERAL.name} <ChiefModel chief={p.chat.chief} /></h2>
           <div className="chf-thread-meta">
             <span className="chf-muted">{GENERAL.line}. Everyone on this server and the chief read and write here.</span>
           </div>
@@ -606,6 +609,8 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
           <h2 className="chf-thread-title">{t.title}</h2>
           <div className="chf-thread-meta">
             <ThreadPill view={t.view} liveWorkers={t.liveWorkers} />
+            <ChiefModel chief={p.chat.chief} closed={!!t.closedAt} />
+            {p.admin && <ThreadTokens key={t.id} id={t.id} />}
             <span className="chf-mono">T-{t.id}</span>
             {t.projectTag && t.project && t.projectTag.known && (
               <Link className="chf-ptag chf-ptag-link" data-known="" href={`/projects/${encodeURIComponent(t.project)}`}>

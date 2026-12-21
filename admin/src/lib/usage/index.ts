@@ -13,6 +13,7 @@ import { chiefSessions } from "@/lib/terminals";
 
 import { type Reading, usageApi, type UsageApi } from "./api";
 import { type Places, rollup, type RollupReport, type RollupStore } from "./rollup";
+import { threadUsage } from "./thread";
 import * as store from "./store";
 
 // The Usage tab in the app (AGENTS.md "Chief of Staff page: usage"): its routes on the app's database, and the reading
@@ -100,6 +101,7 @@ export function usageRoutes(): UsageApi {
   return usageApi({
     who: viewerOfRequest,
     store: {
+      threadUsage: async (id) => threadUsage(await store.taskReadings(db, id), p.museState),
       readSums: (w) => store.readSums(db, w),
       dayTotal: (day) => store.dayTotal(db, day),
       staffLinks: () => store.staffLinks(db),

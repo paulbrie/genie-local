@@ -108,7 +108,7 @@ export type DecisionView = {
 
 export type OutcomeView = { number: number; title: string; kind: DecisionKind; outcome: OutcomeKind; text: string; ref: string | null; at: string; state: DecisionState };
 
-export type ChiefView = { name: string | null; status: string | null; problem: string | null };
+export type ChiefView = { model?: string | null; name: string | null; status: string | null; problem: string | null };
 
 export type PageData =
   | {

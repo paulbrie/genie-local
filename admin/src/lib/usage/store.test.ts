@@ -16,7 +16,7 @@ import type { Db } from "../chief/store";
 import { dayWindow, type Tokens } from "./core";
 import { seenKey, type DeltaRow } from "./parse";
 import { rollup, type Places, type RollupStore } from "./rollup";
-import { commitRead, cursors, dayTotal, pruneSeen, readSums, setWhole, staffLinks, UsageNotReady, voiceSeconds, type Cursor } from "./store";
+import { taskReadings, chiefModel, commitRead, cursors, dayTotal, pruneSeen, readSums, setWhole, staffLinks, UsageNotReady, voiceSeconds, type Cursor } from "./store";
 import { claudeLine } from "./testing";
 
 const URL = process.env.USAGE_TEST_DATABASE_URL;
@@ -52,6 +52,23 @@ describe("the usage history in the database", { skip: !URL && "no USAGE_TEST_DAT
     await q("delete from chief_thread_workers");
     await q("delete from chief_messages");
     await q("delete from chief_threads");
+  });
+
+  it("attributes each session once and separates the chief from delegated models", async () => {
+    const [a, b] = await q<{ id: number }>("insert into chief_threads (title) values ('First thread'), ('Next thread') returning id");
+    await q(`insert into chief_thread_workers (thread_id, name, state, agent_id) values
+      ($1, 'Build', 'running', 'aaa1'), ($1, 'Repeat', 'finished', 'aaa1'),
+      ($1, 'Check', 'finished', 'codex-session1'), ($2, 'Reuse', 'running', 'aaa1')`, [a.id, b.id]);
+    await q(`insert into usage_daily (source, model, session, agent, day, input, last_at) values
+      ('claude','opus@long','s1','','2026-12-19',99,now() - interval '1 day'),
+      ('claude','sonnet','s1','aaa1','2026-12-19',5,now()),
+      ('claude','sonnet','s1','aaa1','2026-12-20',6,now()),
+      ('codex','gpt','session1','','2026-12-19',12,now())`);
+    assert.equal(await chiefModel(db, "s1"), "opus");
+    assert.deepEqual((await taskReadings(db, a.id)).map(r => [r.name, r.tokens?.input]), [
+      ["Build", 11], ["Repeat", undefined], ["Check", 12],
+    ]);
+    assert.equal((await taskReadings(db, b.id))[0].tokens, null);
   });
 
   it("a read's sums, its answers and its cursor are kept together; read again from the same place, refused", async () => {

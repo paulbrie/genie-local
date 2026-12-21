@@ -30,6 +30,7 @@ import {
   type UnitSum,
   type UsageSource,
 } from "./core";
+import type { ThreadUsage } from "./thread";
 import type { RollupReport } from "./rollup";
 import { UsageNotReady } from "./store";
 
@@ -39,6 +40,7 @@ export type Reading = { running: boolean; lastAt: string | null; report: RollupR
 export type UsageApiDeps = {
   who: (req: Request) => Promise<Viewer | null>;
   store: {
+    threadUsage: (id: number) => Promise<ThreadUsage>;
     readSums: (w: DayWindow) => Promise<{ models: ModelSum[]; units: UnitSum[]; days: DaySum[]; spans: SourceSpan[] }>;
     dayTotal: (day: string) => Promise<Tokens>;
     staffLinks: () => Promise<{ staff: StaffLink[]; threads: ThreadInfo[] }>;
@@ -144,10 +146,16 @@ export function usageApi(d: UsageApiDeps) {
       const me = await d.who(req);
       if (!me) return fail(401, "Sign in first.");
       if (!me.admin) return fail(403, NOT_ADMIN_USAGE);
+      const thread = new URL(req.url).searchParams.get("thread");
+      if (thread !== null && (!/^[1-9]\d*$/.test(thread) || Number(thread) > 2147483647)) return fail(400, "Invalid thread.");
       const t = now();
       const w = dayWindow(t);
       const reading = await d.reading(WAIT_MS);
       try {
+        if (thread !== null) {
+          const usage = await d.store.threadUsage(Number(thread));
+          return json(200, { ready: true, ...usage, updating: reading.running || !!reading.report?.pending, error: reading.error });
+        }
         const [sums, links, voice] = await Promise.all([d.store.readSums(w), d.store.staffLinks(), d.store.voiceSeconds(w)]);
         const { rows, total } = modelRows(sums.models);
         const { groups, projects } = groupRows(sums.units, links.staff, links.threads);

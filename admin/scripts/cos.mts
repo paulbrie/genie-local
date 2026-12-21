@@ -149,7 +149,7 @@ const USAGE = `usage: cos decide open --kind <${DECISION_KINDS.join("|")}> --tit
           | thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
           | thread project <T-n> <slug|none> | thread doing <T-n>
           | thread staff <T-n> --name "…" --state <${WORKER_STATES.join("|")}> [--note "…"] [--agent <its id>] [--model <name>]
-              (--agent: always for a sub-agent you started; --model: what it runs on, for staff that isn't one)`;
+              (--agent: Claude agent id, muse-<job-id> or codex-<session-uuid> for usage tracking; --model: the worker model)`;
 
 class Usage extends Error {}
 

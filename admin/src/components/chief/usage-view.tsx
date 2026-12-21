@@ -479,7 +479,7 @@ export function UsageView({ admin, by, onBy, onOpenThread }: { admin: boolean; b
             {data.groups.length ? <GroupTable groups={orderGroups(data.groups, range)} range={range} exact={exact} onOpenThread={onOpenThread} /> : <p className="chf-us-empty">Nothing counted yet.</p>}
             <p className="chf-us-note">
               A thread&apos;s tokens are its staffers&apos; own: the agents its staff lines name with their id (<code>thread staff … --agent</code>), each one&apos;s transcript, on whatever model it ran.
-              Staff reported without an id, Codex runs and Muse aren&apos;t joined to a thread. The chief&apos;s own turns stay its own.
+              This table covers Claude staff transcripts. Open Token usage in a thread to include linked Codex sessions and Muse jobs. The chief&apos;s own turns stay separate.
             </p>
           </div>
           <div className="chf-us-block">

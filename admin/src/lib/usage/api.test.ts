@@ -36,6 +36,7 @@ function deps(over: { ready?: boolean; calls?: string[] } = {}): UsageApiDeps {
   return {
     who: async (r) => (new URL(r.url).searchParams.get("as") === "admin" ? ADMIN : new URL(r.url).searchParams.get("as") === "member" ? MEMBER : null),
     store: {
+      threadUsage: async id => ({ tasks: [{ name: "task " + id, models: [] }] }),
       readSums: async () => {
         calls.push("readSums");
         if (over.ready === false) notReady();
@@ -162,4 +163,14 @@ describe("the usage routes", () => {
     const b = (await (await api.total(req("admin"))).json()) as TotalData;
     assert.equal(b.ready, false);
   });
+});
+
+it("restricts task totals to admins and returns just the requested thread", async () => {
+  const api = usageApi(deps());
+  const read = (user: string, id: string) => api.usage(new Request(req(user).url + "&thread=" + id));
+  assert.equal((await read("member", "3")).status, 403);
+  assert.equal((await read("admin", "-1")).status, 400);
+  const data = await (await read("admin", "3")).json();
+  assert.deepEqual(data.tasks, [{ name: "task 3", models: [] }]);
+  assert.equal(data.groups, undefined);
 });

@@ -72,6 +72,15 @@ Keep a short list of your workers as you go: the id, its area, the files it chan
 command. Attach images with `-i`. Its shell sandbox may not work on a box: then have it answer from what the prompt and
 the images give it. It sends what you give it to an outside company: customer documents only with the owner's word.
 
+### Record usage for thread tasks
+
+For every delegated task in a thread, run `npm --prefix /opt/project/admin run -s cos -- thread staff T-N
+--name "short task title" --state running --model "model name" --agent ID`. Use a fresh, distinct task title per
+run, including retries. Update the same title on completion with `--state finished` or `--state failed`.
+For Claude give the actual subagent ID. For Muse use `muse-<job-id>` from the run, for Codex use
+`codex-<session-uuid>` from the CLI. If the ID is pending, omit --agent and supply it on the next update.
+Never guess an ID. A reused session counts only once, against its first linked task.
+
 ## The brief
 
 An agent knows only what you write. Include:

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { chiefModel } from "@/lib/usage/store";
 import { db } from "@/db";
 import { agentFileOf, getTeam, sessionOfTerminal } from "@/lib/agent-team";
 import { termReader } from "@/lib/agent-term";
@@ -428,7 +429,13 @@ export function chatRoutes(): ChatApi {
       setProject: (id, project) => chat.setThreadProject(db, id, project),
     },
     who: viewerOfRequest,
-    chief: chiefNow,
+    chief: async () => {
+      const chief = await chiefNow();
+      if (!chief.name || !chief.status?.startsWith("claude")) return chief;
+      const session = await sessionOfTerminal(chief.name).catch(() => null);
+      const model = session ? await chiefModel(db, session).catch(() => null) : null;
+      return { ...chief, model };
+    },
     posted: kickChiefSweeper,
     team: chiefTeam,
     terminals: terminalsNow,

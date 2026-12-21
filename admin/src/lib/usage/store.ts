@@ -241,3 +241,33 @@ export async function voiceSeconds(db: Db, w: DayWindow): Promise<{ today: numbe
     throw e;
   }
 }
+
+// Attribute a reused worker once, in the same thread as groupRows. Leave
+// unmatched tasks visible even before the first usage rollup.
+export async function taskReadings(db: Db, threadId: number) {
+  return ready(async () => {
+    const data = await rows<SumRow & { name: string; link: string | null; model: string | null }>(db, sql`
+      with workers as (
+        select id, name, thread_id, agent_id,
+          row_number() over (partition by agent_id order by thread_id, id) as occurrence
+        from chief_thread_workers
+      ), tasks as (
+        select id, name, case when occurrence = 1 then nullif(agent_id, '') end as link
+        from workers where thread_id = ${threadId}
+      )
+      select t.name, t.link, u.model, ${SUMS}
+      from tasks t left join usage_daily u on
+        (u.source = 'claude' and u.agent <> '' and u.agent = t.link)
+        or (u.source = 'codex' and 'codex-' || u.session = t.link and u.session <> '')
+      group by t.id, t.name, t.link, u.model order by t.id, u.model`);
+    return data.map(r => ({ name: r.name, link: r.link, model: r.model, tokens: r.model === null ? null : tokensOf(r) }));
+  });
+}
+
+/** Only the parent session, excluding every worker and advisor transcript. */
+export async function chiefModel(db: Db, session: string): Promise<string | null> {
+  const [record] = await rows<{ model: string }>(db, sql`
+    select model from usage_daily where source = 'claude' and session = ${session}
+    and agent = '' and last_at is not null order by last_at desc limit 1`);
+  return record?.model.split("@")[0] || null;
+}

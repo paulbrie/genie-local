@@ -773,7 +773,8 @@ const workerOf = (r: WorkerRow): Worker => ({
   name: r.name,
   state: r.state,
   note: r.note,
-  agentId: r.agent_id ?? null,
+  // External usage references cannot open a Claude agent in the team overlay.
+  agentId: /^(?:muse|codex)-/.test(r.agent_id ?? "") ? null : r.agent_id ?? null,
   model: r.model ?? null,
   startedAt: date(r.started_at)!,
   updatedAt: date(r.updated_at)!,
