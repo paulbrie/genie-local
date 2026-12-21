@@ -47,8 +47,13 @@ export function ChiefModelPicker({ chief, reload }: { chief: ChiefView; reload: 
       }
       setOpen(next);
     }}>
-      <DialogTrigger render={<Button size="sm" variant="outline" />}>
-        Chief model <ChevronDown aria-hidden />
+      <DialogTrigger
+        render={<Button size="sm" variant="outline" />}
+        aria-label={`Chief model · ${active}`}
+        title={`Chief model · ${active}`}
+      >
+        <span className="max-w-[min(48vw,16rem)] truncate">{active === "None" ? "Chief model" : active}</span>
+        <ChevronDown aria-hidden />
       </DialogTrigger>
       <DialogContent>
         <DialogTitle>Default Chief model</DialogTitle>
