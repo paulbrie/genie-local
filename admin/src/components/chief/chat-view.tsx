@@ -18,6 +18,7 @@ import { agentTarget, memberOf, parseSeen, seenKeyOf, standsKey, standsOpen, sta
 import type { TeamMember, TeamView } from "@/lib/chief/team-core";
 import { compactAge, liveOn, starredWords, type StarredProject } from "@/lib/chief/tickets-core";
 import { columnsFor, PANEL_QUERY, panelCollapsed, panelFor, panelKey, panelMode, type View } from "@/lib/chief/layout-core";
+import { WorkBar } from "./delegated-work";
 import { foldTimeline, linesInTimeline, TIMELINE_SHOWN, type TimelineItem } from "@/lib/chief/timeline-core";
 import { confirmDialog, promptDialog } from "@/lib/ask";
 import { formatDateTime } from "@/lib/format";
@@ -485,6 +486,9 @@ function RailItem({ chief, t, now, current, onOpen }: { chief: Ready["chief"]; t
           {t.projectTag && <ProjectTag tag={t.projectTag} />}
           {t.line && <span className="chf-rail-line">{t.line}</span>}
         </span>
+        {t.view === "working" && t.liveWorkers > 0 && !!t.workerStates?.length && (
+          <WorkBar states={t.workerStates} compact />
+        )}
       </span>
       {railGroup(t.view) === "done" && isOutcomeKind(t.badge) ? (
         <OutcomePill outcome={t.badge} />

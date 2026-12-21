@@ -28,17 +28,21 @@ export function reportedWork(w: WorkerView, member: TeamMember | null): Assignme
   };
 }
 
+export function WorkBar({ states, compact = false }: { states: MemberState[]; compact?: boolean }) {
+  return (
+    <span aria-hidden className={`flex gap-0.5 overflow-hidden rounded-full ${compact ? "mt-1 h-1" : "h-1.5"}`}>
+      {states.map((state, index) => <span key={index} className={`flex-1 ${bars[state]}`} />)}
+    </span>
+  );
+}
+
 export function DelegatedWork({ workers, now, title, inline = false }: { workers: Assignment[]; now: string; title: string; inline?: boolean }) {
   const [expanded, setExpanded] = useState(true);
   if (!workers.length) return null;
   const counts = new Map<MemberState, number>();
   for (const w of workers) counts.set(w.state, (counts.get(w.state) ?? 0) + 1);
   const summary = Array.from(counts, ([state, count]) => count + " " + state).join(" · ");
-  const progress = (
-    <span aria-hidden className="flex h-1.5 gap-0.5 overflow-hidden rounded-full">
-      {workers.map(w => <span key={w.key} className={`flex-1 ${bars[w.state]}`} />)}
-    </span>
-  );
+  const progress = <WorkBar states={workers.map(w => w.state)} />;
   const tree = (
     <ul className="ml-2 border-l pl-4">
       {workers.map(w => (

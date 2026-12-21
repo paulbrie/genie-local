@@ -177,6 +177,7 @@ export type ThreadSummary = {
   waitingDecisions: number;
   openDecisions: number;
   liveWorkers: number;
+  workerStates?: WorkerState[];
   unanswered: number;
   /** changed since this person looked */
   unread: boolean;
@@ -260,6 +261,7 @@ export function threadSummary(f: ThreadFacts, seen: Map<number, Date> | null, no
     waitingDecisions: f.waitingDecisions,
     openDecisions: f.openDecisions,
     liveWorkers: f.liveWorkers,
+    ...(view === "working" && f.liveWorkers && f.workerStates ? { workerStates: f.workerStates } : {}),
     unanswered: f.unanswered,
     unread: seen ? changedSinceSeen(f.lastChangeAt, seen.get(f.id) ?? null, f.closedAt, now) : false,
     changedAt: f.lastChangeAt.toISOString(),
