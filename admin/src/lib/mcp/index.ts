@@ -36,6 +36,7 @@ const limiters = () => (g.__mcpLimiters ??= { calls: new RateLimiter(), badBeare
 function chiefStateOf(c: { name: string | null; status: string | null }): ChiefState {
   if (!c.name) return "none";
   if (!c.status) return "unknown";
+  if (c.status.startsWith("codex-")) return c.status === "codex-input" ? "prompt" : "running";
   if (!c.status.startsWith("claude")) return "no_claude";
   return c.status === "claude-input" ? "prompt" : "running";
 }

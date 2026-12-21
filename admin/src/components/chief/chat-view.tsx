@@ -12,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { DecisionView } from "@/lib/chief/api";
 import type { ChatData, MessageView, ThreadDetail, ThreadSummary, WorkerView } from "@/lib/chief/chat-api";
 import { AUTO_CLOSE_MS, elapsed, GENERAL, railGroup, railLabel, threadMatches } from "@/lib/chief/chat-core";
-import { isYesNo, optionsOf, YES_VERB } from "@/lib/chief/core";
+import { isOutcomeKind, isYesNo, optionsOf, YES_VERB } from "@/lib/chief/core";
 import { plainLine } from "@/lib/chief/light-text";
 import { agentTarget, memberOf, parseSeen, seenKeyOf, standsKey, standsOpen, standsSeenKey, standsUpdated, withSeen } from "@/lib/chief/stands-core";
 import type { TeamMember, TeamView } from "@/lib/chief/team-core";
@@ -27,10 +27,9 @@ import { postAnswers } from "./answers-client";
 import { call, errorOf } from "./chat-client";
 import { ChiefModel, chiefLabel } from "./chief-model";
 import { ThreadTokens } from "./thread-usage";
-import { DelegatedWork, reportedWork } from "./delegated-work";
 import { MessageList, ProjectTag, QuickDecision, StaffState, ThreadPill, useQuickAnswer } from "./chat-parts";
 import { RequestBox, TicketsBlock } from "./chief-extras";
-import { agoText, clock, DeliveryPill, KindChip } from "./decision-card";
+import { agoText, clock, DeliveryPill, KindChip, OutcomePill } from "./decision-card";
 import { DoingLine, doingWords } from "./doing-line";
 import { LightText } from "./light-text";
 import { MAIN_MIN, PaneHandle, type PaneSpec } from "./pane-resize";
@@ -446,6 +445,7 @@ function RailItem({ chief, t, now, current, onOpen }: { chief: Ready["chief"]; t
       type="button"
       className="chf-rail-item"
       data-current={current ? "" : undefined}
+      data-group={railGroup(t.view)}
       data-closed={t.closedAt ? "" : undefined}
       data-doing={t.doing ? "" : undefined}
       onClick={onOpen}
@@ -463,7 +463,9 @@ function RailItem({ chief, t, now, current, onOpen }: { chief: Ready["chief"]; t
           {t.line && <span className="chf-rail-line">{t.line}</span>}
         </span>
       </span>
-      <ThreadPill view={t.view} text={t.badge} liveWorkers={t.liveWorkers} />
+      {railGroup(t.view) === "done" && isOutcomeKind(t.badge) ? (
+        <OutcomePill outcome={t.badge} />
+      ) : <ThreadPill view={t.view} text={t.badge} liveWorkers={t.liveWorkers} />}
     </button>
   );
 }
@@ -727,12 +729,6 @@ function Stands({ t, atWork, now, who, team, chiefName }: { t: ThreadDetail; atW
             <DoingLine doing={t.doing!} now={now} place="rail" />
           </span>
         )}
-        <DelegatedWork
-          key={t.id}
-          title={`T-${t.id} · ${t.title}`}
-          now={now}
-          workers={t.workers.map(w => reportedWork(w, memberOf(team?.members, t.id, w.name)))}
-        />
       </div>
       {open && (
         <div className="chf-pin-body" id="chf-pin-body">

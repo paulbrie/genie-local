@@ -10,7 +10,7 @@ import { StaffState } from "./chat-parts";
 
 const bars = {
   running: "bg-violet-500", waiting: "bg-amber-500", quiet: "bg-amber-500",
-  finished: "bg-teal-600", failed: "bg-destructive", stopped: "bg-muted-foreground",
+  finished: "bg-foreground/40", failed: "bg-destructive", stopped: "bg-muted-foreground",
 };
 
 type Assignment = Pick<TeamMember, "key" | "name" | "state" | "since" | "endedAt" | "brief" | "note" | "doing" | "model" | "thread"> & {
@@ -39,7 +39,7 @@ export function DelegatedWork({ workers, now, title }: { workers: Assignment[]; 
   );
   return (
     <Dialog>
-      <DialogTrigger className="grid min-w-0 cursor-pointer gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted">
+      <DialogTrigger className="grid min-w-0 shrink-0 cursor-pointer gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted">
         <span className="flex items-center gap-2">
           <GitBranch aria-hidden className="size-3.5 shrink-0" />
           <strong>Delegated work</strong>

@@ -15,6 +15,7 @@ import { elapsed, railLabel } from "@/lib/chief/chat-core";
 import type { PanelFor } from "@/lib/chief/layout-core";
 import { plainLine } from "@/lib/chief/light-text";
 import { changesWords, ownFacts, panelDecisions, panelThreads, shortSubject, syncWords, threadIdsOf, ticketsWords, withChiefWords, type PanelData, type PanelGit } from "@/lib/chief/panel-core";
+import { memberOf } from "@/lib/chief/stands-core";
 import type { TeamView } from "@/lib/chief/team-core";
 import { compactAge } from "@/lib/chief/tickets-core";
 import { formatDateTime } from "@/lib/format";
@@ -23,6 +24,7 @@ import { call, errorOf } from "./chat-client";
 import { QuickDecision, StaffState, ThreadPill, useQuickAnswer } from "./chat-parts";
 import { TicketLine } from "./chief-extras";
 import { clock } from "./decision-card";
+import { DelegatedWork, reportedWork } from "./delegated-work";
 import { StaffTerminal } from "./staff-terminal";
 import "./chief.css";
 import "./chief-chat.css";
@@ -108,6 +110,18 @@ function usePanelData(slug: string | null, ticket: number | null) {
   return got?.key === key ? got : null;
 }
 
+function PanelWork({ thread, team, chat }: ProjectPanelProps) {
+  if (!thread?.workers.length) return null;
+  return (
+    <DelegatedWork
+      key={thread.id}
+      title={`T-${thread.id} · ${thread.title}`}
+      now={chat.now}
+      workers={thread.workers.map(w => reportedWork(w, memberOf(team?.members, thread.id, w.name)))}
+    />
+  );
+}
+
 /**
  * The project panel's content (step 2 of D-73; panel-core.ts decides what's in it): beside a thread of a project of this
  * server, the project (its state, ports and production, its pages), its tickets in progress and to do, its git, its
@@ -182,6 +196,7 @@ function KnownProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: 
       </header>
       <StaffTerminal threadId={threadId} team={p.team} chiefName={p.chiefName ?? null} who={chat.me.name} onAgent={p.onAgent} />
       <div className="chf-pp-body">
+        <PanelWork {...p} />
         {got?.error && !data && <p className="chf-pp-none chf-pp-error">{got.error}</p>}
         {data && !data.known && <p className="chf-pp-none">No project of the folder name {panel.slug} on this server any more: its tickets and git can&apos;t be shown.</p>}
         <Tickets data={known} slug={panel.slug} threadId={threadId} board={`${base}/tasks`} onOpenThread={(id) => p.onThread(id)} onFullCard={p.onFullCard} />
@@ -492,6 +507,7 @@ function NoProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: "ta
       </header>
       <StaffTerminal threadId={threadId} team={p.team} chiefName={p.chiefName ?? null} who={chat.me.name} onAgent={p.onAgent} />
       <div className="chf-pp-body">
+        <PanelWork {...p} />
         <section className="chf-pp-sec" aria-labelledby="chf-pp-staff" aria-busy={!own}>
           <SectionHead id="chf-pp-staff" title="Staff" count={own ? `${own.staff.length + own.moreStaff}` : undefined} />
           {!own ? (

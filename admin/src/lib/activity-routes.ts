@@ -101,6 +101,7 @@ export const API_ROUTES = [
   "/api/chief/chat/messages",
   "/api/chief/chat/seen",
   "/api/chief/count",
+  "/api/chief/model",
   "/api/chief/project",
   "/api/chief/staff-terminal",
   "/api/chief/team",

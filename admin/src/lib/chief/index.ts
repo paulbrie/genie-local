@@ -11,8 +11,8 @@ import { chiefVoice } from "@/lib/mcp/voice";
 import { SECRET_PATTERNS } from "@/lib/repo-file-guard";
 import { runSlug } from "@/lib/run-slug";
 import { readSessionToken, SESSION_COOKIE, sessionEmail, verifySessionToken } from "@/lib/session";
-import { sendBrief } from "@/lib/task-delegate";
-import { chiefSessions, paneStatus } from "@/lib/terminals";
+import { savedChiefModel, tellChief } from "./model-server";
+import { chiefSessions, chiefPane } from "@/lib/terminals";
 
 import { chiefApi, type ChiefApi, type ChiefNow, type Viewer } from "./api";
 import { attachApi, type AttachApi } from "./attach-api";
@@ -76,7 +76,7 @@ export function startChiefSweeper(): void {
   const delivery = new ChiefDelivery({
     db,
     findChief: async () => chiefOf(await chiefSessions()),
-    type: (terminal, line) => sendBrief(terminal, line),
+    type: (_, line) => tellChief(line),
     cli: process.env.COS_CLI || COS_CLI,
     log: (line) => console.warn(line),
   });
@@ -247,15 +247,23 @@ export async function viewerOf(token: string | null): Promise<Viewer | null> {
 
 export const viewerOfRequest = (req: Request) => viewerOf(cookieOf(req, SESSION_COOKIE));
 
+export function refreshChief() {
+  delete g.__chiefNow;
+  delete g.__chiefTeam;
+  delete g.__chiefTerms;
+  kickChiefSweeper();
+}
+
 /** The chief's terminal and what its pane shows, asked at most every 3 s whoever looks (also the Claude connector's). */
 export function chiefNow(): Promise<ChiefNow> {
   const c = g.__chiefNow;
   if (c && Date.now() - c.at < 3_000) return c.value;
   const value = (async (): Promise<ChiefNow> => {
     const name = chiefOf(await chiefSessions());
-    if (!name) return { name: null, status: null };
-    const pane = await paneStatus(name).catch(() => null);
-    return { name, status: pane && !pane.dead ? pane.status : null };
+    const defaultModel = await savedChiefModel();
+    if (!name) return { name: null, status: null, defaultModel };
+    const pane = await chiefPane(name).catch(() => null);
+    return { name, status: pane?.status ?? null, defaultModel, selectedModel: pane?.selected ?? null };
   })().catch(() => ({ name: null, status: null }));
   g.__chiefNow = { at: Date.now(), value };
   return value;
@@ -272,6 +280,7 @@ export function chiefTeam(): Promise<TeamSource> {
   const value = (async (): Promise<TeamSource> => {
     const name = chiefOf(await chiefSessions());
     if (!name) return { known: false, why: "There's no Chief of Staff terminal." };
+    if ((await chiefNow()).status?.startsWith("codex-")) return { known: true, terminal: name, agents: [] };
     const session = await sessionOfTerminal(name);
     if (!session) return { known: false, why: `The Claude session in "${name}" wasn't found (not running Claude, or not started from this admin).` };
     // (a session that never started an agent has no folder of them: none, known)

@@ -45,7 +45,7 @@ export type ChiefApiStore = {
 };
 
 /** The chief's terminal now: its name (null: none), what its pane shows (terminals.ts' TermStatus; null: gone). */
-export type ChiefNow = { name: string | null; status: string | null };
+export type ChiefNow = { defaultModel?: string | null; selectedModel?: string | null; name: string | null; status: string | null };
 
 export type ChiefApiDeps = {
   store: ChiefApiStore;
@@ -108,7 +108,7 @@ export type DecisionView = {
 
 export type OutcomeView = { number: number; title: string; kind: DecisionKind; outcome: OutcomeKind; text: string; ref: string | null; at: string; state: DecisionState };
 
-export type ChiefView = { model?: string | null; name: string | null; status: string | null; problem: string | null };
+export type ChiefView = ChiefNow & { model?: string | null; problem: string | null };
 
 export type PageData =
   | {
@@ -176,7 +176,9 @@ export function decisionView(d: Decision, events: readonly DecisionEvent[], now:
 export function chiefProblem(c: ChiefNow, delivery: DeliveryState): string | null {
   if (!c.name) return "There's no Chief of Staff terminal now. Answers are kept and reach it once there is one.";
   if (!c.status) return `The Chief of Staff's terminal ("${c.name}") can't be read now. Answers are kept and reach it when it answers again.`;
-  if (!c.status.startsWith("claude")) return `Claude isn't running in the Chief of Staff's terminal ("${c.name}"). Answers are kept and reach it once it runs again.`;
+  if (c.status === "codex-input") return "Check the Chief’s Codex terminal for a draft or a prompt. Messages wait until it is ready.";
+  if (c.status === "codex-working") return null;
+  if (!c.status.startsWith("claude") && c.status !== "codex-idle") return `Claude isn't running in the Chief of Staff's terminal ("${c.name}"). Answers are kept and reach it once it runs again.`;
   if (c.status === "claude-input") return "The Chief of Staff's terminal shows a prompt (a permission or a choice). Answers wait until it's answered there.";
   if (delivery.error) return `The last answer couldn't be passed on: ${delivery.error}. It's tried again every few seconds.`;
   return null;

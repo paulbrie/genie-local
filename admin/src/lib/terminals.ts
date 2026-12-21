@@ -6,6 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
+import { codexComposer } from "@/lib/chief/model-core";
 import { CHIEF_OPTION, CHIEF_WAS_OPTION, chiefFirst, chiefOf, type ChiefSession } from "@/lib/chief-of-staff";
 import { cleanEnv, staleTmuxEnvKeys, tmuxEnvToAdd } from "@/lib/clean-env.mjs";
 import { unshielded } from "@/lib/oom-shield.mjs";
@@ -887,4 +888,40 @@ export async function resizeTerminal(
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, Math.round(n)));
+}
+
+// A Codex chief is an interactive terminal. Inspect the cursor before typing
+// and address the same pane by id even if the session has since been renamed.
+export async function chiefPane(name: string) {
+  const pane = mainPane(toTarget(name));
+  const [id, command, dead, x, y, selected] = (await tmux([
+    "display-message", "-p", "-t", pane,
+    "#{pane_id}\t#{pane_current_command}\t#{pane_dead}\t#{cursor_x}\t#{cursor_y}\t#{@spiridus-chief-model}",
+  ])).trimEnd().split("\t");
+  if (!/^%\d+$/.test(id) || dead === "1") return null;
+  if (command !== "codex") {
+    const info = await paneStatus(name);
+    return info && !info.dead ? { id, status: info.status, selected } : null;
+  }
+  const screen = await tmux(["capture-pane", "-p", "-t", id]);
+  return { id, status: codexComposer(screen, Number(x), Number(y)), selected };
+}
+
+export async function notifyCodex(name: string, line: string) {
+  const pane = await chiefPane(name);
+  if (pane?.status !== "codex-idle") throw new Error("Codex is busy or waiting for input. Check the Chief terminal.");
+  if (!line || /[\u0000-\u001f\u007f]/u.test(line)) throw new Error("Invalid notification");
+  await tmux(["send-keys", "-t", pane.id, "-l", "--", line]);
+  for (let i = 0; i < 10; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const [command, x, y] = (await tmux(["display-message", "-p", "-t", pane.id,
+      "#{pane_current_command}\t#{cursor_x}\t#{cursor_y}"])).trim().split("\t");
+    if (command !== "codex") break;
+    const screen = await tmux(["capture-pane", "-p", "-t", pane.id]);
+    if (codexComposer(screen, Number(x), Number(y), line) === "draft") {
+      await tmux(["send-keys", "-t", pane.id, "Enter"]);
+      return;
+    }
+  }
+  throw new Error("Codex input changed. Check the unsent draft in the Chief terminal.");
 }

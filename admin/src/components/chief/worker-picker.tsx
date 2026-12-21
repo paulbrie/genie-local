@@ -3,7 +3,7 @@
 import { createContext, useContext, useState } from "react";
 import { CHAT_LIMITS } from "@/lib/chief/chat-core";
 
-const CodexModels = createContext<string[] | null>(null);
+export const CodexModels = createContext<string[] | null>(null);
 
 export function WorkerOptions({ value, children }: { value: string[] | null; children: React.ReactNode }) {
   return <CodexModels.Provider value={value}>{children}</CodexModels.Provider>;

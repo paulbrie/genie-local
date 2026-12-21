@@ -1,0 +1,24 @@
+import { strict as assert } from "node:assert";
+import { it } from "node:test";
+import { codexComposer, validChiefModel } from "./model-core";
+
+it("allows only Claude aliases and models from the signed-in Codex catalog", () => {
+  assert.ok(validChiefModel("opus", null));
+  assert.ok(validChiefModel("codex", []));
+  assert.ok(validChiefModel("codex:gpt-6.2-sol", ["gpt-6.2-sol"]));
+  for (const value of ["codex", "codex:gpt-6.2-sol", "opus --help", "shell", undefined]) {
+    assert.equal(validChiefModel(value, null), false);
+  }
+  assert.equal(validChiefModel("codex:not-listed", ["listed"]), false);
+});
+
+it("only types into an idle Codex prompt and verifies wrapped drafts", () => {
+  const footer = "\n\n  GPT-6.2-Sol default · /opt/project\n  ← for agents · ? for shortcuts\n";
+  const prompt = "› Ask Codex to do anything" + footer;
+  assert.equal(codexComposer(prompt, 2, 0), "codex-idle");
+  assert.equal(codexComposer("Working (esc to interrupt)\n" + prompt, 2, 1), "codex-working");
+  assert.equal(codexComposer("› an unfinished draft" + footer, 2, 0), "codex-input");
+  assert.equal(codexComposer("› 1. Yes, proceed" + footer, 2, 0), "codex-input");
+  assert.equal(codexComposer("› Chat: read\n  unread" + footer, 8, 1, "Chat: read unread"), "draft");
+  assert.equal(codexComposer("› Chat: read something else" + footer, 27, 0, "Chat: read unread"), "codex-input");
+});

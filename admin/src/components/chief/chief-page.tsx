@@ -14,6 +14,7 @@ import { useIsMobile } from "@/lib/use-is-mobile";
 import { CHIEF_WAITING_EVENT } from "@/lib/use-nav-badges";
 import { openTerminal } from "@/store/terminals";
 
+import { ChiefModelPicker } from "./chief-model-picker";
 import { ChatView } from "./chat-view";
 import { ChatBar, TeamButton, TeamPanel, useTeam } from "./chief-extras";
 import { DecisionsView } from "./decisions-view";
@@ -39,11 +40,11 @@ type ReadyPage = Extract<PageData, { ready: true }>;
 function chiefPill(c: ReadyPage["chief"]): { tone: string; text: string } {
   if (!c.name) return { tone: "need", text: "no chief" };
   if (!c.status) return { tone: "need", text: "not reachable" };
-  if (c.status === "claude-working") return { tone: "work", text: "working" };
+  if (c.status === "codex-working" || c.status === "claude-working") return { tone: "work", text: "working" };
   if (c.status === "claude-background") return { tone: "work", text: "idle · work in the background" };
-  if (c.status === "claude-input") return { tone: "need", text: "waiting on a prompt" };
-  if (c.status === "claude-idle") return { tone: "idle", text: "idle" };
-  return { tone: "need", text: "not running Claude" };
+  if (c.status === "codex-input" || c.status === "claude-input") return { tone: "need", text: "waiting on a prompt" };
+  if (c.status === "codex-idle" || c.status === "claude-idle") return { tone: "idle", text: "idle" };
+  return { tone: "need", text: "no active model" };
 }
 
 /**
@@ -218,6 +219,7 @@ export function ChiefPage() {
             {pill.text}
           </span>
         )}
+        {admin && chief && <ChiefModelPicker chief={chatReady?.chief ?? chief} reload={reload} />}
         <TeamButton team={team?.team ?? null} now={team?.now ?? ""} compact={narrow} open={teamOpen} onToggle={() => setTeamOpen((v) => !v)} />
         <UsageTotal on={admin} compact={narrow} open={current === "usage"} onOpen={() => go("usage")} />
         <div className="chf-tabs" role="tablist" aria-label="Chief of Staff">
