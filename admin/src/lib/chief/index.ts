@@ -263,7 +263,7 @@ export function chiefNow(): Promise<ChiefNow> {
     const defaultModel = await savedChiefModel();
     if (!name) return { name: null, status: null, defaultModel };
     const pane = await chiefPane(name).catch(() => null);
-    return { name, status: pane?.status ?? null, defaultModel, selectedModel: pane?.selected ?? null };
+    return { name, status: pane?.status ?? null, defaultModel, fullAccess: pane?.fullAccess ?? false, selectedModel: pane?.selected ?? null };
   })().catch(() => ({ name: null, status: null }));
   g.__chiefNow = { at: Date.now(), value };
   return value;

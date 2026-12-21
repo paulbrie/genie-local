@@ -894,17 +894,17 @@ function clamp(n: number, lo: number, hi: number): number {
 // and address the same pane by id even if the session has since been renamed.
 export async function chiefPane(name: string) {
   const pane = mainPane(toTarget(name));
-  const [id, command, dead, x, y, selected] = (await tmux([
+  const [id, command, dead, x, y, selected, accessMode] = (await tmux([
     "display-message", "-p", "-t", pane,
-    "#{pane_id}\t#{pane_current_command}\t#{pane_dead}\t#{cursor_x}\t#{cursor_y}\t#{@spiridus-chief-model}",
+    "#{pane_id}\t#{pane_current_command}\t#{pane_dead}\t#{cursor_x}\t#{cursor_y}\t#{@spiridus-chief-model}\t#{@spiridus-chief-full-access}",
   ])).trimEnd().split("\t");
   if (!/^%\d+$/.test(id) || dead === "1") return null;
   if (command !== "codex") {
     const info = await paneStatus(name);
-    return info && !info.dead ? { id, status: info.status, selected } : null;
+    return info && !info.dead ? { id, status: info.status, selected, fullAccess: false } : null;
   }
   const screen = await tmux(["capture-pane", "-p", "-t", id]);
-  return { id, status: codexComposer(screen, Number(x), Number(y)), selected };
+  return { id, status: codexComposer(screen, Number(x), Number(y)), selected, fullAccess: accessMode === "1" };
 }
 
 export async function notifyCodex(name: string, line: string) {

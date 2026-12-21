@@ -9,7 +9,7 @@ import { isModel } from "@/lib/delegate-options";
 import { inTurn, setChiefOfStaff, typeBrief } from "@/lib/task-delegate";
 import { chiefPane, chiefSessions, createTerminalRunning, notifyCodex } from "@/lib/terminals";
 import { codexModels } from "./codex-models";
-import { validChiefModel } from "./model-core";
+import { codexChiefArgs, validChiefModel } from "./model-core";
 
 const directory = join(homedir(), ".local", "state", "spiridush");
 const preference = join(directory, "chief-model");
@@ -37,13 +37,14 @@ export function tellChief(line: string) {
   });
 }
 
-export async function switchChiefModel(value: unknown) {
+export async function switchChiefModel(value: unknown, fullAccess = false) {
   const codex = isModel(value) ? null : await codexModels();
   if (!validChiefModel(value, codex)) throw new Error("Choose an available Chief model. Reload to refresh the Codex list.");
+  if (fullAccess && isModel(value)) throw new Error("Full access requires Codex.");
   return inTurn(lock, async () => {
     const current = chiefOf(await chiefSessions());
     const previous = current ? await chiefPane(current) : null;
-    if (previous?.selected === value && previous.status.includes("-")) {
+    if (previous?.selected === value && !!previous.fullAccess === fullAccess && previous.status.includes("-")) {
       await save(value);
       return { renamed: [], chief: current };
     }
@@ -54,10 +55,11 @@ export async function switchChiefModel(value: unknown) {
     const local = join(homedir(), ".local", "bin", cli);
     const binary = await access(local).then(() => local, () => cli);
     const command = claude ? [binary, "--model", value, "-n", name]
-      : [binary, ...(value === "codex" ? [] : ["--model", value.slice(6)])];
+      : [binary, ...codexChiefArgs(value, fullAccess)];
     await createTerminalRunning(name, target => [
       "new-session", "-d", "-s", target, "-x", "200", "-y", "50", "-c", repo, ...command,
       ";", "set-option", "-t", target, "@spiridus-chief-model", value,
+      ";", "set-option", "-t", target, "@spiridus-chief-full-access", fullAccess ? "1" : "0",
       ";", "set-option", "-t", target, "mouse", "on",
     ]);
     // Keep the existing chief until the new CLI is running. Login or trust

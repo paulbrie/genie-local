@@ -1,6 +1,14 @@
 import { strict as assert } from "node:assert";
 import { it } from "node:test";
-import { codexComposer, validChiefModel } from "./model-core";
+import { codexChiefArgs, codexComposer, validChiefModel } from "./model-core";
+
+it("grants unattended server access only on explicit request", () => {
+  assert.deepEqual(codexChiefArgs("codex", false), []);
+  assert.deepEqual(codexChiefArgs("codex:test", false), ["--model", "test"]);
+  const access = ["--sandbox", "danger-full-access", "--ask-for-approval", "never"];
+  assert.deepEqual(codexChiefArgs("codex", true), access);
+  assert.deepEqual(codexChiefArgs("codex:test", true), ["--model", "test", ...access]);
+});
 
 it("allows only Claude aliases and models from the signed-in Codex catalog", () => {
   assert.ok(validChiefModel("opus", null));

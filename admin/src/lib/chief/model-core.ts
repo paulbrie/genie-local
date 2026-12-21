@@ -11,6 +11,12 @@ export function chiefModelLabel(value: string) {
   return value === "codex" ? "Codex default" : "Codex " + value.slice(6);
 }
 
+export function codexChiefArgs(model: string, fullAccess: boolean) {
+  const args = model === "codex" ? [] : ["--model", model.slice(6)];
+  if (fullAccess) args.push("--sandbox", "danger-full-access", "--ask-for-approval", "never");
+  return args;
+}
+
 // Only the composer at the cursor matters. An earlier turn may contain a
 // prompt, an old "esc to interrupt" footer, or a quote of the delivery line.
 export function codexComposer(screen: string, x: number, y: number, draft?: string) {

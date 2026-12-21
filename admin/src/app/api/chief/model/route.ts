@@ -6,7 +6,7 @@ export async function POST(req: Request) {
   if (!user?.admin) return Response.json({ error: "Admin access required." }, { status: user ? 403 : 401 });
   const body = await req.json().catch(() => null);
   try {
-    const result = await switchChiefModel(body?.model);
+    const result = await switchChiefModel(body?.model, body?.fullAccess === true);
     refreshChief();
     return Response.json(result);
   } catch (e) {

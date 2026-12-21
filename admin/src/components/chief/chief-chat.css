@@ -1391,6 +1391,14 @@
   @apply text-xs;
 }
 
+.chf-thread-pins:has(.chf-tl) {
+  @apply border-b;
+}
+
+.chf-thread-pins:has(.chf-tl) + .chf-thread-scroll .chf-thread-in {
+  @apply border-t-0;
+}
+
 .chf-thread-in {
   @apply border-t px-4 pt-3;
 }

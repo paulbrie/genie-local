@@ -79,7 +79,8 @@ export function deliveryWords(d: MessageDelivery, chiefProblem: string | null): 
 function DeliveryTag({ d, chiefProblem }: { d: MessageDelivery; chiefProblem: string | null }) {
   const w = deliveryWords(d, chiefProblem);
   return (
-    <span className="chf-pill chf-pill-sm" data-tone={w.tone}>
+    <span className="chf-pill chf-pill-sm" data-tone={w.tone} title={d !== "answered" && chiefProblem ? chiefProblem : undefined}>
+      {d !== "answered" && <WorkingSpin />}
       {w.text}
     </span>
   );
