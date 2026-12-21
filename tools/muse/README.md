@@ -385,18 +385,26 @@ bubblewrap, in a capped scope; nothing touched the project itself.
 | one helper for the solved angles in `SCRIPT_JOINTS` (lib/arm/swarm.mjs) | a 3-line change, test/swarm.test.mjs 6 of 6 before and after; a swapped index fails it | 92,165 / 1,487, 6 calls | 19 s |
 | review lib/arm/es.mjs, no file changed | no change; 6 findings, each true of the code (unchecked options and resumed states, `-0` and non-finite values lost by `JSON.stringify` in `stateText` against its "to the last bit" comment), the severities inflated; Codex compacted its history once (past 39,321 tokens) and read the file again; the pod's name didn't resolve for 3 minutes, Codex and the gate retried | 312,024 / 11,967, 13 calls (3 failed) | 5 min 17 s |
 
-### The Chief of Staff's routing rule (to start with)
+### The Chief of Staff's routing rule
 
-Muse gets **short, well-defined, verifiable** tasks on an allowed project
-(robotic-arm, and genie-local since 2026-12-20, below): a test for a pure
-function, a small refactor that
-existing tests guard, a review of one module, a mechanical change across a
-few lines. Each with a check the Chief of Staff runs on the patch in a temp
-copy, a `--tokens` budget (150,000 to 400,000), and the patch read before
-anything is applied. **Never**: authentication or secrets, migrations,
-deploys, money, long multi-file work, anything on evoplayground (closed in
-code), or a task whose only check is Muse's own word. Review findings are
-leads, checked against the code before anyone acts on them.
+**genie-local (including Admin)** uses Muse first for every kind of delegated
+work unless the user chooses another model. This includes authentication,
+security and access audits, migration scripts, deployment tooling, billing
+and multi-file projects. Split larger jobs into verifiable parts. For example,
+Muse can build the access audit parser, UI and tests using synthetic log
+entries. The Chief checks the results locally against actual server behavior.
+Keep credentials and private logs out of prompts and fixtures. Production
+actions and spending still follow the owner's approval rules.
+
+**Other allowed projects** use Muse for short, well-defined, verifiable tasks
+such as tested refactors and single-module reviews. Exclude authentication,
+secrets, migrations, deploys, money and long multi-file jobs on those projects.
+evoplayground remains closed in code.
+
+For each job set a `--tokens` budget (150,000 to 400,000), read the patch,
+run an independent check in a temporary copy before applying it and verify
+review findings against the code. Keep the project, commit and privacy
+checks below in force.
 
 ## genie-local: this repository
 
