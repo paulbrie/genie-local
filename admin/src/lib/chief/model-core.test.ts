@@ -1,6 +1,12 @@
 import { strict as assert } from "node:assert";
 import { it } from "node:test";
-import { codexChiefArgs, codexComposer, validChiefModel } from "./model-core";
+import { chiefPreference, codexChiefArgs, codexComposer, validChiefModel } from "./model-core";
+
+it("remembers explicit Codex permission separately from the model", () => {
+  assert.equal(chiefPreference("codex:gpt-6.3-astra").defaultCodexAccess, false);
+  assert.equal(chiefPreference("invalid\ncodex-full-access").defaultCodexAccess, false);
+  assert.deepEqual(chiefPreference("sonnet\ncodex-full-access"), { defaultModel: "sonnet", defaultCodexAccess: true });
+});
 
 it("grants unattended server access only on explicit request", () => {
   assert.deepEqual(codexChiefArgs("codex", false), []);

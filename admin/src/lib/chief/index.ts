@@ -11,7 +11,7 @@ import { chiefVoice } from "@/lib/mcp/voice";
 import { SECRET_PATTERNS } from "@/lib/repo-file-guard";
 import { runSlug } from "@/lib/run-slug";
 import { readSessionToken, SESSION_COOKIE, sessionEmail, verifySessionToken } from "@/lib/session";
-import { savedChiefModel, tellChief } from "./model-server";
+import { savedChiefPreference, tellChief } from "./model-server";
 import { chiefSessions, chiefPane } from "@/lib/terminals";
 
 import { chiefApi, type ChiefApi, type ChiefNow, type Viewer } from "./api";
@@ -260,10 +260,10 @@ export function chiefNow(): Promise<ChiefNow> {
   if (c && Date.now() - c.at < 3_000) return c.value;
   const value = (async (): Promise<ChiefNow> => {
     const name = chiefOf(await chiefSessions());
-    const defaultModel = await savedChiefModel();
-    if (!name) return { name: null, status: null, defaultModel };
+    const preference = await savedChiefPreference();
+    if (!name) return { name: null, status: null, ...preference };
     const pane = await chiefPane(name).catch(() => null);
-    return { name, status: pane?.status ?? null, defaultModel, fullAccess: pane?.fullAccess ?? false, selectedModel: pane?.selected ?? null };
+    return { name, status: pane?.status ?? null, ...preference, fullAccess: pane?.fullAccess ?? false, selectedModel: pane?.selected ?? null };
   })().catch(() => ({ name: null, status: null }));
   g.__chiefNow = { at: Date.now(), value };
   return value;

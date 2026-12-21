@@ -25,6 +25,7 @@ import { DICTATE_KEYS } from "@/lib/speech-input-core";
 
 import { useAttachDraft } from "./attachments";
 import { deliveryWords, StaffState } from "./chat-parts";
+import { minimizeTerminal } from "@/store/terminals";
 import { call, clientKey, openRequest, sendMessage } from "./chat-client";
 import { DictateButton, DictationLine, InterimGhost, useChatDictation } from "./chat-dictation";
 import { useCallOn } from "./voice-call";
@@ -593,6 +594,7 @@ export function ChatBar({ chat, target, chief, problem, onScreen, reload, onOpen
     try {
       const id = await sendMessage(target.thread, worker.message(body), draft.ids);
       if (id) {
+        if (chat.chief.name) minimizeTerminal(chat.chief.name);
         setText("", k);
         worker.reset();
         draft.clear(k);

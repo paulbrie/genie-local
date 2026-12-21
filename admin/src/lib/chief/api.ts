@@ -45,7 +45,7 @@ export type ChiefApiStore = {
 };
 
 /** The chief's terminal now: its name (null: none), what its pane shows (terminals.ts' TermStatus; null: gone). */
-export type ChiefNow = { fullAccess?: boolean; defaultModel?: string | null; selectedModel?: string | null; name: string | null; status: string | null };
+export type ChiefNow = { defaultCodexAccess?: boolean; fullAccess?: boolean; defaultModel?: string | null; selectedModel?: string | null; name: string | null; status: string | null };
 
 export type ChiefApiDeps = {
   store: ChiefApiStore;

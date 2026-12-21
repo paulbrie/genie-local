@@ -9,7 +9,7 @@ import { isModel } from "@/lib/delegate-options";
 import { inTurn, setChiefOfStaff, typeBrief } from "@/lib/task-delegate";
 import { chiefPane, chiefSessions, createTerminalRunning, notifyCodex } from "@/lib/terminals";
 import { codexModels } from "./codex-models";
-import { codexChiefArgs, validChiefModel } from "./model-core";
+import { chiefPreference, codexChiefArgs, validChiefModel } from "./model-core";
 
 const directory = join(homedir(), ".local", "state", "spiridush");
 const preference = join(directory, "chief-model");
@@ -17,9 +17,9 @@ const repo = process.env.ADMIN_REPO || "/opt/project";
 const skill = join(repo, ".claude/skills/chief-of-staff/SKILL.md");
 const role = `Act as Chief of Staff. Follow ${skill} and reply through the admin cos CLI. `;
 
-export async function savedChiefModel() {
+export async function savedChiefPreference() {
   const value = await readFile(preference, "utf8").catch(() => "");
-  return /^(?:codex(?::[a-zA-Z0-9._-]{1,80})?|opus|sonnet|haiku|fable)$/.test(value) ? value : null;
+  return chiefPreference(value);
 }
 
 // Serialize changes with delivery across Next's route bundles. Re-resolve
@@ -37,15 +37,19 @@ export function tellChief(line: string) {
   });
 }
 
-export async function switchChiefModel(value: unknown, fullAccess = false) {
+export async function switchChiefModel(value: unknown, requestedAccess?: boolean) {
   const codex = isModel(value) ? null : await codexModels();
   if (!validChiefModel(value, codex)) throw new Error("Choose an available Chief model. Reload to refresh the Codex list.");
-  if (fullAccess && isModel(value)) throw new Error("Full access requires Codex.");
+  if (requestedAccess && isModel(value)) throw new Error("Full access requires Codex.");
   return inTurn(lock, async () => {
     const current = chiefOf(await chiefSessions());
     const previous = current ? await chiefPane(current) : null;
+    const saved = await savedChiefPreference();
+    const remembered = saved.defaultCodexAccess || !!previous?.fullAccess;
+    const codexAccess = isModel(value) ? remembered : requestedAccess ?? remembered;
+    const fullAccess = !isModel(value) && codexAccess;
     if (previous?.selected === value && !!previous.fullAccess === fullAccess && previous.status.includes("-")) {
-      await save(value);
+      await save(value, codexAccess);
       return { renamed: [], chief: current };
     }
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -76,14 +80,14 @@ export async function switchChiefModel(value: unknown, fullAccess = false) {
     if (!ready) throw new Error(`Could not start ${cli}. Check terminal "${name}" and the server login.`);
     const changed = await setChiefOfStaff(name, true);
     if (changed.error) throw new Error(changed.error);
-    await save(value);
+    await save(value, codexAccess);
     return changed;
   });
 }
 
-async function save(value: string) {
+async function save(value: string, codexAccess: boolean) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const tmp = preference + "." + randomUUID();
-  await writeFile(tmp, value, { mode: 0o600 });
+  await writeFile(tmp, codexAccess ? value + "\ncodex-full-access" : value, { mode: 0o600 });
   await rename(tmp, preference);
 }

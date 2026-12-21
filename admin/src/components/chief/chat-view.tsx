@@ -18,6 +18,7 @@ import { agentTarget, memberOf, parseSeen, seenKeyOf, standsKey, standsOpen, sta
 import type { TeamMember, TeamView } from "@/lib/chief/team-core";
 import { compactAge, liveOn, starredWords, type StarredProject } from "@/lib/chief/tickets-core";
 import { columnsFor, PANEL_QUERY, panelCollapsed, panelFor, panelKey, panelMode, type View } from "@/lib/chief/layout-core";
+import { minimizeTerminal } from "@/store/terminals";
 import { WorkBar } from "./delegated-work";
 import { foldTimeline, linesInTimeline, TIMELINE_SHOWN, type TimelineItem } from "@/lib/chief/timeline-core";
 import { confirmDialog, promptDialog } from "@/lib/ask";
@@ -336,6 +337,7 @@ function Rail({ chat, threadId, view, onThread, reload, mobile, onFullCard, hand
           projects={chat.projects}
           filter={project}
           onOpened={(id) => {
+            if (chat.chief.name) minimizeTerminal(chat.chief.name);
             reload();
             onThread(id);
           }}
