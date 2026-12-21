@@ -29,7 +29,7 @@
 //     picture or a video (PNG, JPEG, GIF, WebP, AVIF; MP4, WebM, MOV) is shown in the message on the page, anything
 //     else (a PDF, an archive, an SVG, HTML…) is a file offered there as a download only; the text may then be empty
 //   … thread open --title "…" [--project <slug>] [--ticket <n>] [--summary "…"] [--from <M-n>]   prints T-n
-//   … thread post <T-n> [--attach <path> …] "…" | thread summary <T-n> "…" | thread state <T-n> working|needs_you|done
+//   … thread post <T-n> [--attach <path> …] "…" | thread summary <T-n> "…" | thread state <T-n> working|waiting|needs_you|done
 //   … thread close <T-n> [--why "…"] | thread list [--all] | thread show <T-n>
 //   … thread project <T-n> <slug|none>      (set or clear a thread's project afterwards)
 //   … thread doing <T-n>                    what the page says the thread is doing now (Muse's line, or the latest
@@ -676,7 +676,7 @@ async function thread(db: Db, command: string | undefined, rest: string[], value
     const state = rest[1] ?? (typeof values.state === "string" ? values.state : "");
     if (!isThreadState(state)) throw new Usage(`thread state <T-n> ${THREAD_STATES.join("|")}`);
     const t = await setThreadState(db, id, state);
-    console.log(`${threadRef(id)} is ${THREAD_LABEL[threadView(t)]}${threadView(t) !== state ? ` (a decision of its waits: it shows as needing you until it's answered)` : ""}.`);
+    console.log(`${threadRef(id)} is ${THREAD_LABEL[threadView(t)]}${t.waitingDecisions > 0 && state !== "needs_you" ? ` (a decision of its waits: it shows as needing you until it's answered)` : ""}.`);
     return;
   }
   if (command === "project") {

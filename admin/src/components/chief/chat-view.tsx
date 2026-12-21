@@ -292,6 +292,7 @@ function EmptyView() {
 const GROUPS = [
   { key: "needs_you", label: "Needs you" },
   { key: "working", label: "Working" },
+  { key: "waiting", label: "Waiting" },
   { key: "done", label: "Done" },
 ] as const;
 

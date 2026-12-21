@@ -62,13 +62,13 @@ export const CLIENT_KEY_RE = /^[\w-]{8,64}$/;
 
 // ─── Threads ────────────────────────────────────────────────────────────────
 
-export const THREAD_STATES = ["working", "needs_you", "done"] as const;
+export const THREAD_STATES = ["working", "waiting", "needs_you", "done"] as const;
 export type ThreadState = (typeof THREAD_STATES)[number];
 export const isThreadState = (s: string): s is ThreadState => (THREAD_STATES as readonly string[]).includes(s);
 /** As shown: what the chief set, needs_you while a decision waits, or closed. */
 export type ThreadView = ThreadState | "closed";
 
-export const THREAD_LABEL: Record<ThreadView, string> = { working: "working", needs_you: "needs you", done: "done", closed: "closed" };
+export const THREAD_LABEL: Record<ThreadView, string> = { working: "working", waiting: "waiting", needs_you: "needs you", done: "done", closed: "closed" };
 
 /** Who opened a thread. ticket, mail and peer are kept for later (a ticket, a mail, a peer opening one by itself). */
 export const THREAD_ORIGINS = ["chief", "user", "ticket", "mail", "peer"] as const;
@@ -191,11 +191,19 @@ export const GENERAL = {
 
 /**
  * A thread's state as shown: closed once closed; needs you while one of its decisions waits for an answer (open and
- * not put off: a decision put off doesn't nag); else what the chief last set (working, needs_you, done).
+ * not put off). An unrefreshed working flag alone cannot establish activity.
  */
-export function threadView(t: { state: ThreadState; closedAt: Date | string | null; waitingDecisions: number }): ThreadView {
+export function threadView(t: {
+  state: ThreadState; closedAt: Date | string | null; waitingDecisions: number;
+  runningWorkers?: number; liveWorkers?: number; chiefActiveAt?: Date | null;
+}, now = Date.now()): ThreadView {
   if (t.closedAt) return "closed";
   if (t.waitingDecisions > 0) return "needs_you";
+  if (t.state === "working" && (t.runningWorkers ?? t.liveWorkers) === 0) {
+    // A worker waiting on an external process is not running. Chief-only work
+    // needs a recent read or an explicit working update on this very thread.
+    if (!t.chiefActiveAt || now - t.chiefActiveAt.getTime() >= 5 * 60_000) return "waiting";
+  }
   return t.state;
 }
 
@@ -223,11 +231,11 @@ export type CloseFacts = {
 /**
  * When a thread closes itself as things stand, or null when it won't: 30 minutes after its last outcome (or anything
  * said after it), and only while nothing is open: no decision open or being carried out, no worker running or
- * waiting, no message of a person unanswered, and the chief hasn't said it needs you. A thread with no outcome yet
+ * waiting, no message of a person unanswered, and the chief has not marked it waiting or needing you. A thread with no outcome yet
  * never closes itself; one can always be closed by hand.
  */
 export function autoCloseAt(f: CloseFacts): Date | null {
-  if (f.closedAt || !f.lastOutcomeAt || f.state === "needs_you") return null;
+  if (f.closedAt || !f.lastOutcomeAt || f.state === "needs_you" || f.state === "waiting") return null;
   if (f.openDecisions > 0 || f.answeredDecisions > 0 || f.liveWorkers > 0 || f.unanswered > 0) return null;
   const from = Math.max(f.lastOutcomeAt.getTime(), f.lastActivityAt?.getTime() ?? 0);
   return new Date(from + AUTO_CLOSE_MS);
@@ -257,15 +265,15 @@ export function workingNow(t: { view: ThreadView; liveWorkers?: number }): boole
   return t.view === "working" && (t.liveWorkers ?? 0) > 0;
 }
 
-/** The rail's groups: needs you, working, done (closed ones too, the latest first). */
-export function railGroup(v: ThreadView): "needs_you" | "working" | "done" {
-  return v === "needs_you" ? "needs_you" : v === "working" ? "working" : "done";
+/** The rail's groups: needs you, working, waiting, done (closed ones too, the latest first). */
+export function railGroup(v: ThreadView): Exclude<ThreadView, "closed"> {
+  return v === "closed" ? "done" : v;
 }
 
 // ─── A thread's own lines ───────────────────────────────────────────────────
 
 /** A state as a thread's line says it. */
-export const STATE_WORDS: Record<ThreadState, string> = { working: "working", needs_you: "needing you", done: "done" };
+export const STATE_WORDS: Record<ThreadState, string> = { working: "working", waiting: "waiting", needs_you: "needing you", done: "done" };
 
 /**
  * The lines the server writes into a thread for what happened in it (its "event" messages, chat-store.ts), in one
@@ -373,6 +381,7 @@ export function elapsed(fromIso: string | Date, now: Date | number = Date.now())
 
 /** A thread's short badge on the rail: its decisions waiting, its workers at work, or how it ended. */
 export function threadBadge(t: { view: ThreadView; waitingDecisions: number; liveWorkers: number; lastOutcome: string | null; startedLive: string | null }, now: Date | number = Date.now()): string {
+  if (t.view === "waiting") return "waiting";
   if (t.view === "needs_you") return t.waitingDecisions ? String(t.waitingDecisions) : "you";
   if (t.view === "working") return t.liveWorkers ? (t.startedLive ? elapsed(t.startedLive, now) : `${t.liveWorkers}`) : "working";
   return t.lastOutcome ?? t.view;

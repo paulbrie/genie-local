@@ -39,7 +39,7 @@ describe("a thread's own lines, read back", () => {
     assert.deepEqual(parseEventLine(EVENT_LINE.reopenedOnWrite("Ioana")), { t: "reopened", by: "Ioana", wrote: true, state: null });
     assert.deepEqual(parseEventLine(EVENT_LINE.reopenedByChief("needs_you")), { t: "reopened", by: "the chief", wrote: false, state: "needs_you" });
     assert.deepEqual(parseEventLine(EVENT_LINE.reopenedBy("Paul")), { t: "reopened", by: "Paul", wrote: false, state: null });
-    for (const s of ["working", "needs_you", "done"] as const) assert.deepEqual(parseEventLine(EVENT_LINE.marked(s)), { t: "state", state: s });
+    for (const s of ["working", "waiting", "needs_you", "done"] as const) assert.deepEqual(parseEventLine(EVENT_LINE.marked(s)), { t: "state", state: s });
     assert.deepEqual(parseEventLine(EVENT_LINE.closedAuto()), { t: "closed", how: "auto", by: null, why: null });
     assert.deepEqual(parseEventLine(EVENT_LINE.closedByChief(null)), { t: "closed", how: "chief", by: null, why: null });
     assert.deepEqual(parseEventLine(EVENT_LINE.closedByChief("shipped in v2.3")), { t: "closed", how: "chief", by: null, why: "shipped in v2.3" });

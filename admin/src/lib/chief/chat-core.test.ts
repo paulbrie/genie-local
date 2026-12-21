@@ -38,6 +38,17 @@ const min = (n: number) => new Date(T0.getTime() + n * 60_000);
 const ch = (n: number) => String.fromCodePoint(n);
 
 describe("chief chat: a thread's state", () => {
+  it("uses thread activity for working and preserves explicit handoffs", () => {
+    const t = { state: "working" as const, closedAt: null, waitingDecisions: 0, runningWorkers: 0 };
+    assert.equal(threadView(t), "waiting");
+    assert.equal(threadView({ ...t, liveWorkers: 1 }), "waiting");
+    assert.equal(threadView({ ...t, runningWorkers: 1 }), "working");
+    assert.equal(threadView({ ...t, chiefActiveAt: new Date(0) }, 1000), "working");
+    assert.equal(threadView({ ...t, chiefActiveAt: new Date(0) }, 300000), "waiting");
+    assert.equal(threadView({ ...t, state: "waiting", waitingDecisions: 1 }), "needs_you");
+    assert.equal(threadView({ ...t, state: "waiting", closedAt: T0 }), "closed");
+    assert.equal(railGroup("waiting"), "waiting");
+  });
   it("needs you while a decision of its waits; else what the chief set; closed above all", () => {
     assert.equal(threadView({ state: "working", closedAt: null, waitingDecisions: 1 }), "needs_you");
     assert.equal(threadView({ state: "done", closedAt: null, waitingDecisions: 2 }), "needs_you");
@@ -114,6 +125,7 @@ describe("chief chat: a thread closes itself", () => {
       { unanswered: 1 },
       { lastOutcomeAt: null },
       { state: "needs_you" as const },
+      { state: "waiting" as const },
       { closedAt: min(1) },
     ]) {
       assert.equal(autoCloseAt({ ...base, ...f }), null, JSON.stringify(f));

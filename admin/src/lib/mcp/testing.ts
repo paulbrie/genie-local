@@ -172,7 +172,7 @@ export function chatReads(chat: ChatMemory, projects: () => Promise<{ slug: stri
       if (!owner || !chat.threads.size) return FACTS;
       const open = [...chat.threads.values()].filter((t) => !t.closedAt);
       const threads = await Promise.all(
-        open.map(async (t) => ({ id: `T-${t.id}`, shortTitle: shortTitle(t.title), state: threadView(t) as "working" | "needs_you" | "done", project: t.project, awaitingOwner: await chat.awaiting(t, owner) })),
+        open.map(async (t) => ({ id: `T-${t.id}`, shortTitle: shortTitle(t.title), state: threadView(t) as "working" | "waiting" | "needs_you" | "done", project: t.project, awaitingOwner: await chat.awaiting(t, owner) })),
       );
       return { ...FACTS, threads: threads.sort((a, b) => Number(b.awaitingOwner) - Number(a.awaitingOwner)) };
     },

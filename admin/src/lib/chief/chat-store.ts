@@ -398,6 +398,7 @@ export type ThreadFacts = Thread & {
   liveWorkers: number;
   /** of them, the ones running (the rest wait) */
   runningWorkers: number;
+  chiefActiveAt?: Date | null;
   activeWorkers?: ActiveWorker[];
   /** when the earliest live worker started */
   startedLive: Date | null;
@@ -439,6 +440,8 @@ type FactsRow = ThreadRow & {
   last_outcome: string | null;
   live_workers: number;
   running_workers: number;
+  chief_read_at: Date | null;
+  chief_post_at: Date | null;
   active_workers: ActiveWorker[] | null;
   started_live: Date | null;
   workers_changed: Date | null;
@@ -483,6 +486,8 @@ const factsOf = (r: FactsRow): ThreadFacts => {
     answeredDecisions: r.answered_decisions,
     liveWorkers: r.live_workers,
     runningWorkers: r.running_workers,
+    chiefActiveAt: latest(date(r.chief_read_at),
+      t.stateAt > t.createdAt && t.stateAt > (date(r.chief_post_at) ?? t.createdAt) ? t.stateAt : null),
     activeWorkers: r.active_workers ?? [],
     startedLive: date(r.started_live),
     unanswered: r.unanswered,
@@ -513,7 +518,7 @@ async function facts(db: Db, where: SQL, order: SQL = sql`t.id`, limit = 500): P
           coalesce(dc.open, 0)::int as open_decisions, coalesce(dc.waiting, 0)::int as waiting_decisions, coalesce(dc.answered, 0)::int as answered_decisions, dc.changed as decisions_changed,
           oc.created_at as last_outcome_at, oc.outcome as last_outcome,
           coalesce(wc.live, 0)::int as live_workers, coalesce(wc.running, 0)::int as running_workers, wc.active_workers, wc.started_live, wc.changed as workers_changed,
-          coalesce(mc.unanswered, 0)::int as unanswered, coalesce(mc.n, 0)::int as messages, mc.last_at as last_message_at
+          mc.chief_read_at, mc.chief_post_at, coalesce(mc.unanswered, 0)::int as unanswered, coalesce(mc.n, 0)::int as messages, mc.last_at as last_message_at
         from chief_threads t
         left join lateral (
           select count(*) filter (where d.state = 'open') as open,
@@ -532,7 +537,9 @@ async function facts(db: Db, where: SQL, order: SQL = sql`t.id`, limit = 500): P
                  min(w.started_at) filter (where w.state in ('running', 'waiting')) as started_live, max(w.updated_at) as changed
           from chief_thread_workers w where w.thread_id = t.id) wc on true
         left join lateral (
-          select count(*) filter (where m.author = 'user' and m.kind in ('text', 'split') and m.answered_at is null) as unanswered,
+          select max(m.read_at) filter (where m.author = 'user' and m.answered_at is null) as chief_read_at,
+                 max(m.created_at) filter (where m.author = 'chief') as chief_post_at,
+                 count(*) filter (where m.author = 'user' and m.kind in ('text', 'split') and m.answered_at is null) as unanswered,
                  count(*) filter (where m.kind <> 'event') as n, max(m.created_at) filter (where m.kind <> 'event') as last_at
           from chief_messages m where m.thread_id = t.id) mc on true
         where ${where} order by ${order} limit ${limit}`,
@@ -719,7 +726,10 @@ export async function setThreadState(db: Db, id: number, state: ThreadState): Pr
     await tx(db, async (t) => {
       const [before] = await rows<{ state: ThreadState; closed_at: Date | null }>(t, sql`select state, closed_at from chief_threads where id = ${id} for update`);
       if (!before) throw new ChatError(`There's no thread T-${id}.`, 404);
-      if (before.state === state && !before.closed_at) return;
+      if (before.state === state && !before.closed_at) {
+        if (state === "working") await t.execute(sql`update chief_threads set state_at = now() where id = ${id}`);
+        return;
+      }
       await t.execute(sql`update chief_threads set state = ${state}, state_at = now(), changed_at = now(), closed_at = null, closed_how = null, closed_by_name = null where id = ${id}`);
       await systemLine(t, id, before.closed_at ? EVENT_LINE.reopenedByChief(state) : EVENT_LINE.marked(state));
     });

@@ -118,7 +118,7 @@ export function panelDecisions(list: readonly DecisionView[] | null | undefined,
 
 // ─── The threads ────────────────────────────────────────────────────────────
 
-const LIVE_ORDER: Partial<Record<ThreadView, number>> = { needs_you: 0, working: 1 };
+const LIVE_ORDER: Partial<Record<ThreadView, number>> = { needs_you: 0, working: 1, waiting: 2 };
 
 /**
  * The project's other threads, from the rail's list (open ones, and those closed lately): needs you, then working, each

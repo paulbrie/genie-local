@@ -188,6 +188,29 @@ describe("chief chat's database", { skip: !URL && "no CHIEF_CHAT_TEST_DATABASE_U
     await assert.rejects(openThread(db, { title: "Nested", origin: "user", fromMessageId: fresh.messages[0].id, by: IOANA }), (e) => e instanceof ChatError && e.status === 409);
   });
 
+  it("tracks Chief activity, waiting, handoff and completion", async () => {
+    const { thread } = await openThread(db, { title: "Verify rollout", origin: "chief" });
+    const id = thread.id;
+    const request = await postUserMessage(db, { threadId: id, body: "How is the rollout?" }, PAUL);
+    assert.equal(threadView((await getThread(db, id))!), "waiting");
+    await markRead(db, [request.message.id]);
+    assert.equal(threadView((await getThread(db, id))!), "working");
+    await postChiefMessage(db, { threadId: id, body: "The service is ready for review." });
+    assert.equal(threadView((await getThread(db, id))!), "waiting");
+    assert.equal(threadView(await setThreadState(db, id, "working")), "working");
+    await q("update chief_threads set state_at = now() - interval '6 minutes' where id = $1", [id]);
+    assert.equal(threadView((await getThread(db, id))!), "waiting");
+    await reportWorker(db, id, { name: "check", state: "running" });
+    assert.equal(threadView((await getThread(db, id))!), "working");
+    await reportWorker(db, id, { name: "check", state: "waiting" });
+    assert.equal(threadView((await getThread(db, id))!), "waiting");
+    await reportWorker(db, id, { name: "check", state: "finished" });
+    assert.equal(threadView((await getThread(db, id))!), "waiting");
+    assert.equal((await setThreadState(db, id, "waiting")).state, "waiting");
+    assert.equal(threadView(await setThreadState(db, id, "needs_you")), "needs_you");
+    assert.equal(threadView(await setThreadState(db, id, "done")), "done");
+  });
+
   it("a thread's decisions make it need you; outcomes, workers and the chief's state show in it", async () => {
     const { thread } = await openThread(db, { title: "Invite links expire", origin: "chief", project: "acccess", ticket: 964 });
     const { decision: d } = await openDecision(db, push("Push acccess #964, invite links expire after 7 days, to origin/main"));
@@ -199,7 +222,7 @@ describe("chief chat's database", { skip: !URL && "no CHIEF_CHAT_TEST_DATABASE_U
     assert.deepEqual([f.openDecisions, f.waitingDecisions, threadView(f)], [1, 1, "needs_you"]);
     await snooze(db, d.number, new Date(Date.now() + 3_600_000), { subject: PAUL.subject, userId: PAUL.userId, name: "Paul" });
     f = (await getThread(db, thread.id))!;
-    assert.deepEqual([f.openDecisions, f.waitingDecisions, threadView(f)], [1, 0, "working"]);
+    assert.deepEqual([f.openDecisions, f.waitingDecisions, threadView(f)], [1, 0, "waiting"]);
     await answerDecision(db, d.number, { option: "Yes" }, { subject: PAUL.subject, userId: PAUL.userId, name: "Paul" });
     f = (await getThread(db, thread.id))!;
     assert.deepEqual([f.openDecisions, f.answeredDecisions], [0, 1]);

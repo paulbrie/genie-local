@@ -94,7 +94,7 @@ const FactoryDetails = z.object({
   link: z.string().optional(),
   // (step 2, additive)
   openThreads: z
-    .array(z.object({ id: z.string(), shortTitle: z.string(), state: z.enum(["working", "needs_you", "done"]), project: z.string().nullable(), awaitingOwner: z.boolean(), closedProject: z.boolean().optional() }))
+    .array(z.object({ id: z.string(), shortTitle: z.string(), state: z.enum(["working", "waiting", "needs_you", "done"]), project: z.string().nullable(), awaitingOwner: z.boolean(), closedProject: z.boolean().optional() }))
     .optional(),
   awaitingRule: z.string().optional(),
 });
@@ -146,7 +146,7 @@ const ReadThreadDetails = z.object({
   title: z.string().nullable(),
   shortTitle: z.string().nullable(),
   project: ProjectRef.nullable(),
-  state: z.enum(["working", "needs_you", "done", "closed"]).nullable(),
+  state: z.enum(["working", "waiting", "needs_you", "done", "closed"]).nullable(),
   whereItStands: z.string().nullable(),
   awaitingOwner: z.boolean(),
   awaitingRule: z.string(),
@@ -204,7 +204,7 @@ const ShowDetails = z.object({
   thread: z.string(),
   title: z.string().nullable(),
   shortTitle: z.string().nullable(),
-  state: z.enum(["working", "needs_you", "done", "closed"]).nullable(),
+  state: z.enum(["working", "waiting", "needs_you", "done", "closed"]).nullable(),
   pageOpen: z.boolean().describe("Whether a Chief of Staff page of the owner's read the server in the last 20 s"),
   pageSeenAt: z.string().nullable(),
   focus: z.object({ id: z.string(), at: z.string(), expiresAt: z.string() }),

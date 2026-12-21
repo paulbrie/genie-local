@@ -96,7 +96,7 @@ export function projectsSpoken(names: readonly (string | null)[]): string {
 export type ChiefState = "running" | "prompt" | "no_claude" | "none" | "unknown";
 
 /** An open thread as get_factory_status lists it (step 2): `T-12`, its short title, state, project, whether it waits for the owner. */
-export type FactoryThread = { id: string; shortTitle: string; state: "working" | "needs_you" | "done"; project: string | null; awaitingOwner: boolean; closedProject?: boolean };
+export type FactoryThread = { id: string; shortTitle: string; state: "working" | "waiting" | "needs_you" | "done"; project: string | null; awaitingOwner: boolean; closedProject?: boolean };
 
 export type FactoryFacts = {
   chief: ChiefState;
@@ -371,7 +371,7 @@ export type ThreadSpokenFacts = {
   /** "T-6"; null: the main chat */
   ref: string | null;
   title: string | null;
-  view: "working" | "needs_you" | "done" | "closed" | null;
+  view: "working" | "waiting" | "needs_you" | "done" | "closed" | null;
   awaiting: boolean;
   /** the numbers of its decisions waiting */
   decisions: readonly number[];
@@ -396,7 +396,7 @@ export function threadSpoken(f: ThreadSpokenFacts): string {
     else if (f.ref && ds.length > 1 && ds.length <= 3) first = `${name} attend ${Count(ds.length, true).toLowerCase()} décisions, ${spokenList(ds.map((d) => `D-${d}`))}, à prendre sur la page Chief of Staff.`;
     else if (f.ref && ds.length > 3) first = `${name} attend ${ds.length} décisions, à prendre sur la page Chief of Staff.`;
     else if (f.awaiting) first = `${name} attend ta réponse.`;
-    else if (f.ref) first = `${name} ${f.view === "done" ? "est terminé" : f.view === "closed" ? "est fermé" : f.view === "needs_you" ? "a reçu ta réponse" : "est en cours"}.`;
+    else if (f.ref) first = `${name} ${f.view === "waiting" ? "est en attente" : f.view === "done" ? "est terminé" : f.view === "closed" ? "est fermé" : f.view === "needs_you" ? "a reçu ta réponse" : "est en cours"}.`;
     const room = SPOKEN_LIMITS.chars - (first ? first.length + 1 : 0);
     const second = f.last
       ? lastWordsSpoken(f.last, f.now, room, f.ref || first ? "" : "Dans le fil Général", f.withWords !== false)
@@ -488,9 +488,9 @@ export function projectChoiceSpoken(kind: "many" | "none", names: readonly (stri
 }
 
 /** A task (a thread opened through the connector) as the lists say it, and its state in words. */
-export type TaskFacts = { ref: string; title: string; view: "working" | "needs_you" | "done" | "closed"; awaiting: boolean };
+export type TaskFacts = { ref: string; title: string; view: "working" | "waiting" | "needs_you" | "done" | "closed"; awaiting: boolean };
 
-const taskState = (t: TaskFacts) => (t.awaiting ? "attend ta réponse" : t.view === "done" ? "est terminée" : t.view === "closed" ? "est fermée" : t.view === "needs_you" ? "a reçu ta réponse" : "est en cours");
+const taskState = (t: TaskFacts) => (t.awaiting ? "attend ta réponse" : t.view === "waiting" ? "est en attente" : t.view === "done" ? "est terminée" : t.view === "closed" ? "est fermée" : t.view === "needs_you" ? "a reçu ta réponse" : "est en cours");
 
 /** "T-12, Passerelle vocale, est en cours": one task, for `details.tasks[].spoken`. */
 export function taskLine(t: TaskFacts): string {

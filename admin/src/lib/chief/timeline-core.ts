@@ -106,7 +106,7 @@ export type TimelineInput = {
 const RANK: Record<TimelineKind, number> = { opened: 0, asked: 1, asked_again: 2, question: 3, later: 4, answered: 5, outcome: 6, withdrawn: 7, staff: 8, summary: 9, state: 10, closed: 11, reopened: 12 };
 
 const OUTCOME_TONE: Record<string, TimelineTone> = { started: "work", failed: "need", note: "idle" };
-const STATE_TONE: Record<ThreadState, TimelineTone> = { working: "work", needs_you: "need", done: "done" };
+const STATE_TONE: Record<ThreadState, TimelineTone> = { working: "work", waiting: "idle", needs_you: "need", done: "done" };
 const STAFF_TONE: Record<WorkerState, TimelineTone> = { running: "work", waiting: "idle", finished: "done", failed: "need" };
 
 const name = (s: string | null | undefined) => plainLine(s ?? "", 60) || "someone";

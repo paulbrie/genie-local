@@ -238,7 +238,7 @@ export type ChatData =
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 export function threadSummary(f: ThreadFacts, seen: Map<number, Date> | null, now: Date, projects: ReadonlyMap<string, string | null> = new Map()): ThreadSummary {
-  const view = threadView({ state: f.state, closedAt: f.closedAt, waitingDecisions: f.waitingDecisions });
+  const view = threadView(f, now.getTime());
   const line = f.summary
     ? plainLine(f.summary.split("\n").find((l) => l.trim()) ?? "", 120)
     : f.ticket
@@ -279,7 +279,7 @@ const tagOf = (project: string | null, known: ReadonlyMap<string, string | null>
 const link = (f: ThreadFacts): ThreadLink => ({
   id: f.id,
   title: f.title,
-  view: threadView({ state: f.state, closedAt: f.closedAt, waitingDecisions: f.waitingDecisions }),
+  view: threadView(f),
   liveWorkers: f.liveWorkers,
 });
 

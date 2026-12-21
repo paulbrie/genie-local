@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, Check, ChevronRight, Split } from "lucide-react";
+import { ArrowUp, Check, Clock3, ChevronRight, Split } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 
@@ -21,7 +21,7 @@ import { LightText } from "./light-text";
 import { useScrollKeeper } from "./scroll-keep";
 import "./chief-chat.css";
 
-const VIEW_TONE: Record<ThreadView, string> = { needs_you: "need", working: "work", done: "done", closed: "idle" };
+const VIEW_TONE: Record<ThreadView, string> = { needs_you: "need", working: "work", waiting: "idle", done: "done", closed: "idle" };
 
 /**
  * A thread's state as a pill: needs you (red), working (amber), done (green), closed (grey). A thread at work (working
@@ -30,6 +30,7 @@ const VIEW_TONE: Record<ThreadView, string> = { needs_you: "need", working: "wor
 export function ThreadPill({ view, text, liveWorkers }: { view: ThreadView; text?: string; liveWorkers?: number }) {
   return (
     <span className="chf-pill" data-tone={VIEW_TONE[view]}>
+      {view === "waiting" && <Clock3 className="mr-1 size-3" aria-hidden />}
       {workingNow({ view, liveWorkers }) && <WorkingSpin />}
       {text ?? THREAD_LABEL[view]}
     </span>

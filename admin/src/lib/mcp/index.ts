@@ -63,7 +63,7 @@ async function awaitingOf(threads: readonly chat.ThreadFacts[], owner: string): 
 async function factoryThreads(threads: readonly chat.ThreadFacts[], owner: string): Promise<FactoryThread[]> {
   const open = threads.filter((t) => !t.closedAt);
   const waits = await awaitingOf(open, owner);
-  const rank = { needs_you: 1, working: 2, done: 3 } as const;
+  const rank = { needs_you: 1, working: 2, waiting: 3, done: 4 } as const;
   return open
     .map((t) => ({ t, view: threadView(t) as FactoryThread["state"], awaiting: waits.get(t.id) ?? false }))
     .sort((a, b) => Number(b.awaiting) - Number(a.awaiting) || rank[a.view] - rank[b.view] || b.t.lastChangeAt.getTime() - a.t.lastChangeAt.getTime())

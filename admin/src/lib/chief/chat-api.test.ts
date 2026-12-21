@@ -515,10 +515,11 @@ describe("chief chat api: what the page gets", () => {
       page.starred?.map((p) => [p.slug, p.label, p.openThreads, p.needsYou, p.working, p.liveTickets]),
       [
         ["acccess", "acccess", 1, 1, 0, 0],
-        ["armata", "Armata", 1, 0, 1, 0],
+        ["armata", "Armata", 1, 0, 0, 0],
         ["quiet", "quiet", 0, 0, 0, 1],
       ],
     );
+    assert.equal(page.threads[1].view, "waiting", "no worker or recent Chief activity");
     assert.equal(terms, 1, "a ticket held without a lease: the terminals asked");
     viewer = IOANA;
     page = (await (await withTerms.page(req("/api/chief/chat"))).json()) as Extract<ChatData, { ready: true }>;

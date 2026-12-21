@@ -141,6 +141,19 @@ SHA-256 against what the owner expects (from the owner's own channel, never from
 `file reject N --why "…"` (the peer reads the why); one nobody accepts is removed after 30 days. Before anything is
 done with an accepted file (unpacking, installing, running it), ask the owner again: that is a separate decision.
 
+## Thread handoffs
+
+For every thread response, update `thread summary T-N` with the result and next step and set
+`npm --prefix /opt/project/admin run -s cos -- thread state T-N STATE` to match the handoff:
+- `needs_you` when the owner must review, choose or authorize the next step. Say exactly what is needed.
+- `waiting` for an external process or dependency. Name it and say how progress will be checked.
+- `done` when the requested work is complete and no response is needed.
+- `working` only during active execution. Set it again when resuming after a handoff. For extended
+  Chief-only work refresh it after progress updates and at least every five minutes.
+
+Record worker finishes and failures promptly. After posting a progress reply, refresh working only if
+execution continues. Never leave a thread working merely because deployment or verification remains.
+
 ## Talking to the owner
 
 - Assume someone who directs the work and doesn't read code. Plain words, the result or recommendation first.
