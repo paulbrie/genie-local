@@ -22,7 +22,11 @@ For delegated work, including independent reviews, follow these steps unless the
    check, such as a small tested refactor or a single-module review. Exclude authentication, secrets, migrations,
    deployments, money, long multi-file jobs and evoplayground. Never send restricted context to Muse.
 2. Run `/opt/project/tools/muse/muse config projects --json` locally. Require `ready: true` and the exact project
-   in `projects`. For this repository use `genie-local` and an already pushed commit. If eligible and configured,
+   in `projects`. **Only `genie-local` requires a pushed commit.** Other allowed projects such as `robotic-arm`
+   use a local commit even without a remote. Resolve SHA with `git -C PROJECT_DIR rev-parse HEAD` and run
+   `/opt/project/tools/muse/muse run --project NAME --commit SHA --check-commit` before citing a Git blocker.
+   Never push to qualify a task. For training, consider delegating a small script or test separately from the long run.
+   If eligible and configured,
    start Muse through its gate with a minimal, shareable brief and an explicit budget (150,000–400,000 tokens).
    For example, `/opt/project/tools/muse/muse run --project NAME --commit SHA --prompt FILE --tokens 300000`.
    Inspect the returned patch and run the planned check in a temporary copy before applying it. Verify review findings.

@@ -173,11 +173,12 @@ export type ThreadSummary = {
   ticket: number | null;
   /** one line under the title: where it stands, else its project and ticket, else who opened it */
   line: string;
+  openerLine?: boolean;
   badge: string;
   waitingDecisions: number;
   openDecisions: number;
   liveWorkers: number;
-  workerStates?: WorkerState[];
+  activeWorkers?: ThreadFacts["activeWorkers"];
   unanswered: number;
   /** changed since this person looked */
   unread: boolean;
@@ -257,11 +258,12 @@ export function threadSummary(f: ThreadFacts, seen: Map<number, Date> | null, no
     projectTag: tagOf(f.project, projects),
     ticket: f.ticket,
     line,
+    ...(!f.summary && !f.ticket && f.origin === "user" && f.createdByName ? { openerLine: true } : {}),
     badge: threadBadge({ view, waitingDecisions: f.waitingDecisions, liveWorkers: f.liveWorkers, lastOutcome: f.lastOutcome, startedLive: iso(f.startedLive) }, now),
     waitingDecisions: f.waitingDecisions,
     openDecisions: f.openDecisions,
     liveWorkers: f.liveWorkers,
-    ...(view === "working" && f.liveWorkers && f.workerStates ? { workerStates: f.workerStates } : {}),
+    ...(view === "working" && f.liveWorkers && f.activeWorkers ? { activeWorkers: f.activeWorkers } : {}),
     unanswered: f.unanswered,
     unread: seen ? changedSinceSeen(f.lastChangeAt, seen.get(f.id) ?? null, f.closedAt, now) : false,
     changedAt: f.lastChangeAt.toISOString(),

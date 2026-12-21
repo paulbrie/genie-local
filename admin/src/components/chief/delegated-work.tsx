@@ -28,9 +28,9 @@ export function reportedWork(w: WorkerView, member: TeamMember | null): Assignme
   };
 }
 
-export function WorkBar({ states, compact = false }: { states: MemberState[]; compact?: boolean }) {
+function WorkBar({ states }: { states: MemberState[] }) {
   return (
-    <span aria-hidden className={`flex gap-0.5 overflow-hidden rounded-full ${compact ? "mt-1 h-1" : "h-1.5"}`}>
+    <span aria-hidden className="flex h-1.5 gap-0.5 overflow-hidden rounded-full">
       {states.map((state, index) => <span key={index} className={`flex-1 ${bars[state]}`} />)}
     </span>
   );

@@ -118,6 +118,20 @@ class RunTest(MuseTest):
 
 
 class PiecesTest(RunTest):
+    def test_commit_check_local_and_public(self):
+        self.e.write_config(1, privacy={"projects": ["robotic-arm", "genie-local"]})
+        top, pushed = self.stand_in()
+        repo, local = self.repo("robotic-arm")
+        self.assertEqual(git(repo, "remote"), "")
+        git(top, "commit", "-q", "--allow-empty", "-m", "private")
+        for project, sha, expected in (("robotic-arm", local, 0), ("genie-local", pushed, 0),
+                                       ("genie-local", git(top, "rev-parse", "HEAD"), 65)):
+            code, out, err = self.muse("run", "--project", project, "--commit", sha, "--check-commit")
+            self.assertEqual(code, expected, err)
+            if not expected:
+                self.assertIn(sha, out)
+        self.assertFalse(os.path.isdir(os.path.join(self.e.state, "runs")))
+
     def test_codex_settings(self):
         text = run.codex_config("muse-glimmer-1.5", 65536, "medium")
         cfg = tomllib.loads(text)

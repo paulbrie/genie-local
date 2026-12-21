@@ -1,4 +1,4 @@
-import { Crown, SquareTerminal } from "lucide-react";
+import { Bot, Crown, Sparkle, SquareTerminal } from "lucide-react";
 import type { ChiefView } from "@/lib/chief/api";
 import { chiefModelLabel } from "@/lib/chief/model-core";
 import { claudeFamily } from "@/lib/usage/core";
@@ -24,15 +24,34 @@ export function ChiefModel({ chief, closed = false }: { chief: ChiefView; closed
     <span role="img" aria-label={label} title={label} className="inline-flex shrink-0 items-center gap-1 align-middle text-[11px] font-medium text-muted-foreground">
       {known ? (
         <>
-          <svg aria-hidden className="size-4 text-[#c25432] dark:text-[#ed9879]" viewBox="0 0 32 32" fill="currentColor">
-            {Array.from({ length: 12 }, (_, i) => (
-              <path key={i} d="M14 16 14.5 2 17 1 18 16Z" transform={`rotate(${i * 30 + 8} 16 16)`} />
-            ))}
-            <circle cx="16" cy="16" r="4" />
-          </svg>
+          <ClaudeMark />
           <span className="capitalize">{family === "other" ? "Claude" : family}</span>
         </>
       ) : <Crown aria-hidden className="size-3.5" />}
+    </span>
+  );
+}
+
+
+function ClaudeMark() {
+  return (
+    <svg aria-hidden className="size-4 text-[#c25432] dark:text-[#ed9879]" viewBox="0 0 32 32" fill="currentColor">
+      {Array.from({ length: 12 }, (_, i) => (
+        <path key={i} d="M14 16 14.5 2 17 1 18 16Z" transform={`rotate(${i * 30 + 8} 16 16)`} />
+      ))}
+      <circle cx="16" cy="16" r="4" />
+    </svg>
+  );
+}
+
+export function WorkerMark({ model, label }: { model: string | null; label: string }) {
+  const name = model ?? "";
+  const Mark = /muse|glimmer/i.test(name) ? Sparkle
+    : /codex|gpt/i.test(name) ? SquareTerminal
+    : /claude|sonnet|opus|haiku|fable/i.test(name) ? ClaudeMark : Bot;
+  return (
+    <span role="img" aria-label={label} title={label} className="inline-flex shrink-0">
+      <Mark aria-hidden className="size-4" />
     </span>
   );
 }

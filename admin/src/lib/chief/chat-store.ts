@@ -389,6 +389,8 @@ export type Thread = {
 };
 
 /** A thread with what the rail, the panel and auto-closing need to know of its decisions, workers and messages. */
+export type ActiveWorker = Pick<Worker, "name" | "model" | "state">;
+
 export type ThreadFacts = Thread & {
   openDecisions: number;
   waitingDecisions: number;
@@ -396,7 +398,7 @@ export type ThreadFacts = Thread & {
   liveWorkers: number;
   /** of them, the ones running (the rest wait) */
   runningWorkers: number;
-  workerStates?: WorkerState[];
+  activeWorkers?: ActiveWorker[];
   /** when the earliest live worker started */
   startedLive: Date | null;
   unanswered: number;
@@ -437,7 +439,7 @@ type FactsRow = ThreadRow & {
   last_outcome: string | null;
   live_workers: number;
   running_workers: number;
-  worker_states: WorkerState[] | null;
+  active_workers: ActiveWorker[] | null;
   started_live: Date | null;
   workers_changed: Date | null;
   unanswered: number;
@@ -481,7 +483,7 @@ const factsOf = (r: FactsRow): ThreadFacts => {
     answeredDecisions: r.answered_decisions,
     liveWorkers: r.live_workers,
     runningWorkers: r.running_workers,
-    workerStates: r.worker_states ?? [],
+    activeWorkers: r.active_workers ?? [],
     startedLive: date(r.started_live),
     unanswered: r.unanswered,
     messages: r.messages,
@@ -510,7 +512,7 @@ async function facts(db: Db, where: SQL, order: SQL = sql`t.id`, limit = 500): P
     sql`select ${T_COLUMNS},
           coalesce(dc.open, 0)::int as open_decisions, coalesce(dc.waiting, 0)::int as waiting_decisions, coalesce(dc.answered, 0)::int as answered_decisions, dc.changed as decisions_changed,
           oc.created_at as last_outcome_at, oc.outcome as last_outcome,
-          coalesce(wc.live, 0)::int as live_workers, coalesce(wc.running, 0)::int as running_workers, wc.states as worker_states, wc.started_live, wc.changed as workers_changed,
+          coalesce(wc.live, 0)::int as live_workers, coalesce(wc.running, 0)::int as running_workers, wc.active_workers, wc.started_live, wc.changed as workers_changed,
           coalesce(mc.unanswered, 0)::int as unanswered, coalesce(mc.n, 0)::int as messages, mc.last_at as last_message_at
         from chief_threads t
         left join lateral (
@@ -523,7 +525,10 @@ async function facts(db: Db, where: SQL, order: SQL = sql`t.id`, limit = 500): P
           where d.thread_id = t.id and e.type = 'outcome' order by e.created_at desc, e.id desc limit 1) oc on true
         left join lateral (
           select count(*) filter (where w.state in ('running', 'waiting')) as live, count(*) filter (where w.state = 'running') as running,
-                 json_agg(w.state order by case when w.state in ('running', 'waiting') then 0 else 1 end, w.started_at, w.id) as states,
+                 json_agg(json_build_object('name', w.name, 'state', w.state, 'model',
+                   coalesce(nullif(to_jsonb(w)->>'model', ''), case when w.agent_id like 'muse-%' then 'Muse'
+                     when w.agent_id like 'codex-%' then 'Codex' end)) order by w.started_at, w.id)
+                   filter (where w.state in ('running', 'waiting')) as active_workers,
                  min(w.started_at) filter (where w.state in ('running', 'waiting')) as started_live, max(w.updated_at) as changed
           from chief_thread_workers w where w.thread_id = t.id) wc on true
         left join lateral (

@@ -21,6 +21,7 @@ $ muse qualify [--target muse|mock] [--runs 3] [--only TASKS] [--label NAME] [--
 $ muse qualify --export-prompts DIR [--runs 3]       # the prompts, for another model to answer (no call)
 $ muse qualify --score-answers DIR --label sonnet    # score those answers exactly as Muse's
 $ muse gate --job NAME (--port N | --socket PATH)    # the gate as a local proxy
+$ muse run --project NAME --commit SHA --check-commit  # local Git check only; only genie-local requires a push
 $ muse run --project NAME --commit SHA --prompt FILE [--time 40m] [--memory 8g] [--cpus 2] [--tokens N] [--effort low|medium|high] [--agent codex]
 ```
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, ChevronDown, ChevronRight, MessagesSquare, Orbit, Pin, Search, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, MessagesSquare, Orbit, Pin, Search, UserRound, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -19,7 +19,6 @@ import type { TeamMember, TeamView } from "@/lib/chief/team-core";
 import { compactAge, liveOn, starredWords, type StarredProject } from "@/lib/chief/tickets-core";
 import { columnsFor, PANEL_QUERY, panelCollapsed, panelFor, panelKey, panelMode, type View } from "@/lib/chief/layout-core";
 import { minimizeTerminal } from "@/store/terminals";
-import { WorkBar } from "./delegated-work";
 import { foldTimeline, linesInTimeline, TIMELINE_SHOWN, type TimelineItem } from "@/lib/chief/timeline-core";
 import { confirmDialog, promptDialog } from "@/lib/ask";
 import { formatDateTime } from "@/lib/format";
@@ -27,7 +26,7 @@ import { CHIEF_RECOUNT_EVENT } from "@/lib/use-nav-badges";
 
 import { postAnswers } from "./answers-client";
 import { call, errorOf } from "./chat-client";
-import { ChiefModel, chiefLabel } from "./chief-model";
+import { ChiefModel, WorkerMark, chiefLabel } from "./chief-model";
 import { ThreadTokens } from "./thread-usage";
 import { MessageList, ProjectTag, QuickDecision, StaffState, ThreadPill, useQuickAnswer } from "./chat-parts";
 import { RequestBox, TicketsBlock } from "./chief-extras";
@@ -466,6 +465,8 @@ function ProjectFilter({ starred, value, onChange }: { starred: StarredProject[]
  * what it is doing now (Muse's, or the latest staff line: doing-line.tsx), runs under the title across the row.
  */
 function RailItem({ chief, t, now, current, onOpen }: { chief: Ready["chief"]; t: ThreadSummary; now: string; current: boolean; onOpen: () => void }) {
+  const workers = t.view === "working" && t.liveWorkers > 0 ? t.activeWorkers ?? [] : [];
+  const labels = workers.map(w => `Worker · ${w.model || "Model unknown"} · ${w.name} · ${w.state}`);
   return (
     <button
       type="button"
@@ -476,7 +477,7 @@ function RailItem({ chief, t, now, current, onOpen }: { chief: Ready["chief"]; t
       data-doing={t.doing ? "" : undefined}
       onClick={onOpen}
       aria-current={current ? "true" : undefined}
-      aria-label={`${railLabel({ id: t.id, title: t.title, view: t.view, badge: t.badge, projectLabel: t.projectTag?.label, line: t.line, unread: t.unread })}, ${chiefLabel(chief, !!t.closedAt)}${t.doing ? `, ${doingWords(t.doing, now)}` : ""}`}
+      aria-label={`${railLabel({ id: t.id, title: t.title, view: t.view, badge: t.badge, projectLabel: t.projectTag?.label, line: t.line, unread: t.unread })}, ${chiefLabel(chief, !!t.closedAt)}${labels.length ? ", " + labels.join(", ") : ""}${t.doing ? `, ${doingWords(t.doing, now)}` : ""}`}
     >
       <span className="chf-dot" data-on={t.unread ? "" : undefined} />
       <span className="chf-rail-main">
@@ -485,12 +486,20 @@ function RailItem({ chief, t, now, current, onOpen }: { chief: Ready["chief"]; t
         <span className="chf-rail-sub">
           <span className="chf-rail-id">T-{t.id}</span>
           <ChiefModel chief={chief} closed={!!t.closedAt} />
+          {workers.length > 0 && (
+            <span className="inline-flex shrink-0 items-center gap-1 border-l pl-1.5">
+              {workers.slice(0, 3).map((w, i) => <WorkerMark key={w.name} model={w.model} label={labels[i]} />)}
+              {workers.length > 3 && <span title={labels.slice(3).join("\n")}>+{workers.length - 3}</span>}
+            </span>
+          )}
           {t.projectTag && <ProjectTag tag={t.projectTag} />}
-          {t.line && <span className="chf-rail-line">{t.line}</span>}
+          {t.openerLine ? (
+            <span className="chf-rail-line inline-flex items-center gap-1" title={t.line}>
+              <span className="truncate">opened by</span>
+              <UserRound aria-hidden className="size-3.5 shrink-0" />
+            </span>
+          ) : t.line && <span className="chf-rail-line">{t.line}</span>}
         </span>
-        {t.view === "working" && t.liveWorkers > 0 && !!t.workerStates?.length && (
-          <WorkBar states={t.workerStates} compact />
-        )}
       </span>
       {railGroup(t.view) === "done" && isOutcomeKind(t.badge) ? (
         <OutcomePill outcome={t.badge} />

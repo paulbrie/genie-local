@@ -513,6 +513,21 @@ def stop_signal(number, _frame):
     raise KeyboardInterrupt(f"signal {number}")
 
 
+def checked_commit(project, commit):
+    home = tempfile.mkdtemp(prefix="muse-run-git-")
+    try:
+        sha = cb.resolve_commit(project["repo"], commit, home)
+        public = pushed(project["repo"], sha, home) if project.get("genie_local") else True
+    except cb.Refused as error:
+        raise GateError("usage", str(error))
+    finally:
+        shutil.rmtree(home)
+    if not public:
+        raise GateError("refused", f"refused, nothing was started: {sha[:12]} is on none of origin's branches (refs/remotes/origin of {project['repo']}): "
+                                   f"only pushed commits of {G.GENIE_LOCAL}, a public repository, go to Muse; push it first (then fetch, if it was pushed from elsewhere)")
+    return sha
+
+
 def cmd_run(args):
     cfg = G.load_config()
     if args.agent != "codex":
@@ -520,6 +535,10 @@ def cmd_run(args):
     project = muse_project(args.project, cfg)
     if not cb.COMMIT_RE.match(args.commit or ""):
         raise GateError("usage", "--commit: a hex commit id (7 to 40 characters)")
+    if args.check_commit:
+        sha = checked_commit(project, args.commit)
+        print(f"{project['name']}: commit {sha} accepted. No job started.")
+        return 0
     try:
         seconds = cb.parse_time(args.time)
         memory = cb.parse_size(args.memory, 512, 16384, "--memory")
@@ -551,17 +570,7 @@ def cmd_run(args):
     signal.signal(signal.SIGTERM, stop_signal)
     signal.signal(signal.SIGHUP, stop_signal)
     with Slot():
-        home = tempfile.mkdtemp(prefix="muse-run-git-")
-        try:
-            sha = cb.resolve_commit(project["repo"], args.commit, home)
-            public = pushed(project["repo"], sha, home) if genie_local else True
-        except cb.Refused as error:
-            raise GateError("usage", str(error))
-        finally:
-            shutil.rmtree(home)
-        if not public:
-            raise GateError("refused", f"refused, nothing was started: {sha[:12]} is on none of origin's branches (refs/remotes/origin of {project['repo']}): "
-                                       f"only pushed commits of {G.GENIE_LOCAL}, a public repository, go to Muse; push it first (then fetch, if it was pushed from elsewhere)")
+        sha = checked_commit(project, args.commit)
         job = MuseJob(project["name"], sha, seconds, disk)
         job.meta.update({"agent": "codex", "model": model, "effort": args.effort, "memory": memory, "cpus": cpus, "time": seconds,
                          "disk": disk, "job_tokens": tokens, "copy": "the commit alone (depth 1), no history", "repo": project["repo"]})
