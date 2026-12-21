@@ -1284,8 +1284,31 @@
   @apply flex flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto;
 }
 
-.chf-thread-facts {
-  @apply flex flex-col gap-4 px-4 py-3;
+/* Reserve room for messages even with several decisions and a long history. */
+.chf-thread-pins {
+  @apply sticky top-0 z-20 flex max-h-[42dvh] flex-col overflow-y-auto bg-background lg:static lg:max-h-[52%] lg:shrink-0;
+}
+
+.chf-thread-decisions,
+.chf-thread-pins .chf-tl {
+  @apply min-h-9 overflow-y-auto px-4;
+}
+
+.chf-thread-decisions > summary,
+.chf-tl-head {
+  @apply sticky top-0 z-10 min-h-9 bg-background;
+}
+
+.chf-thread-decisions > summary::-webkit-details-marker {
+  display: none;
+}
+
+.chf-thread-decisions[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.chf-decision-list {
+  @apply flex flex-col gap-2 pb-2;
 }
 
 .chf-stands {
@@ -1298,7 +1321,7 @@
  * (a quarter on a short one, 30% on a phone), its body scrolls inside.
  */
 .chf-pin {
-  @apply sticky top-0 z-20 flex shrink-0 flex-col border-b bg-background lg:static;
+  @apply flex min-h-9 flex-col border-b bg-background;
   max-height: 30vh;
 }
 
@@ -1380,7 +1403,8 @@
   .chf-main > .chf-foot,
   .chf-thread > .chf-thread-head,
   .chf-thread > .chf-pane-head,
-  .chf-thread-facts,
+  .chf-thread-decisions,
+  .chf-thread-pins .chf-tl,
   .chf-pin-bar,
   .chf-pin-body,
   .chf-thread-in,
@@ -1446,7 +1470,7 @@
 }
 
 .chf-tl-head {
-  @apply flex min-w-0 items-baseline gap-2;
+  @apply flex min-w-0 items-center gap-2;
 }
 
 .chf-tl-fold {

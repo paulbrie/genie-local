@@ -296,6 +296,9 @@ const GROUPS = [
 
 function Rail({ chat, threadId, view, onThread, reload, mobile, onFullCard, handle, project, onProject }: ChatViewProps & { handle?: ReactNode }) {
   const [q, setQ] = useState("");
+  const [doneOpen, setDoneOpen] = useState(true);
+  const [matchesOpen, setMatchesOpen] = useState(true);
+  const [showDone, toggleDone] = q.trim() ? [matchesOpen, setMatchesOpen] as const : [doneOpen, setDoneOpen] as const;
   const [found, setFound] = useState<{ q: string; list: ThreadSummary[] } | null>(null);
 
   // Searching: the threads on the rail at once, then the server's answer (closed ones of before too; a number alone,
@@ -368,9 +371,16 @@ function Rail({ chat, threadId, view, onThread, reload, mobile, onFullCard, hand
           g.items.length ? (
             <section key={g.key} aria-label={g.label} className="chf-rail-group" data-group={g.key}>
               <h2 className="chf-h chf-rail-h">
-                {g.label} · {g.items.length}
+                {g.key === "done" ? (
+                  <button type="button" className="chf-pin-toggle w-full" aria-expanded={showDone} onClick={() => toggleDone(!showDone)}>
+                    {showDone ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+                    {g.label} · {g.items.length}
+                  </button>
+                ) : (
+                  <>{g.label} · {g.items.length}</>
+                )}
               </h2>
-              {g.items.map((t) => (
+              {(g.key !== "done" || showDone) && g.items.map((t) => (
                 <RailItem chief={chat.chief} key={t.id} t={t} now={chat.now} current={t.id === threadId && !mobile} onOpen={() => onThread(t.id)} />
               ))}
             </section>
@@ -576,7 +586,7 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
   const s = useStream(`t${threadId}`, String(threadId), t?.messages ?? [], t?.hasMore ?? false);
   useSeen(threadId, s.messages.at(-1)?.id ?? null, p.shown && !!t);
   // (its scrolling part: what it says first, then its messages)
-  const keep = useScrollKeeper(":scope > :not(.chf-thread-facts, .chf-stream), .chf-thread-facts > *, .chf-stream > *");
+  const keep = useScrollKeeper(":scope > :not(.chf-stream), .chf-stream > *");
 
   if (!t) {
     return (
@@ -656,17 +666,25 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
         {p.view.kind === "thread" && p.headNote}
       </header>
 
-      <Stands t={t} atWork={atWork} now={p.chat.now} who={p.chat.me.name} team={p.team} chiefName={p.chiefName ?? null} />
+      <div className="chf-thread-pins" key={t.id}>
+        <Stands t={t} atWork={atWork} now={p.chat.now} who={p.chat.me.name} team={p.team} chiefName={p.chiefName ?? null} />
+        {decisionsOpen.length > 0 && (
+          <details className="chf-thread-decisions" open key={decisionsOpen.map((d) => d.number).join(",")}>
+            <summary className="chf-pin-toggle chf-h">
+              <ChevronRight aria-hidden />
+              {decisionsOpen.length === 1 ? "Decision" : "Decisions"} · {decisionsOpen.length}
+            </summary>
+            <div className="chf-decision-list">
+              {decisionsOpen.map((d) => (
+                <ThreadDecision key={d.number} d={d} admin={p.admin} problem={p.problem} reload={p.reload} onFullCard={p.onFullCard} />
+              ))}
+            </div>
+          </details>
+        )}
+        <Timeline t={t} who={p.chat.me.name} now={p.chat.now} problem={p.problem} onFullCard={p.onFullCard} />
+      </div>
 
       <div ref={keep} className="chf-thread-scroll">
-        <div className="chf-thread-facts">
-          {decisionsOpen.map((d) => (
-            <ThreadDecision key={d.number} d={d} admin={p.admin} problem={p.problem} reload={p.reload} onFullCard={p.onFullCard} />
-          ))}
-
-          <Timeline t={t} who={p.chat.me.name} now={p.chat.now} problem={p.problem} onFullCard={p.onFullCard} />
-        </div>
-
         <h3 className="chf-h chf-thread-in">In this thread</h3>
         <MessageList
           stream={`t${t.id}`}
@@ -696,8 +714,7 @@ function CloseLine({ t }: { t: ThreadDetail }) {
 }
 
 /**
- * "Where it stands" and "Staff at work", pinned under the thread's header (outside its scrolling part, so What happened
- * and the messages scroll beneath it, and the scroll keeper sees only the part's own height change). Open unless this
+ * "Where it stands" and "Staff at work", pinned under the thread's header (alongside decisions and the timeline). Open unless this
  * browser folded it (`admin.chief.stands.<name>`, one choice for every thread); folded, one line: the heading and its
  * age, a dot "updated" when the chief changed it since this person last had it open or in sight (the seen text per thread,
  * `admin.chief.stands.seen.<name>`), and the staff at work with their state marks. Its height is capped (a third of the
@@ -823,6 +840,7 @@ function Timeline({ t, who, now, problem, onFullCard }: { t: ThreadDetail; who: 
   const key = `admin.chief.timeline.${who}`;
   // (the page draws the chat only in the browser, once its data came: no server render to match)
   const [all, setAll] = useState(() => typeof window !== "undefined" && localStorage.getItem(key) === "all");
+  const [expanded, setExpanded] = useState(true);
   const items = t.timeline ?? [];
   if (!items.length) return null;
   const { items: shown, hidden } = foldTimeline(items, all);
@@ -835,15 +853,18 @@ function Timeline({ t, who, now, problem, onFullCard }: { t: ThreadDetail; who: 
     <section className="chf-tl" aria-labelledby="chf-tl-h">
       <div className="chf-tl-head">
         <h3 className="chf-h" id="chf-tl-h">
-          What happened · {items.length}
+          <button type="button" className="chf-pin-toggle" aria-expanded={expanded} aria-controls="chf-tl-list" onClick={() => setExpanded(!expanded)}>
+            {expanded ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+            What happened · {items.length}
+          </button>
         </h3>
-        {items.length > TIMELINE_SHOWN && (
+        {expanded && items.length > TIMELINE_SHOWN && (
           <button type="button" className="chf-tl-fold" aria-expanded={all} aria-controls="chf-tl-list" onClick={toggle}>
             {all ? `Show the latest ${TIMELINE_SHOWN}` : `Show all ${items.length}`}
           </button>
         )}
       </div>
-      <ol className="chf-tl-list" id="chf-tl-list">
+      <ol className="chf-tl-list" id="chf-tl-list" hidden={!expanded}>
         {hidden > 0 && (
           <li className="chf-tl-hidden" aria-hidden>
             {hidden} earlier
