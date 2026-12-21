@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkerPicker } from "./worker-picker";
 import { DelegatedWork } from "./delegated-work";
 
 import { ArrowRight, ChevronDown, ChevronRight, Crown, Orbit, Paperclip, Send, Star, TriangleAlert, Users } from "lucide-react";
@@ -12,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { attachmentsLine } from "@/lib/chief/attach-core";
 import type { ChatData, MessageView, TeamData, TicketsData } from "@/lib/chief/chat-api";
-import { CHAT_LIMITS, elapsed, GENERAL, requestTitle, type ProjectChoice } from "@/lib/chief/chat-core";
+import { elapsed, GENERAL, requestTitle, type ProjectChoice } from "@/lib/chief/chat-core";
 import type { ComposerTarget } from "@/lib/chief/layout-core";
 import { plainLine } from "@/lib/chief/light-text";
 import { agentTarget } from "@/lib/chief/stands-core";
@@ -557,6 +558,7 @@ export function ChatBar({ chat, target, chief, problem, onScreen, reload, onOpen
   const text = drafts[key] ?? "";
   const setText = (v: string, k = key) => setDrafts((d) => ({ ...d, [k]: v }));
   const [busy, setBusy] = useState(false);
+  const worker = useWorkerPicker(key, busy || !target || !chat);
   const [sent, setSent] = useState<{ id: number; key: string } | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -589,9 +591,10 @@ export function ChatBar({ chat, target, chief, problem, onScreen, reload, onOpen
     const k = target.key;
     setBusy(true);
     try {
-      const id = await sendMessage(target.thread, body, draft.ids);
+      const id = await sendMessage(target.thread, worker.message(body), draft.ids);
       if (id) {
         setText("", k);
+        worker.reset();
         draft.clear(k);
         setSent({ id, key: k });
         reload();
@@ -642,7 +645,7 @@ export function ChatBar({ chat, target, chief, problem, onScreen, reload, onOpen
             className="chf-bar-input"
             rows={Math.min(5, Math.max(1, text.split("\n").length))}
             value={text}
-            maxLength={CHAT_LIMITS.body}
+            maxLength={worker.limit}
             placeholder={speech.listening ? "Listening… speak, then Enter sends" : (target?.placeholder ?? "Open General or a thread to write there")}
             aria-label={target?.label ?? "Message the chief: open General or a thread first"}
             disabled={!chat || !target}
@@ -673,6 +676,7 @@ export function ChatBar({ chat, target, chief, problem, onScreen, reload, onOpen
       </div>
       <p className="chf-bar-meta">
         <DictationLine speech={speech} />
+        {worker.picker}
         {extra}
         {chief && (
           <span className="chf-pill chf-pill-sm" data-tone={chief.tone} title="The chief now">
@@ -714,6 +718,7 @@ export function RequestBox({ projects, filter, onOpened, disabled = false }: { p
   const area = useRef<HTMLFormElement>(null);
   // (one key per request: a retry after a failure is the same thread)
   const key = useRef<string | null>(null);
+  const worker = useWorkerPicker("request", busy || disabled);
   const draft = useAttachDraft(box, "request");
   const callOn = useCallOn();
   const dict = useChatDictation(box, !disabled && !callOn, area);
@@ -728,10 +733,11 @@ export function RequestBox({ projects, filter, onOpened, disabled = false }: { p
     key.current ??= clientKey();
     setBusy(true);
     try {
-      const t = await openRequest(body, project, draft.ids, key.current);
+      const t = await openRequest(worker.message(body), project, draft.ids, key.current);
       if (t) {
         key.current = null;
         setText("");
+        worker.reset();
         setChosen(undefined);
         draft.clear();
         toast.success(`T-${t.id} opened; the chief is told.`);
@@ -762,7 +768,7 @@ export function RequestBox({ projects, filter, onOpened, disabled = false }: { p
           className="chf-bar-input chf-req-input"
           rows={Math.min(6, Math.max(1, text.split("\n").length))}
           value={text}
-          maxLength={CHAT_LIMITS.body}
+          maxLength={worker.limit}
           placeholder={speech.listening ? "Listening…" : "New request…"}
           aria-label="New request: it opens a thread of its own"
           aria-describedby="chf-req-what"
@@ -811,6 +817,7 @@ export function RequestBox({ projects, filter, onOpened, disabled = false }: { p
           <DictationLine speech={speech} />
         </p>
       )}
+      {worker.picker}
       <div className="chf-req-row">
         {draft.pick}
         <DictateButton speech={speech} disabled={disabled || callOn} why={callOn ? "Dictation waits while a voice call is on: end the call to dictate." : null} onPress={dict.press} />

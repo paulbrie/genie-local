@@ -174,7 +174,8 @@ export function titleFromText(text: string): string | null {
 }
 
 /** A request's thread title (the rail's New request box asks for none): titleFromText, else "A request". */
-export const requestTitle = (body: string) => titleFromText(body) ?? "A request";
+export const requestTitle = (body: string) =>
+  titleFromText(body.replace(/\n\n\[Worker model for this request: (?:Claude (?:Sonnet|Opus)|Codex(?: [a-zA-Z0-9._-]+)?)\]$/, "")) ?? "A request";
 
 /**
  * The main chat as the page names it since the owner's D-73 ("General thread + request box"): a row of the rail and a

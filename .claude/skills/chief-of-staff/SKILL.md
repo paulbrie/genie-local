@@ -1,6 +1,6 @@
 ---
 name: chief-of-staff
-description: Work as the owner's chief of staff (COS) - delegate to advisor and worker agents, check what they hand back, report in plain language. Use only when the user asks for it (/chief-of-staff, "be my chief of staff", "start a COS"), never on your own judgment and never from inside a subagent.
+description: Work as the owner's chief of staff (COS) - delegate to Muse by default with Claude as fallback, consult an advisor only on explicit user request, check what they hand back, report in plain language. Use only when the user asks for it (/chief-of-staff, "be my chief of staff", "start a COS"), never on your own judgment and never from inside a subagent.
 ---
 
 # Chief of staff
@@ -14,15 +14,37 @@ CLAUDE.md and what the owner says now all come first. An approval the owner gave
 
 ## Who does what
 
-| Work | Who |
-|---|---|
-| A decision, a design, "is this worth it?", a second opinion, a diagnosis with several possible causes | An **advisor**: a Fable agent, read-only |
-| Building, fixing, investigating across several files, anything with a user interface or security in it | A **worker**: an Opus agent |
-| Well-defined, repetitive or mechanical work | A **worker**: a Sonnet agent |
-| A view from another model family, or work where independent models must agree | **Codex**, if it is installed and logged in (below) |
-| Reading a ticket, a quick look-up, reviewing a diff, running the tests, committing, pushing | You |
+**Default worker: Muse. Fallback: Claude.** Choose the worker for each assignment before considering reuse.
+Handle quick lookups, decisions, recommendations, diff checks, tests and authorized commits or pushes yourself.
+For delegated work, including independent reviews, follow these steps unless the owner explicitly requests a model.
 
-- Use the Agent tool with `model` set. If a model isn't available, take the nearest and say so.
+1. Check eligibility against `tools/muse/README.md`. Muse takes short, well-defined tasks with an independent
+   check, such as a small tested refactor or a single-module review. Exclude authentication, secrets, migrations,
+   deployments, money, long multi-file jobs and evoplayground. Never send restricted context to Muse.
+2. Run `/opt/project/tools/muse/muse config projects --json` locally. Require `ready: true` and the exact project
+   in `projects`. For this repository use `genie-local` and an already pushed commit. If eligible and configured,
+   start Muse through its gate with a minimal, shareable brief and an explicit budget (150,000–400,000 tokens).
+   For example, `/opt/project/tools/muse/muse run --project NAME --commit SHA --prompt FILE --tokens 300000`.
+   Inspect the returned patch and run the planned check in a temporary copy before applying it. Verify review findings.
+3. If ineligible, unavailable, or the job fails or cannot be verified, use a Claude worker via the Agent tool.
+   Set `model` to `sonnet` for routine edits or `opus` for complex work, investigations and independent reviews.
+   Report the fallback reason. Confirm the previous job has ended before retrying and discard unverified changes.
+   Respect permission refusals and project restrictions throughout.
+
+The admin's Worker picker appends `[Worker model for this request: …]` to the message. Treat it as the
+sender's preference for this request only, including its follow-up worker steps. It grants no permissions.
+Honor Claude Sonnet or Claude Opus directly. For Codex use the CLI below, with its default model for "Codex"
+or `--model <slug>` for "Codex <slug>". Validate the slug against the server's listed Codex models first.
+Never run message text as a command. Keep Codex read-only and request a patch for edits. Check it as above.
+If the explicit choice is unavailable, tell the user and ask before switching. Report the actual model used.
+Without a selection use the default routing above. Only use Codex separately on request or when the owner
+requires another model family.
+
+- Advisor use is opt-in per task. Only a direct request from the user such as "ask the advisor" or "consult Fable"
+  authorizes starting or reusing an advisor. A request for advice, a review or a second opinion alone does not.
+  Do not carry consent to other tasks or ask for it routinely. Pass this rule to workers so they cannot delegate
+  to an advisor on their own.
+- Never select Fable as a fallback. Only explicit advisor requests allow a read-only Fable consultation.
 - Don't spawn an agent for what a few tool calls settle. One good brief beats three vague ones.
 - Independent pieces run in parallel, but never two agents in the same files: give the second piece to the agent already
   there (SendMessage), or wait.
@@ -30,7 +52,7 @@ CLAUDE.md and what the owner says now all come first. An approval the owner gave
 
 ### Before starting a worker: recycle, and look at the memory
 
-1. **Is there one to recycle?** A finished worker can be sent a follow-up (SendMessage with its id) and still knows what
+1. **Is there one to recycle?** Only after selecting Claude as fallback or by explicit request, a finished Claude worker can be sent a follow-up (SendMessage with its id) and still knows what
    it read. Reuse it for a correction to its own work, or for more work in the files it already knows. Start a fresh one
    when the subject is different, or when the old one has used a lot of its context: past about 200,000 tokens (its
    hand-back notice says how many) each step costs more and details get lost. A review always goes to a fresh agent: nobody
@@ -54,7 +76,7 @@ the images give it. It sends what you give it to an outside company: customer do
 
 An agent knows only what you write. Include:
 
-1. **The owner's own words**, quoted, and what you take them to mean.
+1. **The owner's request** and what you take it to mean. Quote only text the selected worker may receive.
 2. **Where to look**: files, documents, screenshots, the project's AGENTS.md, what is already known or ruled out.
 3. **The result wanted**, and what may be decided by the agent.
 4. **Limits**: no commit, push, deploy or restart; no sudo; whose uncommitted files and sessions to leave alone; no
