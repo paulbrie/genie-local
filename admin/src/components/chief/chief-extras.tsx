@@ -462,6 +462,7 @@ export function TicketLine({ slug, t, now, onOpenThread, onFullCard, mine = fals
         </Link>
       </Tip>
       <span className="chf-tk-age" aria-hidden data-stale={t.stale ? "" : undefined}>
+        {thread !== null && <span className="mr-1">{ip ? "In progress" : "To do"}</span>}
         {t.stale && <TriangleAlert />}
         {now ? compactAge(t.since, now) : ""}
       </span>

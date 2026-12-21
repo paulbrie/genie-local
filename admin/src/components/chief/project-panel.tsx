@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, ChevronDown, ChevronRight, FolderKanban, GitBranch, PanelRightClose, PanelRightOpen, Tag } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, FolderKanban, GitBranch, PanelRightClose, PanelRightOpen, Plus, Tag } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -25,6 +25,7 @@ import { QuickDecision, StaffState, ThreadPill, useQuickAnswer } from "./chat-pa
 import { TicketLine } from "./chief-extras";
 import { clock } from "./decision-card";
 import { DelegatedWork, reportedWork } from "./delegated-work";
+import { AllTickets, NewTicket } from "./panel-tickets";
 import { PanelPush } from "./panel-push";
 import { StaffTerminal } from "./staff-terminal";
 import "./chief.css";
@@ -201,7 +202,7 @@ function KnownProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: 
         <PanelWork {...p} />
         {got?.error && !data && <p className="chf-pp-none chf-pp-error">{got.error}</p>}
         {data && !data.known && <p className="chf-pp-none">No project of the folder name {panel.slug} on this server any more: its tickets and git can&apos;t be shown.</p>}
-        <Tickets data={known} slug={panel.slug} threadId={threadId} board={`${base}/tasks`} onOpenThread={(id) => p.onThread(id)} onFullCard={p.onFullCard} />
+        <Tickets key={panel.slug} data={known} slug={panel.slug} threadId={threadId} refresh={() => refresh(n => n + 1)} onOpenThread={(id) => p.onThread(id)} onFullCard={p.onFullCard} />
         <Git slug={panel.slug} admin={p.admin} refresh={() => refresh(n => n + 1)} git={known ? known.git : null} now={known?.now ?? chat.now} href={`${base}/git`} />
         {/* (the page's own data has these at once; held until the panel's first answer, so they don't move down as the
             tickets and git above them come: the panel fills once) */}
@@ -264,17 +265,31 @@ function PendingSection({ id, title, rows }: { id: string; title: string; rows: 
   );
 }
 
-function Tickets({ data, slug, threadId, board, onOpenThread, onFullCard }: { data: Extract<PanelData, { known: true }> | null; slug: string; threadId: number; board: string; onOpenThread: (id: number) => void; onFullCard: (n: number) => void }) {
+function Tickets({ data, slug, threadId, refresh, onOpenThread, onFullCard }: { data: Extract<PanelData, { known: true }> | null; slug: string; threadId: number; refresh: () => void; onOpenThread: (id: number) => void; onFullCard: (n: number) => void }) {
   const tk = data?.tickets;
+  const [adding, setAdding] = useState(false);
+  const [all, setAll] = useState(false);
+  const [created, setCreated] = useState<number | null>(null);
   return (
     <section className="chf-pp-sec" aria-labelledby="chf-pp-tk" aria-busy={!data}>
       <SectionHead id="chf-pp-tk" title="Tickets" count={tk ? ticketsWords(tk.counts) : undefined}>
-        <Link className="chf-pp-more" href={board}>
-          all on the board <ArrowRight aria-hidden />
-        </Link>
+        {data && (
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <Button size="xs" variant="ghost" onClick={() => setAll(!all)}>{all ? "Overview" : "All tickets"}</Button>
+            {!adding && <Button size="xs" variant="outline" onClick={() => setAdding(true)}><Plus />New ticket</Button>}
+          </div>
+        )}
       </SectionHead>
+      {adding && <NewTicket slug={slug} cancel={() => setAdding(false)} created={id => {
+        setCreated(id);
+        setAdding(false);
+        setAll(true);
+        refresh();
+      }} />}
       {!tk ? (
         <Skeleton rows={3} />
+      ) : all ? (
+        <AllTickets key={created} slug={slug} updated={data!.now} created={created} />
       ) : (
         <>
           {tk.shown.length > 0 ? (
@@ -285,9 +300,7 @@ function Tickets({ data, slug, threadId, board, onOpenThread, onFullCard }: { da
                 ))}
                 {tk.more > 0 && (
                   <li className="chf-tk-more-li">
-                    <Link className="chf-tk-more" href={board}>
-                      +{tk.more} more on the board <ArrowRight aria-hidden />
-                    </Link>
+                    <button className="chf-tk-more" onClick={() => setAll(true)}>Show {tk.more} more <ArrowRight aria-hidden /></button>
                   </li>
                 )}
               </ul>
