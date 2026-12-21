@@ -25,6 +25,7 @@ export const PAGE_ROUTES = [
   "/frontier",
   "/login",
   "/logins",
+  "/logins/audit",
   "/logs",
   "/nginx",
   "/oauth/consent/[id]",

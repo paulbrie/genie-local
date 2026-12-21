@@ -1,3 +1,6 @@
+import { cookies } from "next/headers";
+import { viewerOf } from "@/lib/chief";
+import { SESSION_COOKIE } from "@/lib/session";
 import Link from "next/link";
 
 import { AutoRefresh } from "@/components/auto-refresh";
@@ -31,6 +34,7 @@ export default async function LoginsPage({
 }: {
   searchParams: Promise<{ failed?: string }>;
 }) {
+  const viewer = await viewerOf((await cookies()).get(SESSION_COOKIE)?.value ?? null);
   const failedOnly = (await searchParams).failed === "1";
   const [logins, sessions, failures] = await Promise.all([
     recentLogins({ failedOnly }),
@@ -43,6 +47,11 @@ export default async function LoginsPage({
     <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-6">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Logins</h1>
+        {viewer?.admin && (
+          <Link className="text-sm font-medium underline underline-offset-4" href="/logins/audit" prefetch={false}>
+            Access audit
+          </Link>
+        )}
         <p className="text-sm text-muted-foreground">
           Who is signed in to the admin (a person, through Sign in with Genie, or the shared password login), from
           where, and every login attempt with the reason a failed one failed.
