@@ -146,7 +146,8 @@ day_tokens = 5000000
 
 [privacy]
 # Folders under /opt/project/projects whose files `muse ask --file` may send
-# and `muse run` may open, each the owner's decision; "genie-local" is the
+# and `muse run` may open. "*" covers current and future eligible folders.
+# Separately, "genie-local" is the
 # repository /opt/project itself (its tracked files outside projects/), never
 # a folder of that name under projects/. evoplayground and omv-prototype are
 # refused in code whatever this says.
@@ -309,6 +310,8 @@ def load_config(required=True):
             raise GateError("config", f"{key} must be above 0")
     projects = cfg["privacy"]["projects"]
     for name in projects:
+        if name == "*":
+            continue
         if not isinstance(name, str) or not NAME_RE.match(name):
             raise GateError("config", f"projects: {cb.shown(str(name), 40)} is not a project folder's name")
         if name in CLOSED_PROJECTS:
@@ -316,6 +319,18 @@ def load_config(required=True):
     for entry in cfg["privacy"]["deny"]:
         if not isinstance(entry, str) or not entry.strip() or len(entry) > 100 or "/" in entry:
             raise GateError("config", "deny: names or file patterns (no /), up to 100 characters each")
+    if "*" in projects:
+        # Resolve at load time so every consumer sees concrete names. The parent
+        # repository needs its own explicit entry, even with a same-named clone.
+        try:
+            with os.scandir(projects_root()) as entries:
+                folders = sorted(e.name for e in entries if NAME_RE.fullmatch(e.name)
+                                 and e.name != GENIE_LOCAL and e.is_dir(follow_symlinks=False)
+                                 and not denied_components([e.name], cfg["privacy"]["deny"]))
+        except OSError as error:
+            raise GateError("config", f"cannot list Muse projects: {error.strerror}") from error
+        explicit = [name for name in projects if name != "*"]
+        cfg["privacy"]["projects"] = list(dict.fromkeys(explicit + folders))
     return cfg
 
 

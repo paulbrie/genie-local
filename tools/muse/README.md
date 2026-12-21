@@ -55,10 +55,12 @@ configured base URL.
    that is a link, not a plain file, readable or writable by group or others,
    or in a folder others can write; `muse config show` says which.
 4. `[privacy] projects`: the folders under `/opt/project/projects` whose
-   files `muse ask --file` may send and `muse run` may open, each the owner's
-   decision, and `genie-local`, this repository itself (below). Empty at
-   first: no project file can be sent. `evoplayground` and `omv-prototype` are
-   closed in code: no setting opens them.
+   files `muse ask --file` may send and `muse run` may open. Set
+   `projects = ["*", "genie-local"]` to authorize all current and future
+   eligible project folders plus this repository. The wildcard is expanded
+   on each config load and skips links, denied names and the reserved
+   `genie-local` name. Use explicit names alone to limit access. A fresh
+   config starts empty. `evoplayground` and `omv-prototype` are closed in code.
 5. `muse probe`, then `muse qualify`.
 
 Budgets and limits (`[budget]`, `[limits]`, `[timeouts]` in the same file) have

@@ -54,6 +54,22 @@ class ConfigCommandTest(MuseTest):
         self.assertIn("644", out)
         self.assertNoKey(out, err)
 
+    def test_project_wildcard(self):
+        def allowed():
+            code, out, err = self.muse("config", "projects", "--json")
+            self.assertEqual(code, 0, err)
+            return json.loads(out)["projects"]
+
+        self.e.write_config(1, privacy={"projects": ["*"], "deny": ["private-*"]})
+        for name in ("robotic-arm", "evoplayground", "omv-prototype", "private-test", "genie-local"):
+            self.e.project(name, {"README.md": "example"})
+        os.symlink(self.e.root, os.path.join(self.e.projects, "linked"))
+        self.assertEqual(allowed(), ["robotic-arm"])
+        self.e.project("future", {"README.md": "example"})
+        self.assertEqual(allowed(), ["future", "robotic-arm"])
+        self.e.write_config(1, privacy={"projects": ["*", "genie-local", "robotic-arm"], "deny": ["private-*"]})
+        self.assertEqual(allowed(), ["genie-local", "robotic-arm", "future"])
+
     def test_projects_says_only_the_allowed_and_ready(self):
         # (what the admin reads before it asks Muse of a thread: never the pod's address, the model or the key)
         code, out, _ = self.muse("config", "projects", "--json")
