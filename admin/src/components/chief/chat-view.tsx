@@ -16,9 +16,8 @@ import { isOutcomeKind, isYesNo, optionsOf, YES_VERB } from "@/lib/chief/core";
 import { plainLine } from "@/lib/chief/light-text";
 import { agentTarget, memberOf, parseSeen, seenKeyOf, standsKey, standsOpen, standsSeenKey, standsUpdated, withSeen } from "@/lib/chief/stands-core";
 import type { TeamMember, TeamView } from "@/lib/chief/team-core";
-import { compactAge, liveOn, starredWords, type StarredProject } from "@/lib/chief/tickets-core";
+import { compactAge, liveOn, projectTagOrder, starredWords, type StarredProject } from "@/lib/chief/tickets-core";
 import { columnsFor, PANEL_QUERY, panelCollapsed, panelFor, panelKey, panelMode, type View } from "@/lib/chief/layout-core";
-import { minimizeTerminal } from "@/store/terminals";
 import { foldTimeline, linesInTimeline, TIMELINE_SHOWN, type TimelineItem } from "@/lib/chief/timeline-core";
 import { confirmDialog, promptDialog } from "@/lib/ask";
 import { formatDateTime } from "@/lib/format";
@@ -29,7 +28,7 @@ import { call, errorOf } from "./chat-client";
 import { ChiefModel, WorkerMark, chiefLabel } from "./chief-model";
 import { ThreadTokens } from "./thread-usage";
 import { MessageList, ProjectTag, QuickDecision, StaffState, ThreadPill, WorkingSpin, useQuickAnswer } from "./chat-parts";
-import { RequestBox, TicketsBlock } from "./chief-extras";
+import { TicketsBlock } from "./chief-extras";
 import { agoText, clock, DeliveryPill, KindChip, OutcomePill } from "./decision-card";
 import { DoingLine, doingWords } from "./doing-line";
 import { LightText } from "./light-text";
@@ -161,7 +160,7 @@ function railSpec(who: string): PaneSpec {
 }
 
 /**
- * The Chief of Staff page's chat: the thread rail (New request, search, General pinned first, the starred projects'
+ * The Chief of Staff page's chat: the thread rail (search, General pinned first, the starred projects'
  * filter, the threads grouped Needs you / Working / Done with a dot for what changed since this person looked) and the
  * view beside it (layout-core.ts): General, the main chat as a thread is shown (paged, pointer cards into threads,
  * "Needs you" pinned at its foot), or the thread open (where it stands, its decisions, staff, timeline, its messages).
@@ -282,7 +281,7 @@ function EmptyView() {
   return (
     <section className="chf-empty-view" aria-label="Nothing open">
       <MessagesSquare aria-hidden />
-      <p>Open General or a thread from the list, or send a new request: it opens a thread of its own.</p>
+      <p>Open General or a thread from the list. To start a new thread, send a message in General and choose “Split into a thread”.</p>
     </section>
   );
 }
@@ -296,7 +295,7 @@ const GROUPS = [
   { key: "done", label: "Done" },
 ] as const;
 
-function Rail({ chat, threadId, view, onThread, reload, mobile, onFullCard, handle, project, onProject }: ChatViewProps & { handle?: ReactNode }) {
+function Rail({ chat, threadId, view, onThread, mobile, onFullCard, handle, project, onProject }: ChatViewProps & { handle?: ReactNode }) {
   const [q, setQ] = useState("");
   const [doneOpen, setDoneOpen] = useState(true);
   const [matchesOpen, setMatchesOpen] = useState(true);
@@ -333,15 +332,6 @@ function Rail({ chat, threadId, view, onThread, reload, mobile, onFullCard, hand
     <nav className="chf-rail" id="chf-rail" aria-label="Threads">
       {handle}
       <div className="chf-rail-top">
-        <RequestBox
-          projects={chat.projects}
-          filter={project}
-          onOpened={(id) => {
-            if (chat.chief.name) minimizeTerminal(chat.chief.name);
-            reload();
-            onThread(id);
-          }}
-        />
         <label className="chf-rail-search">
           <Search aria-hidden />
           <span className="sr-only">Search threads</span>
@@ -409,15 +399,15 @@ function Rail({ chat, threadId, view, onThread, reload, mobile, onFullCard, hand
 }
 
 /**
- * The viewer's starred projects above the threads (the same stars as the tickets block, `project_stars`), by name: a dot
+ * The viewer's starred projects above the threads (the same stars as the tickets block, `project_stars`), active first: a dot
  * when something is live on one (a thread working or needing you, in the needs-you colour then; a ticket in progress
  * whose holder still holds it), and its open threads. One picked shows only its threads here and its tickets below
- * (`?project=` in the address), and a new request is opened in it; "All projects" or a second click on it shows
+ * (`?project=` in the address); "All projects" or a second click on it shows
  * everything again. General isn't filtered. Nothing starred (or an older server's answer): nothing drawn, unless the
  * address names a project.
  */
 function ProjectFilter({ starred, value, onChange }: { starred: StarredProject[] | undefined; value: string | null; onChange: (slug: string | null) => void }) {
-  const list = starred ?? [];
+  const list = [...(starred ?? [])].sort(projectTagOrder);
   if (!list.length && !value) return null;
   const known = !value || list.some((p) => p.slug === value);
   return (
@@ -569,7 +559,7 @@ function GeneralPane(p: ChatViewProps & { onOpenThread: (id: number) => void; on
             <div>
               <p className="chf-empty-title">{first ? "Talk to the Chief of Staff here." : "Nothing said here yet."}</p>
               <p className="chf-section-note">
-                Ask it anything quick, or about no project, in plain words; it answers here. For a piece of work, send a new request at the top of the list: it opens a thread of its own, where you follow it and answer what it needs.
+                Ask it anything quick, or about no project, in plain words; it answers here.
               </p>
             </div>
           </div>

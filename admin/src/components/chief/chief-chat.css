@@ -523,38 +523,6 @@
 }
 
 /*
- * The New request box at the rail's top (chief-extras.tsx RequestBox): the chat bar's box, its tray and buttons, and,
- * once there are words, under the box what it opens (the title made of them, its project).
- */
-.chf-req {
-  @apply flex flex-col gap-1.5;
-}
-
-.chf-req[data-dropping] {
-  @apply rounded-md bg-accent outline-2 outline-offset-2 outline-ring outline-dashed;
-}
-
-.chf-req-what {
-  @apply flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-4 text-muted-foreground;
-}
-
-.chf-req-title {
-  @apply min-w-0 flex-1 basis-full truncate [&_b]:font-medium [&_b]:text-foreground;
-}
-
-.chf-req-project {
-  @apply h-6 max-w-full min-w-0 cursor-pointer truncate rounded border bg-background px-1 text-[11px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring;
-}
-
-.chf-req-row {
-  @apply flex items-center gap-1.5;
-}
-
-.chf-req-send {
-  @apply ml-auto h-9 shrink-0;
-}
-
-/*
  * The starred projects above the threads, a filter (chips that wrap): a dot when something is live on one (red: a thread
  * needs you; amber: one is working or a ticket is held), its open threads. The one picked is outlined in the ink and
  * bold. 24 px tall; on touch 36 px drawn and 44 px to the finger (rows 8 px apart, so the targets never overlap).

@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { ageWords, claimOf, compactAge, countsLine, countsOf, emptyProjects, groupTickets, isStale, liveOn, STALE_DAYS, starredActivity, starredWords, ticketTotals, ticketWords, type TicketRow } from "./tickets-core";
+import { ageWords, claimOf, compactAge, countsLine, countsOf, emptyProjects, groupTickets, isStale, liveOn, projectTagOrder, STALE_DAYS, starredActivity, starredWords, ticketTotals, ticketWords, type TicketRow } from "./tickets-core";
 
 const T0 = new Date("2026-12-18T17:00:00Z");
 const MIN = 60_000;
@@ -206,6 +206,13 @@ describe("the rail's starred projects", () => {
   ];
   const t = (project: string | null, view: string, closedAt: string | null = null) => ({ project, view, closedAt });
   const ip = (projectSlug: string, assignee: string | null, claimedUntil: Date | null = null) => ({ projectSlug, assignee, claimedUntil });
+
+  it("orders filter tags by needs you, live work or tickets, then idle, alphabetically within groups", () => {
+    const list = starredActivity(stars, [t("quiet", "needs_you"), t("armata", "working")], [], null, T0);
+    assert.deepEqual(list.sort(projectTagOrder).map(p => p.slug), ["quiet", "armata", "acccess"]);
+    const tickets = starredActivity(stars, [], [ip("quiet", "agent")], new Set(["agent"]), T0);
+    assert.deepEqual(tickets.sort(projectTagOrder).map(p => p.slug), ["quiet", "acccess", "armata"]);
+  });
 
   it("by name; open threads counted, closed ones and those of other projects or none left out; working and needing you apart", () => {
     const list = starredActivity(stars, [t("armata", "working"), t("armata", "needs_you"), t("armata", "done"), t("armata", "closed", T0.toISOString()), t("other", "working"), t(null, "working")], [], null, T0);

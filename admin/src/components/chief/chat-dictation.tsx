@@ -16,18 +16,13 @@ type Sel = { start: number; end: number };
 /** The page's dictations listening now, each its stop: one starting stops the others (one microphone, one box). */
 const listening = new Set<() => void>();
 
-/** Marks a box's own area (the rail's New request box): the keys pressed in it dictate there, not in the chat bar. */
-export const OWN_DICTATION = "data-own-dictation";
-
 /**
  * Dictation for the chat bar's box (the same Web Speech input as the terminals' Talk and the task forms' Voice, through
  * `useSpeechInput`): each final phrase goes in at the box's caret through `insertAtCursor` (Undo takes it back), the
  * words not final yet are drawn muted at the caret (`InterimGhost`), and nothing is ever sent by it. The keys:
- * Ctrl+Shift+Space starts and stops it anywhere on the page (not in a terminal or a dialog), Esc stops it. A second
- * box with its own (the rail's New request box: `within`, its area marked OWN_DICTATION) takes the keys pressed in that
- * area, the chat bar the others; only one listens at a time.
+ * Ctrl+Shift+Space starts and stops it anywhere on the page (not in a terminal or a dialog), Esc stops it.
  */
-export function useChatDictation(box: RefObject<HTMLTextAreaElement | null>, enabled: boolean, within?: RefObject<HTMLElement | null>) {
+export function useChatDictation(box: RefObject<HTMLTextAreaElement | null>, enabled: boolean) {
   const [sel, setSel] = useState<Sel | null>(null);
   const speech = useSpeechInput({
     onText: (t) => {
@@ -80,9 +75,6 @@ export function useChatDictation(box: RefObject<HTMLTextAreaElement | null>, ena
     const onKey = (e: KeyboardEvent) => {
       const t = e.target instanceof Element ? e.target : null;
       if (t?.closest(".xterm, dialog, [role='dialog'], [role='alertdialog']")) return;
-      // (the keys in a box's own area are its; elsewhere the chat bar's)
-      const mine = within ? !!t && !!within.current?.contains(t) : !t?.closest(`[${OWN_DICTATION}]`);
-      if (!mine && isDictateKey(e)) return;
       const { press, speech } = live.current;
       if (isDictateKey(e) && !e.repeat) {
         e.preventDefault();
@@ -93,7 +85,7 @@ export function useChatDictation(box: RefObject<HTMLTextAreaElement | null>, ena
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [box, within]);
+  }, [box]);
 
   return { speech, sel, track, press };
 }

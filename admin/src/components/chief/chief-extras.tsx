@@ -6,14 +6,13 @@ import { DelegatedWork } from "./delegated-work";
 import { ArrowRight, ChevronDown, ChevronRight, Crown, Orbit, Paperclip, Send, Star, TriangleAlert, Users } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
-import { toast } from "sonner";
 
 import { FAMILY, openAgentTeam } from "@/components/agent-team-overlay";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { attachmentsLine } from "@/lib/chief/attach-core";
 import type { ChatData, MessageView, TeamData, TicketsData } from "@/lib/chief/chat-api";
-import { elapsed, GENERAL, requestTitle, type ProjectChoice } from "@/lib/chief/chat-core";
+import { elapsed, GENERAL } from "@/lib/chief/chat-core";
 import type { ComposerTarget } from "@/lib/chief/layout-core";
 import { plainLine } from "@/lib/chief/light-text";
 import { agentTarget } from "@/lib/chief/stands-core";
@@ -26,7 +25,7 @@ import { DICTATE_KEYS } from "@/lib/speech-input-core";
 import { useAttachDraft } from "./attachments";
 import { deliveryWords, StaffState } from "./chat-parts";
 import { minimizeTerminal } from "@/store/terminals";
-import { call, clientKey, openRequest, sendMessage } from "./chat-client";
+import { call, sendMessage } from "./chat-client";
 import { DictateButton, DictationLine, InterimGhost, useChatDictation } from "./chat-dictation";
 import { useCallOn } from "./voice-call";
 import { agoText } from "./decision-card";
@@ -696,138 +695,5 @@ export function ChatBar({ chat, target, chief, problem, onScreen, reload, onOpen
         </span>
       </p>
     </div>
-  );
-}
-
-// ─── A new request (the rail's top) ─────────────────────────────────────────
-
-/**
- * The rail's New request box (the owner's D-73, "General thread + request box"; it took New thread's place, the same
- * act): what is typed there and sent ALWAYS opens a new thread whose first message it is, titled from it (its first
- * sentence, as the server makes it: chat-core.ts requestTitle, shown before it goes), in the project of the rail's filter
- * when one is picked (or another chosen in its select), else none; the thread opens and the chief is told by the
- * line, as for any person's thread. Enter sends, Shift+Enter a new line, as the chat bar; files pasted, picked or
- * dropped go with it and the microphone dictates into it (its keys pressed in it, the chat bar's elsewhere). Words but
- * no files are needed: the title is made of them. Its line (the title, the project) shows once there are words, so
- * nothing in the rail moves when the focus comes or goes (a fold on blur moved the rows under a click).
- */
-export function RequestBox({ projects, filter, onOpened, disabled = false }: { projects: ProjectChoice[]; filter: string | null; onOpened: (id: number) => void; disabled?: boolean }) {
-  const [text, setText] = useState("");
-  // the project: the rail's filter unless another was chosen for this request
-  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
-  const project = chosen === undefined ? filter : chosen;
-  const [busy, setBusy] = useState(false);
-  const box = useRef<HTMLTextAreaElement>(null);
-  const area = useRef<HTMLFormElement>(null);
-  // (one key per request: a retry after a failure is the same thread)
-  const key = useRef<string | null>(null);
-  const worker = useWorkerPicker("request", busy || disabled);
-  const draft = useAttachDraft(box, "request");
-  const callOn = useCallOn();
-  const dict = useChatDictation(box, !disabled && !callOn, area);
-  const { speech } = dict;
-  const words = text.trim() || speech.interim.trim();
-
-  const send = async () => {
-    if (draft.busy || busy || disabled) return;
-    if (speech.phase !== "idle" || speech.listening) speech.flush();
-    const body = (box.current?.value ?? text).trim();
-    if (!body) return;
-    key.current ??= clientKey();
-    setBusy(true);
-    try {
-      const t = await openRequest(worker.message(body), project, draft.ids, key.current);
-      if (t) {
-        key.current = null;
-        setText("");
-        worker.reset();
-        setChosen(undefined);
-        draft.clear();
-        toast.success(`T-${t.id} opened; the chief is told.`);
-        onOpened(t.id);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const named = (slug: string) => projects.find((p) => p.slug === slug);
-  return (
-    <form
-      ref={area}
-      className="chf-req"
-      data-own-dictation=""
-      {...draft.dropProps}
-      aria-label="New request"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void send();
-      }}
-    >
-      {draft.tray}
-      <div className="chf-bar-field" data-interim={speech.interim ? "" : undefined}>
-        <textarea
-          ref={box}
-          className="chf-bar-input chf-req-input"
-          rows={Math.min(6, Math.max(1, text.split("\n").length))}
-          value={text}
-          maxLength={worker.limit}
-          placeholder={speech.listening ? "Listening…" : "New request…"}
-          aria-label="New request: it opens a thread of its own"
-          aria-describedby="chf-req-what"
-          disabled={disabled}
-          onChange={(e) => {
-            setText(e.target.value);
-            dict.track(e.target);
-          }}
-          onSelect={(e) => dict.track(e.currentTarget)}
-          onPaste={(e) => void draft.onPaste(e)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void send();
-            }
-            if (e.key === "Escape") {
-              if (speech.listening) speech.stop();
-              else (e.target as HTMLTextAreaElement).blur();
-            }
-          }}
-        />
-        {speech.interim && <InterimGhost box={box} text={text} sel={dict.sel} interim={speech.interim} />}
-      </div>
-      {words ? (
-        <p className="chf-req-what" id="chf-req-what">
-          <span className="chf-req-title">
-            New thread: <b>{requestTitle(words)}</b>
-          </span>
-          <select className="chf-req-project" value={project ?? ""} onChange={(e) => setChosen(e.target.value || null)} aria-label="Its project">
-            <option value="">No project</option>
-            {project && !named(project) && <option value={project}>{plainLine(project, 60)}</option>}
-            {projects.map((p) => (
-              <option key={p.slug} value={p.slug}>
-                {p.name || p.slug}
-              </option>
-            ))}
-          </select>
-        </p>
-      ) : (
-        <p className="sr-only" id="chf-req-what">
-          Opens a thread of its own; quick questions go in General.
-        </p>
-      )}
-      {(speech.listening || speech.error || speech.notice) && (
-        <p className="chf-bar-meta">
-          <DictationLine speech={speech} />
-        </p>
-      )}
-      {worker.picker}
-      <div className="chf-req-row">
-        {draft.pick}
-        <DictateButton speech={speech} disabled={disabled || callOn} why={callOn ? "Dictation waits while a voice call is on: end the call to dictate." : null} onPress={dict.press} />
-        <Button type="submit" className="chf-req-send" disabled={disabled || busy || draft.busy || !(text.trim() || speech.interim)} aria-label="Send the request: it opens a new thread">
-          <Send /> {busy ? "Opening…" : "Send"}
-        </Button>
-      </div>
-    </form>
   );
 }

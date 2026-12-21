@@ -235,6 +235,12 @@ export type StarredProject = { slug: string; label: string; openThreads: number;
 /** Something live on it: the rail's dot (the needs-you colour when a thread of it needs you). */
 export const liveOn = (p: Pick<StarredProject, "needsYou" | "working" | "liveTickets">) => p.needsYou + p.working + p.liveTickets > 0;
 
+/** Keep the sidebar stable as counts change within each group. */
+export function projectTagOrder(a: StarredProject, b: StarredProject): number {
+  const rank = (p: StarredProject) => p.needsYou ? 0 : liveOn(p) ? 1 : 2;
+  return rank(a) - rank(b) || a.label.localeCompare(b.label) || a.slug.localeCompare(b.slug);
+}
+
 /**
  * The viewer's starred projects with their activity, by name: open threads (not closed) on each by its folder name,
  * those of them working or needing you (`view`: as the rail shows them), and its tickets in progress with a live claim
