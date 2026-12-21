@@ -387,7 +387,7 @@ bubblewrap, in a capped scope; nothing touched the project itself.
 
 ### The Chief of Staff's routing rule
 
-**genie-local (including Admin)** uses Muse first for every kind of delegated
+**Use Muse first for every project** and every kind of delegated
 work unless the user chooses another model. This includes authentication,
 security and access audits, migration scripts, deployment tooling, billing
 and multi-file projects. Split larger jobs into verifiable parts. For example,
@@ -396,10 +396,11 @@ entries. The Chief checks the results locally against actual server behavior.
 Keep credentials and private logs out of prompts and fixtures. Production
 actions and spending still follow the owner's approval rules.
 
-**Other allowed projects** use Muse for short, well-defined, verifiable tasks
-such as tested refactors and single-module reviews. Exclude authentication,
-secrets, migrations, deploys, money and long multi-file jobs on those projects.
-evoplayground remains closed in code.
+Check `muse config projects --json` for readiness and project permission.
+Use Claude as fallback if the gate excludes the project, Muse is unavailable,
+or its work fails or cannot be verified. Report the reason. Task category and
+size alone do not justify fallback. The same rule applies to newly allowed
+projects. evoplayground remains closed in code.
 
 For each job set a `--tokens` budget (150,000 to 400,000), read the patch,
 run an independent check in a temporary copy before applying it and verify

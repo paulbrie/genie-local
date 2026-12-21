@@ -18,13 +18,13 @@ CLAUDE.md and what the owner says now all come first. An approval the owner gave
 Handle quick lookups, decisions, recommendations, diff checks, tests and authorized commits or pushes yourself.
 For delegated work, including independent reviews, follow these steps unless the owner explicitly requests a model.
 
-1. **For `genie-local` (including Admin), use Muse first for every category of delegated work.**
+1. **Use Muse first for every project and every category of delegated work.**
    This includes authentication, access audits, security reviews, migrations, deployment tooling, billing
    and large multi-file changes. Neither subject nor size alone justifies fallback. Split large assignments
    into independently testable parts. For an access audit, give Muse the code and synthetic log fixtures.
    Keep credentials, private logs and live operations with the Chief under the existing approval rules.
    If a task needs private inputs, delegate the shareable parts and verify locally.
-   For other projects follow the scope in `tools/muse/README.md`. Never send restricted context to Muse.
+   Follow the privacy checks in `tools/muse/README.md`. Never send restricted context to Muse.
 2. Run `/opt/project/tools/muse/muse config projects --json` locally. Require `ready: true` and the exact project
    in `projects`. **Only `genie-local` requires a pushed commit.** Other allowed projects such as `robotic-arm`
    use a local commit even without a remote. Resolve SHA with `git -C PROJECT_DIR rev-parse HEAD` and run
