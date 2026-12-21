@@ -25,6 +25,7 @@ import { CHIEF_RECOUNT_EVENT } from "@/lib/use-nav-badges";
 
 import { postAnswers } from "./answers-client";
 import { call, errorOf } from "./chat-client";
+import { DelegatedWork, reportedWork } from "./delegated-work";
 import { MessageList, ProjectTag, QuickDecision, StaffState, ThreadPill, useQuickAnswer } from "./chat-parts";
 import { RequestBox, TicketsBlock } from "./chief-extras";
 import { agoText, clock, DeliveryPill, KindChip } from "./decision-card";
@@ -721,14 +722,12 @@ function Stands({ t, atWork, now, who, team, chiefName }: { t: ThreadDetail; atW
             <DoingLine doing={t.doing!} now={now} place="rail" />
           </span>
         )}
-        {!open && atWork.length > 0 && (
-          <span className="chf-pin-staff">
-            <span className="chf-muted">{atWork.length} staff</span>
-            {atWork.slice(0, 5).map((w) => (
-              <StaffState key={w.name} state={w.state} />
-            ))}
-          </span>
-        )}
+        <DelegatedWork
+          key={t.id}
+          title={`T-${t.id} · ${t.title}`}
+          now={now}
+          workers={t.workers.map(w => reportedWork(w, memberOf(team?.members, t.id, w.name)))}
+        />
       </div>
       {open && (
         <div className="chf-pin-body" id="chf-pin-body">

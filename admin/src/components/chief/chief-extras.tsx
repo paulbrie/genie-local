@@ -1,5 +1,7 @@
 "use client";
 
+import { DelegatedWork } from "./delegated-work";
+
 import { ArrowRight, ChevronDown, ChevronRight, Crown, Orbit, Paperclip, Send, Star, TriangleAlert, Users } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
@@ -280,6 +282,7 @@ export function TeamPanel({ team, now, chiefName, onOpenThread, onClose }: { tea
       ) : (
         <>
           {!team.known && <p className="chf-muted">Its agents can&apos;t be read now: {team.why} The counts are unknown, not zero.</p>}
+          {team.known && <DelegatedWork title="Chief of Staff · Active and recently ended" now={now} workers={team.members.filter(m => m.kind === "worker")} />}
           {active.length ? <ul className="chf-members">{active.map(row)}</ul> : team.known ? <p className="chf-muted">Nobody at work for the chief right now.</p> : null}
           {ended.length > 0 && (
             <>
