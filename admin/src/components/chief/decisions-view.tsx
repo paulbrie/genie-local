@@ -336,18 +336,12 @@ export function DecisionsView({ data: ready, admin, who, problem, mobile, load, 
             {d.timesAsked > 1 && <span title={`Asked ${d.timesAsked} times: merged into one`}>· asked ×{d.timesAsked}</span>}
             {d.state === "snoozed" && d.snoozedUntil && <span>· until {new Date(d.snoozedUntil).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>}
             {d.questionsWaiting > 0 && <span>· {d.questionsWaiting} question{d.questionsWaiting === 1 ? "" : "s"} for the chief</span>}
-            {d.answer && (
-              <>
-                <span>
-                  · {d.answer.option} by {d.answer.by}
-                </span>
-                {/* "the chief has it" repeats the "Answered, with the chief" heading. */}
-                {!hasChiefIt(d, problem) && <DeliveryPill d={d} chiefProblem={problem} />}
-              </>
-            )}
-            {!d.answer && d.state === "withdrawn" && <DeliveryPill d={d} chiefProblem={problem} />}
+            {d.answer && <span>· {d.answer.option} by {d.answer.by}</span>}
           </span>
         </span>
+        {(d.state === "withdrawn" || (d.answer && !hasChiefIt(d, problem))) && (
+          <DeliveryPill d={d} chiefProblem={problem} />
+        )}
         {admin && d.state === "open" && isYesNo(d.options) && !d.oneByOne && (
           <span className="chf-row-quick" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
             <Button size="xs" variant="outline" disabled={busy} onClick={() => void answer(d, "Yes")} aria-label={`Yes to D-${d.number}`}>

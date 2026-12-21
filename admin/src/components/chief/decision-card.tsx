@@ -1,10 +1,15 @@
 "use client";
 
-import { ArrowLeft } from "lucide-react";
+import {
+  ArrowLeft, Ban, CheckCheck, CircleCheck, CircleEllipsis, CircleX, Clock3, CreditCard,
+  GitCommitHorizontal, KeyRound, Mail, MessageSquareText, Pencil,
+  Rocket, Send, ServerCog, TicketCheck, Trash2, Upload, UserPlus, type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { forwardRef } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Textarea } from "@/components/ui/textarea";
 import type { DecisionView, EventView, OutcomeView } from "@/lib/chief/api";
 import { isYesNo, LATER_CHOICES, LATER_LABEL, optionsOf, YES_VERB, type DecisionKind, type LaterChoice, type OutcomeKind } from "@/lib/chief/core";
@@ -37,61 +42,73 @@ export function clock(iso: string): string {
     : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-/** The chip a decision's kind wears: the one-by-one kinds red, the batchable ones amber, a choice indigo. */
-export function KindChip({ kind, label, oneByOne }: { kind: DecisionKind; label: string; oneByOne: boolean }) {
-  return (
-    <span className="chf-pill" data-tone={oneByOne ? "need" : kind === "other" ? "chief" : "work"}>
-      {label}
-    </span>
-  );
-}
-
-const OUTCOME_TONE: Record<OutcomeKind, string> = {
-  committed: "done",
-  pushed: "done",
-  deployed: "done",
-  sent: "done",
-  started: "work",
-  closed: "done",
-  deleted: "done",
-  changed: "done",
-  done: "done",
-  failed: "need",
-  note: "idle",
+const KIND_ICON: Record<DecisionKind, LucideIcon> = {
+  push: Upload,
+  deploy: Rocket,
+  send_email: Mail,
+  key: KeyRound,
+  delete: Trash2,
+  server_setting: ServerCog,
+  spend: CreditCard,
+  start_worker: UserPlus,
+  close_ticket: TicketCheck,
+  other: CircleEllipsis,
 };
 
-export function OutcomePill({ outcome }: { outcome: OutcomeKind }) {
+const OUTCOME_ICON: Record<OutcomeKind, LucideIcon> = {
+  committed: GitCommitHorizontal,
+  pushed: Upload,
+  deployed: Rocket,
+  sent: Send,
+  started: UserPlus,
+  closed: TicketCheck,
+  deleted: Trash2,
+  changed: Pencil,
+  done: CircleCheck,
+  failed: CircleX,
+  note: MessageSquareText,
+};
+
+function DecisionIcon({ icon: Icon, label, emphasis = false, action = false }: {
+  icon: LucideIcon; label: string; emphasis?: boolean; action?: boolean;
+}) {
   return (
-    <span className="chf-pill" data-tone={OUTCOME_TONE[outcome] ?? "idle"}>
-      {outcome}
-    </span>
+    <Tooltip>
+      <TooltipTrigger render={
+        <span className="chf-decision-icon" role="img" aria-label={label}
+          data-action={action ? "" : undefined} data-emphasis={emphasis ? "" : undefined} />
+      }>
+        <Icon aria-hidden />
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
-/** Where an answer is with the chief, in words. */
-function deliveryWords(d: DecisionView, chiefProblem: string | null): { tone: string; text: string } {
-  if (d.state === "done") return { tone: "done", text: "done" };
-  if (d.state === "failed") return { tone: "need", text: "failed" };
-  if (d.state === "withdrawn") return { tone: "idle", text: "withdrawn" };
-  const a = d.answer;
-  if (!a) return { tone: "idle", text: d.state };
-  if (a.delivery === "waiting") return { tone: "work", text: chiefProblem ? "waiting for the chief" : "being passed on" };
-  if (a.delivery === "told") return { tone: "work", text: "told the chief, not read yet" };
-  return { tone: "chief", text: "the chief has it" };
+export function KindChip({ kind, label, oneByOne }: { kind: DecisionKind; label: string; oneByOne: boolean }) {
+  return <DecisionIcon icon={KIND_ICON[kind]} label={label} action emphasis={oneByOne} />;
 }
 
-/** Whether the pill would read "the chief has it". */
+export function OutcomePill({ outcome }: { outcome: OutcomeKind }) {
+  return <DecisionIcon icon={OUTCOME_ICON[outcome]} label={outcome} emphasis={outcome === "failed"} />;
+}
+
+function deliveryMark(d: DecisionView, problem: string | null) {
+  if (d.state === "done") return { icon: CircleCheck, label: "done" };
+  if (d.state === "failed") return { icon: CircleX, label: "failed" };
+  if (d.state === "withdrawn") return { icon: Ban, label: "withdrawn" };
+  if (!d.answer) return { icon: Clock3, label: d.state };
+  if (d.answer.delivery === "waiting") return { icon: Clock3, label: problem ? "waiting for the chief" : "being passed on" };
+  if (d.answer.delivery === "told") return { icon: Send, label: "told the chief, not read yet" };
+  return { icon: CheckCheck, label: "the chief has it" };
+}
+
 export function hasChiefIt(d: DecisionView, chiefProblem: string | null): boolean {
-  return deliveryWords(d, chiefProblem).text === "the chief has it";
+  return deliveryMark(d, chiefProblem).label === "the chief has it";
 }
 
 export function DeliveryPill({ d, chiefProblem }: { d: DecisionView; chiefProblem: string | null }) {
-  const w = deliveryWords(d, chiefProblem);
-  return (
-    <span className="chf-pill" data-tone={w.tone}>
-      {w.text}
-    </span>
-  );
+  return <DecisionIcon {...deliveryMark(d, chiefProblem)} emphasis={d.state === "failed"} />;
 }
 
 function Section({ label, text }: { label: string; text: string | null }) {
