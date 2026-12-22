@@ -40,10 +40,10 @@ const SELECT_CLS =
   "h-8 rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 const KNOWN_MODELS = [
-  "claude-opus-4-8",
-  "claude-sonnet-5",
-  "claude-haiku-4-5-20251001",
-  "claude-fable-5",
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
+  "claude-haiku-5-5",
+  "claude-fable-5-2",
 ];
 const TOOL_SUGGESTIONS = [
   "Read",

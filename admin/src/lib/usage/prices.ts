@@ -27,16 +27,16 @@ const ANTHROPIC = "https://platform.claude.com/docs/en/about-claude/pricing";
 const OPENAI = "https://developers.openai.com/api/docs/pricing";
 const READ = "2026-12-20";
 
-const claude = (id: string, name: string, input: number, w5: number, w1: number, read: number, output: number, note?: string): PriceEntry => ({
+const claude = (id: string, name: string, input: number, w5: number, w1: number, read: number, output: number, note?: string, checked: string = READ): PriceEntry => ({
   id,
   name,
   price: { input, output, cacheRead: read, cacheWrite5m: w5, cacheWrite1h: w1 },
-  checked: READ,
+  checked,
   source: ANTHROPIC,
   ...(note ? { note } : {}),
 });
 
-/** Read on 2026-12-20 from the pages named in each entry ("Model pricing"; OpenAI's "Standard" text tokens). */
+/** Read on 2026-12-20 from the pages named in each entry ("Model pricing"; OpenAI's "Standard" text tokens); the 5.6 rows were read on 2026-12-22. */
 export const PRICES: readonly PriceEntry[] = [
   claude("claude-fable-5-2", "Claude Fable 5.2", 8, 10, 16, 0.2, 40),
   claude("claude-mythos-5-2", "Claude Mythos 5.2", 8, 10, 16, 0.2, 40),
@@ -44,6 +44,7 @@ export const PRICES: readonly PriceEntry[] = [
   claude("claude-mythos-5-1", "Claude Mythos 5.1", 10, 12.5, 20, 0.25, 50),
   claude("claude-fable-5", "Claude Fable 5", 10, 12.5, 20, 1, 50),
   claude("claude-mythos-5", "Claude Mythos 5", 10, 12.5, 20, 1, 50),
+  claude("claude-opus-5-6", "Claude Opus 5.6", 4, 5, 8, 0.2, 20, undefined, "2026-12-22"),
   claude("claude-opus-5-5", "Claude Opus 5.5", 4, 5, 8, 0.2, 20),
   claude("claude-opus-5", "Claude Opus 5", 5, 6.25, 10, 0.5, 25),
   claude("claude-opus-4-8", "Claude Opus 4.8", 5, 6.25, 10, 0.5, 25),
@@ -52,6 +53,7 @@ export const PRICES: readonly PriceEntry[] = [
   claude("claude-opus-4-5", "Claude Opus 4.5", 5, 6.25, 10, 0.5, 25),
   claude("claude-opus-4-1", "Claude Opus 4.1", 15, 18.75, 30, 1.5, 75),
   claude("claude-opus-4", "Claude Opus 4", 15, 18.75, 30, 1.5, 75),
+  claude("claude-sonnet-5-6", "Claude Sonnet 5.6", 2, 2.5, 4, 0.1, 10, undefined, "2026-12-22"),
   claude("claude-sonnet-5-5", "Claude Sonnet 5.5", 2, 2.5, 4, 0.1, 10),
   claude("claude-sonnet-5", "Claude Sonnet 5", 2, 2.5, 4, 0.2, 10),
   claude("claude-sonnet-4-6", "Claude Sonnet 4.6", 3, 3.75, 6, 0.3, 15),

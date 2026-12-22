@@ -8,6 +8,7 @@ import {
   addDays,
   bucketOf,
   chartOf,
+  claudeFamily,
   compactTokens,
   dayWindow,
   dollars,
@@ -156,7 +157,8 @@ describe("rows by model", () => {
 describe("money at list price", () => {
   it("each price read from the provider's page, with its date and source", () => {
     for (const p of PRICES) {
-      assert.equal(p.checked, "2026-12-20");
+      // (Opus 5.6 and Sonnet 5.6 came out on 2026-12-21 and were read the day after)
+      assert.equal(p.checked, /-5-6$/.test(p.id) ? "2026-12-22" : "2026-12-20");
       assert.match(p.source, /^https:\/\/(platform\.claude\.com|developers\.openai\.com)\//);
     }
     assert.equal(priceId("claude-opus-4-1-20250805"), "claude-opus-4-1");
@@ -177,6 +179,17 @@ describe("money at list price", () => {
     assert.equal(priceTokens("claude-haiku-5-5@long", tk(1_000_000, 0)), 0.5);
     assert.equal(priceTokens("claude-sonnet-4-5-20250929", tk(1_000_000, 0)), 3);
     assert.equal(priceTokens("codex-box's unknown model", tk(1, 1)), null);
+  });
+
+  it("Claude Opus 5.6 and Sonnet 5.6: priced, at the 5.5 models' rates, in their families", () => {
+    // Opus 5.6: $4 in, $20 out, $0.20 cache read, $5 a 5-minute write, $8 an hour's
+    assert.equal(priceTokens("claude-opus-5-6", tk(1_000_000, 1_000_000, 1_000_000, 2_000_000, 1_000_000)), 4 + 20 + 0.2 + 5 + 8);
+    // Sonnet 5.6: $2 in, $10 out, $0.10 cache read, $2.50 a 5-minute write, $4 an hour's
+    assert.equal(priceTokens("claude-sonnet-5-6[1m]", tk(1_000_000, 1_000_000, 1_000_000, 2_000_000, 1_000_000)), 2 + 10 + 0.1 + 2.5 + 4);
+    assert.equal(priceOf("claude-opus-5-6")?.name, "Claude Opus 5.6");
+    assert.equal(priceOf("claude-sonnet-5-6")?.name, "Claude Sonnet 5.6");
+    assert.equal(claudeFamily("claude-opus-5-6"), "opus");
+    assert.equal(claudeFamily("claude-sonnet-5-6"), "sonnet");
   });
 
   it("a row's estimate: dollars for what's priced, the rest not priced, Muse your own hardware", () => {
