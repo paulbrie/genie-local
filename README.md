@@ -520,7 +520,7 @@ sudo apt update && sudo apt install -y postgresql-17 postgresql-contrib-17
 # Node 24 (>= 24.22.1)
 curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash - && sudo apt install -y nodejs
 # Global CLIs
-sudo npm install -g @anthropic-ai/claude-code agent-browser
+sudo npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code agent-browser
 ```
 
 Then log in to Claude Code once as `genie` (`sudo -iu genie claude`) so headless

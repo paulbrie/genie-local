@@ -970,8 +970,19 @@ ok "'$GENIE_USER' lingers (its own systemd user manager)"
 # ---------------------------------------------------------------------------
 log "Installing global npm packages"
 # Claude Code CLI + agent-browser (headless Chrome live view / researcher agent).
-npm install -g --silent @anthropic-ai/claude-code agent-browser >/dev/null 2>&1 || \
+# npm 12 skips install scripts, so claude-code's postinstall (its native binary) needs --allow-scripts.
+npm install -g --silent --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code agent-browser >/dev/null 2>&1 || \
   warn "Global npm install of claude-code/agent-browser failed (network?); continuing."
+# If claude still won't run (postinstall skipped), run the package's script once by hand; never fatal.
+CLAUDE_BIN="$(npm prefix -g 2>/dev/null)/bin/claude"
+if [[ -x "$CLAUDE_BIN" ]] && ! "$CLAUDE_BIN" --version >/dev/null 2>&1; then
+  node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs" >/dev/null 2>&1 || true
+  if "$CLAUDE_BIN" --version >/dev/null 2>&1; then
+    ok "claude-code postinstall run by hand; claude works"
+  else
+    warn "claude --version still fails after the postinstall fallback"
+  fi
+fi
 
 # @genie/vps-stats is private — install the vendored copy globally.
 STATS_GLOBAL="$(npm root -g)/@genie/vps-stats"
