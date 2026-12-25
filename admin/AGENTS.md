@@ -62,7 +62,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   sudo systemctl reload nginx` after edits) — routes `/admin`→:3002 and
   `/admin-dev`→:3003 (longest-prefix, so they never collide). It also proxies each
   project at `/projects/<name>/` → a per-port app (generated in `nginx/projects.conf`): public, the prefix kept,
-  except an app run by a command (below), which is behind the admin's login with the prefix stripped.
+  except an app run by a command (below), which is behind the admin's login with the prefix stripped, and a project
+  marked for those signed in only (below), behind it with its prefix kept.
 - **What the admin believes of a request's headers** (2026-12-24): the address is X-Real-IP (nginx's `$remote_addr`),
   which nginx takes from X-Forwarded-For only on a connection from `set_real_ip_from`'s addresses: the cloud's
   ingress, 10.107.3.66 (`TRUSTED_PROXIES` in `deploy/install.sh`; not 10.0.0.0/8 any more, from which any host on
@@ -123,6 +124,30 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `/api/logout` clears it (Logout button in the toolbar). nginx does **not** do
   auth — no `auth_basic` (that would show a browser Basic-Auth modal instead of
   the login page). NOTE: proxy sees the basePath-STRIPPED path (`/admin/db` → `/db`).
+- **The session cookie stays off `/projects`** (the audit of 2026-12-24: the project apps share the admin's origin,
+  and with `Path=/` every project's server received the owner's session). `src/lib/session-cookies.ts` (pure, tested
+  with the gate token in `session-cookies.test.ts`): a sign-in sets `admin_session` on `/admin`, `/admin-dev` (one
+  sign-in still covers both) and `/vscode` (its `auth_request` to `/api/authcheck`), this instance's path first (the
+  scripts that sign in with the password take the first Set-Cookie), clears the `Path=/` one of before, and sets the
+  projects' gate `spiridus_gate` on `/projects` and this instance's base path. The gate (`createGateToken` in
+  session.ts) is the session's person and end signed under a key of its own (HMAC of APP_ENC_KEY and a label), so it
+  is never a session and a session never a gate; it only answers nginx's check for the apps behind the sign-in,
+  `GET /api/authcheck/projects` (public in proxy-rules.ts, GET/HEAD only; it takes a `Path=/` session of before too).
+  Logout clears both everywhere either instance may have put them. A browser signed in before the change isn't
+  signed out: its first admin GET whose base-path gate is missing or another session's has the proxy set its cookies
+  again, the same token (`withCookiesRefreshed`, `refreshesCookies`: never a POST nor nginx's checks). Set them with
+  `appendCookies`, last: Next's `res.cookies` keeps one cookie per name and rewrites every Set-Cookie header. The
+  generated include takes `admin_session` and `spiridus_gate` out of the Cookie header of every request under
+  `/projects/` (every occurrence; `$uri`, so `%70rojects` doesn't slip by; named captures, as `$1` comes out
+  URL-escaped after a `%` in the path) and hides a project's `Service-Worker-Allowed` (a worker claiming the whole
+  origin). Path is no wall inside one origin: a project page's script still reaches `/admin` with the session. Only a
+  separate address for the projects ends that.
+- **A project for those signed in only** (`projects.signin_required`, migration 0058, not declared in schema.ts, read
+  through `to_jsonb`: `src/lib/project-signin.ts`; off for every project, so each stays public until the owner says
+  otherwise): its Access tab's "Only for those signed in to this admin" writes the include again (`applyNginx`), and
+  its apps get `auth_request` against `/api/authcheck/projects` as an app run by a command does, signed out to the
+  login, the prefix and the app's Host and Origin as for any app (`signinAppBlock`; with the guard, its own variable
+  and headers, as the gated ones). Portal people have no admin session, so they can't open such a project's apps.
 - **Sign in with Genie** (Google, brokered by the genie manager; no keys on the box).
   `/api/auth/genie/start` → the manager's `/auth/vps/start` → Google → the manager
   POSTs a short-lived EdDSA assertion to `/api/auth/genie/callback`, verified here
@@ -270,11 +295,12 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   loopback address: the only guard on routes that start Codex with the box's login or drive the open game tab), so
   nginx strips the prefix (`/projects/<slug>` redirects to `…/`), refuses a request whose Origin is another site's
   (403: allowed are none, `$http_host`'s, APP_PUBLIC_HOSTS'; one `if` with `return`, the safe use), lets through only
-  a session `auth_request` accepts (`/__spiridus/app-auth` → the live admin's `/api/authcheck`, as /vscode/;
-  `NGINX_APP_AUTH_ADMIN` for another; signed out → `/admin/login`), and only then sends Host and Origin as
+  a sign-in `auth_request` accepts (`/__spiridus/app-auth` → the live admin's `/api/authcheck/projects`, by the
+  projects' gate; `NGINX_APP_AUTH_ADMIN` for another; signed out → `/admin/login`), and only then sends Host and Origin as
   `127.0.0.1:<port>`. Its own redirects and cookie paths are put back under the prefix; WebSockets and streamed
   answers pass as for any app. No route at all when the check's address is unusable. The app must use relative URLs
-  (rts does). Every `/projects/…` app shares the admin's origin (its localStorage too), as before.
+  (rts does). Every `/projects/…` app shares the admin's origin (its localStorage too), as before; the session
+  cookie no longer goes there (above).
 - `src/store/ui.ts` — `subjecto` `Subject`s for **UI state only** (search, view
   mode). Server data stays in RSC/DB; use `useSubject` from `subjecto/react`.
 - **One interface: the desktop.** (There was a Classic / Desktop switch, kept in the `admin_shell` cookie; both are

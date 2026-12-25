@@ -4,7 +4,8 @@ import type { NextRequest } from "next/server";
 import { recordProxyRequest } from "@/lib/activity";
 import { originAllowed } from "@/lib/origin";
 import { BARE_HEADER, isConsentPage, isPortalPage, isPublicPath, skipsOriginCheck } from "@/lib/proxy-rules";
-import { SESSION_COOKIE, verifySessionToken } from "@/lib/session";
+import { gateFits, isSecureRequest, readGateToken, readSessionToken, SESSION_COOKIE, signedInCookies, verifySessionToken } from "@/lib/session";
+import { appendCookies, GATE_COOKIE, refreshesCookies } from "@/lib/session-cookies";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -14,6 +15,19 @@ function bareStripped(req: NextRequest) {
   const headers = new Headers(req.headers);
   headers.delete(BARE_HEADER);
   return NextResponse.next({ request: { headers } });
+}
+
+/**
+ * A signed-in browser whose projects' gate (its copy on this instance's base path) is missing or isn't this session's
+ * (signed in before the session cookie left Path=/, on the other instance, or again by an older admin): its cookies
+ * set again on this answer (session-cookies.ts), the same token, so the same session and nobody signed out; its
+ * Path=/ cookie of before cleared, so the projects' servers stop receiving it. Once: the next request carries the gate.
+ */
+async function withCookiesRefreshed(req: NextRequest, path: string, method: string, token: string | undefined, res: NextResponse) {
+  if (!token || !refreshesCookies(path, method)) return res;
+  const [session, gate] = await Promise.all([readSessionToken(token), readGateToken(req.cookies.get(GATE_COOKIE)?.value)]);
+  if (session && !gateFits(gate, session)) appendCookies(res.headers, await signedInCookies(token, isSecureRequest(req)));
+  return res;
 }
 
 function timingSafeEqual(a: string, b: string): boolean {
@@ -81,9 +95,9 @@ export async function proxy(req: NextRequest) {
       const res = NextResponse.next({ request: { headers } });
       res.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
       res.headers.set("X-Frame-Options", "DENY");
-      return res;
+      return withCookiesRefreshed(req, path, method, token, res);
     }
-    return bareStripped(req);
+    return withCookiesRefreshed(req, path, method, token, bareStripped(req));
   }
 
   // Agent path: the diagrams API accepts a shared key so a server-side agent can

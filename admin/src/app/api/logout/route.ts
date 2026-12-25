@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { recordActivity } from "@/lib/activity";
 import { clientIp, endSession, sessionIdOf } from "@/lib/admin-auth-log";
-import { readSessionToken, SESSION_COOKIE, sessionEmail } from "@/lib/session";
+import { isSecureRequest, readSessionToken, SESSION_COOKIE, sessionEmail, signedOutCookies } from "@/lib/session";
+import { appendCookies } from "@/lib/session-cookies";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,7 @@ export async function POST(req: NextRequest) {
     recordActivity("auth.logout", { session: id, ip, ua: userAgent });
   }
   const res = NextResponse.json({ ok: true });
-  res.cookies.set(SESSION_COOKIE, "", { httpOnly: true, path: "/", maxAge: 0 });
+  // The session wherever it was set (the admin's surfaces, and Path=/ of before) and the projects' gate.
+  appendCookies(res.headers, signedOutCookies(isSecureRequest(req)));
   return res;
 }

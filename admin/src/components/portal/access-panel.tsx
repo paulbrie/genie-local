@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { inviteAction, relinkAction, revokeAction, setMailRoleAction, setOneAtATimeAction, setRoleAction, setSharingAction } from "@/app/projects/[slug]/access/actions";
+import { inviteAction, relinkAction, revokeAction, setMailRoleAction, setOneAtATimeAction, setRoleAction, setSharingAction, setSigninAction } from "@/app/projects/[slug]/access/actions";
 import { MailRightButton, MailRightForm, ProjectAddress } from "@/components/mail-requests/mail-right";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +22,8 @@ type Sharing = { showLive: boolean; showDev: boolean; liveLogs: boolean; devLogs
 type Shown = { live: string | null; dev: string[]; liveLogSources: string[] };
 /** People's rights by email (not ready before migration 0040), whether mail is read, and the project's address. */
 type Mail = { ready: boolean; enabled: boolean; roles: Record<number, MailRole | null>; address: string | null };
+/** Its apps for those signed in to the admin only (src/lib/project-signin.ts; not ready before migration 0058). */
+type Signin = { ready: boolean; on: boolean };
 
 const ACTIONS: Record<string, string> = {
   ticket: "filed a request",
@@ -66,7 +68,7 @@ function RoleSelect({ value, onChange, disabled, id }: { value: string; onChange
  * A project's Access tab: the people who may manage it from outside the server, through the project portal
  * (/portal). Each has a link of their own (shown once), a role, and can be cut off; below, what they did.
  */
-export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime, mail }: { slug: string; users: User[]; audit: Audit[]; sharing: Sharing; shown: Shown; oneAtATime: boolean; mail: Mail }) {
+export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime, signin, mail }: { slug: string; users: User[]; audit: Audit[]; sharing: Sharing; shown: Shown; oneAtATime: boolean; signin: Signin; mail: Mail }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [name, setName] = useState("");
@@ -258,6 +260,38 @@ export function AccessPanel({ slug, users, audit, sharing, shown, oneAtATime, ma
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold">Who can open its apps</h2>
+        <ul className="divide-y rounded-lg border">
+          <li className="flex items-start gap-3 px-3 py-2">
+            <input
+              id="signin-required"
+              type="checkbox"
+              className="mt-1"
+              checked={signin.on}
+              disabled={pending || !signin.ready}
+              onChange={(e) => {
+                const on = e.target.checked;
+                start(async () => {
+                  const r = await setSigninAction(slug, on);
+                  if (r.ok) toast.success(on ? "Its apps are now for those signed in only" : "Its apps are public again");
+                  else toast.error(r.message);
+                  after();
+                });
+              }}
+            />
+            <label htmlFor="signin-required" className="min-w-0 flex-1 cursor-pointer">
+              <span className="block text-sm font-medium">Only for those signed in to this admin</span>
+              <span className="block text-xs text-muted-foreground">
+                {signin.ready
+                  ? <>Off, anyone with the address opens its apps at /projects/{slug}, as before. On, nginx asks this admin first and sends anyone not signed in to its login, so the people you invite to the portal can&apos;t open them either. For a dev server or anything not meant for the public; a site with a public page (a status page) or a login of its own for its users stays off. Its apps run by a command are behind the sign-in either way. Saving reloads nginx.</>
+                  : "Not ready on this server: its database change (migration 0058) hasn't run yet. Every project's apps are public until then."}
+              </span>
+            </label>
+          </li>
+        </ul>
       </section>
 
       <section className="space-y-2">

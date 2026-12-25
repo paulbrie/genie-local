@@ -425,14 +425,16 @@ export function portChangeConflicts(appId: number, port: number | null, apps: Ap
 /**
  * One app's line in the generated include: its mount path and port. `gated`: the app runs by a command set in the
  * admin (no package.json, apps.run_command), so it knows nothing of the prefix nor of a public host: see
- * gatedAppBlock.
+ * gatedAppBlock. `signin`: its project is for those signed in to the admin only (projects.signin_required, the Access
+ * tab; off unless the owner turns it on): see signinAppBlock. A gated app is behind the sign-in either way.
  */
-export type ConfRow = { project: string; app: string; port: number | null; mount: string; gated?: boolean };
+export type ConfRow = { project: string; app: string; port: number | null; mount: string; gated?: boolean; signin?: boolean };
 
 /**
- * Where nginx asks whether a request is signed in to the admin (`check`, the live admin's /api/authcheck on the
- * loopback, as /vscode/ does), where it sends one that isn't (`login`), and the admin's public hosts
- * (APP_PUBLIC_HOSTS), whose origin is a gated app's own as well as the request's Host.
+ * Where nginx asks whether a request is signed in to the admin (`check`, the live admin's /api/authcheck/projects on
+ * the loopback: the session cookie never comes to /projects/…, the projects' gate cookie does; session-cookies.ts),
+ * where it sends one that isn't (`login`), and the admin's public hosts (APP_PUBLIC_HOSTS), whose origin is a gated
+ * app's own as well as the request's Host.
  */
 export type AppAuth = { check: string; login: string; hosts: string[] };
 
@@ -493,6 +495,48 @@ function wsServerBlock(ws: WsRoutes): string[] {
   ];
 }
 
+/** The Cookie header sent on to a project's server: the browser's, less the admin's own (cookieServerBlock). */
+const COOKIE_VAR = "$spiridus_cookie";
+/** The admin's cookies (session-cookies.ts): its session, and the projects' gate. */
+const ADMIN_COOKIES = ["admin_session", "spiridus_gate"];
+
+/**
+ * Once, at the server's level: the Cookie header of a request under /projects/ goes on without the admin's cookies.
+ * The session no longer has Path=/, but a browser signed in before still sends its old one there until the admin sets
+ * its cookies again; the gate is sent there by design, for nginx's check, and is of no use to the app. Every
+ * occurrence of each name goes (a page can add its own of the same name under a longer path: two `if`s per name, one
+ * for one occurrence, one from the first to the last, which takes what lies between too). Under /__spiridus/ as well:
+ * the sign-in check's subrequest shares these variables and runs the server's `set`s again, so it must come to the
+ * same answer. Any other request (the admin, /vscode/) keeps its header as it came. proxy_set_header here adds to the
+ * server's list, as the WebSocket rules' do; a location with headers of its own sends `$spiridus_cookie` itself.
+ */
+function cookieServerBlock(): string[] {
+  // Named captures: nginx copies $1… into a `set` URL-escaped when the request's path has a %-escape or a "+", which
+  // would turn the header's "; " into "%3B%20"; a named one is a plain variable.
+  const strip = ADMIN_COOKIES.flatMap((name) => [
+    `if ($spiridus_cookie_x ~ "^(?<spiridus_ck_a>P.*?); *${name}=.*; *${name}=[^;]*(?<spiridus_ck_b>.*)$") { set $spiridus_cookie_x $spiridus_ck_a$spiridus_ck_b; }`,
+    `if ($spiridus_cookie_x ~ "^(?<spiridus_ck_a>P.*); *${name}=[^;]*(?<spiridus_ck_b>.*)$") { set $spiridus_cookie_x $spiridus_ck_a$spiridus_ck_b; }`,
+  ]);
+  return [
+    "# The admin's own cookies (its session, the projects' gate) never go on to a project's server.",
+    `set ${COOKIE_VAR} $http_cookie;`,
+    'set $spiridus_cookie_x "";',
+    'if ($uri ~ "^/(projects|__spiridus)/") { set $spiridus_cookie_x "P;$http_cookie"; }',
+    ...strip,
+    `if ($spiridus_cookie_x ~ "^P;? *(?<spiridus_ck_a>.*)$") { set ${COOKIE_VAR} $spiridus_ck_a; }`,
+    `proxy_set_header Cookie ${COOKIE_VAR};`,
+    "",
+  ];
+}
+
+/**
+ * A project's response may not widen a service worker's scope (`Service-Worker-Allowed`): one registered from a
+ * project's page could otherwise claim the whole origin, /admin included, and serve the admin's pages as it pleases
+ * for as long as it stays registered. Without the header a worker's scope is at most its script's folder, under the
+ * project's own path. Per location, as code-server (/vscode/) sends it for its own worker.
+ */
+const HIDE_SW_SCOPE = "proxy_hide_header Service-Worker-Allowed;";
+
 /**
  * The lines that send a location's WebSocket handshakes to the guard (one `if` on `Upgrade: websocket`, so another
  * upgrade, h2c, goes on as before; a proxy_pass with no URI, as nginx allows there): `variable` set to the app it's
@@ -519,11 +563,11 @@ function wsGuardLines(guard: number, variable: string, upstream: string, mount: 
  * - a request whose Origin is another website's is refused (403), never presented as the app's own: allowed are no
  *   Origin, the request's own host (`$http_host`) and the admin's public hosts. One `if` with `return` only, the one
  *   use of `if` in a location that is safe with a proxy_pass that has a URI;
- * - then only someone signed in to the admin gets through (`auth_request` against the admin's session, as /vscode/;
- *   anyone else is sent to its login): outside users of the portal have no session;
+ * - then only someone signed in to the admin gets through (`auth_request` against the projects' gate cookie, which
+ *   only a session's sign-in sets; anyone else is sent to its login): outside users of the portal have no session;
  * - and only then Host and Origin are the app's loopback address, so its "local only" checks pass. Its CLI-only
  *   routes (those that want no Origin) are thereby closed from here.
- * proxy_set_header here replaces the server's, so the forwarding and WebSocket headers are set again.
+ * proxy_set_header here replaces the server's, so the forwarding, WebSocket and Cookie headers are set again.
  * With the guard (`guard`), its WebSocket handshakes go there once signed in (auth_request and its error_page hold in
  * the `if` too), the prefix stripped by the guard; the fallback strips it with a rewrite.
  */
@@ -537,9 +581,11 @@ function gatedAppBlock(r: ConfRow & { port: number }, auth: AppAuth, guard: numb
     `    proxy_set_header Origin http://${local};`,
     "    proxy_set_header X-Real-IP $remote_addr;",
     "    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+    "    proxy_set_header X-Forwarded-Host $host;",
     `    proxy_set_header X-Forwarded-Prefix ${r.mount};`,
     "    proxy_set_header Upgrade $http_upgrade;",
     "    proxy_set_header Connection $connection_upgrade;",
+    `    proxy_set_header Cookie ${COOKIE_VAR};`,
   ];
   return [
     `location = ${r.mount} { return 302 ${r.mount}/$is_args$args; }`,
@@ -552,6 +598,7 @@ function gatedAppBlock(r: ConfRow & { port: number }, auth: AppAuth, guard: numb
     login,
     ...headers,
     ...(guard ? [`    proxy_set_header X-Spiridus-Upstream ${WS_GATED_VAR};`] : []),
+    `    ${HIDE_SW_SCOPE}`,
     `    proxy_pass http://${local}/;`,
     // (after proxy_pass: `default` is made from it)
     "    proxy_redirect default;",
@@ -575,10 +622,11 @@ function gatedAppBlock(r: ConfRow & { port: number }, auth: AppAuth, guard: numb
 function appBlock(r: ConfRow & { port: number }, guard: number | null): string[] {
   const target = `http://127.0.0.1:${r.port}`;
   // No trailing slash on proxy_pass -> the full request URI is preserved.
-  if (!guard) return [`location ${r.mount} { proxy_pass ${target}; }`];
+  if (!guard) return [`location ${r.mount} { ${HIDE_SW_SCOPE} proxy_pass ${target}; }`];
   return [
     `location ${r.mount} {`,
     ...wsGuardLines(guard, WS_UPSTREAM_VAR, String(r.port), r.mount),
+    `    ${HIDE_SW_SCOPE}`,
     `    proxy_pass ${target};`,
     "}",
     // (the server's X-Spiridus-Upstream, emptied: the app never sees it)
@@ -586,10 +634,63 @@ function appBlock(r: ConfRow & { port: number }, guard: number | null): string[]
   ];
 }
 
+/**
+ * An app of its own (npm) of a project for those signed in only (`signin`): as appBlock (the prefix kept, the app's
+ * Host and Origin rules its own), but only a request the sign-in check accepts gets through (`auth_request`, as an app
+ * run by a command; signed out, the admin's login). With the guard, its handshakes go there once signed in (the check
+ * and its error_page hold in the `if` too), the app named in a variable of the location's own: the check's subrequest
+ * runs the server's `set`s again, which would empty the server's. So the location sends its own headers: the
+ * server's again (ft-admin's, the include's Origin and Cookie) and that one.
+ */
+function signinAppBlock(r: ConfRow & { port: number }, guard: number | null = null): string[] {
+  const target = `http://127.0.0.1:${r.port}`;
+  const login = `    error_page 401 = ${APP_LOGIN_LOCATION};`;
+  if (!guard) {
+    return [
+      `location ${r.mount} {`,
+      `    auth_request ${APP_AUTH_LOCATION};`,
+      login,
+      `    ${HIDE_SW_SCOPE}`,
+      `    proxy_pass ${target};`,
+      "}",
+    ];
+  }
+  // (as ft-admin's server block sends them, then the include's own)
+  const headers = [
+    "    proxy_set_header Host $host;",
+    "    proxy_set_header X-Real-IP $remote_addr;",
+    "    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+    "    proxy_set_header X-Forwarded-Host $host;",
+    "    proxy_set_header X-Forwarded-Proto https;",
+    "    proxy_set_header Upgrade $http_upgrade;",
+    "    proxy_set_header Connection $connection_upgrade;",
+    `    proxy_set_header Origin ${WS_ORIGIN_VAR};`,
+    `    proxy_set_header Cookie ${COOKIE_VAR};`,
+  ];
+  return [
+    `location ${r.mount} {`,
+    `    set ${WS_GATED_VAR} "";`,
+    ...wsGuardLines(guard, WS_GATED_VAR, String(r.port), r.mount, [login]),
+    `    auth_request ${APP_AUTH_LOCATION};`,
+    login,
+    ...headers,
+    `    proxy_set_header X-Spiridus-Upstream ${WS_GATED_VAR};`,
+    `    ${HIDE_SW_SCOPE}`,
+    `    proxy_pass ${target};`,
+    "}",
+    `location ${WS_FALLBACK_PREFIX}${r.mount} {`,
+    ...headers,
+    '    proxy_set_header X-Spiridus-Upstream "";',
+    `    proxy_pass ${target};`,
+    "}",
+  ];
+}
+
 /** The two locations every gated app shares: the sign-in check (a subrequest, no body) and the way to the login. */
 function appAuthBlock(auth: AppAuth): string[] {
   return [
-    "# Apps run by a command (no package.json): nginx asks the admin whether the request is signed in.",
+    "# Apps behind the sign-in (run by a command, or of a project for those signed in only): nginx asks the admin",
+    "# whether the request is signed in, by the projects' gate cookie (the session cookie never comes here).",
     `location = ${APP_AUTH_LOCATION} {`,
     "    internal;",
     `    proxy_pass ${auth.check};`,
@@ -627,10 +728,13 @@ export function renderProjectsConfText(rows: ConfRow[], appAuth?: AppAuth, ws?: 
     "# The prefix is PRESERVED (no strip): each app must set its Next basePath",
     "# to the mount path shown in the comment. Except an app run by a command:",
     "# its prefix is stripped, and only those signed in to the admin reach it.",
+    "# A project marked for those signed in only (the Access tab) keeps its",
+    "# prefix, and only those signed in to the admin reach it too.",
     "",
   ];
   const blocks: string[] = [];
-  let gated = false;
+  // (an app behind the sign-in: the shared check and login locations are written once, before the apps)
+  let behindSignIn = false;
   for (const r of rows) {
     if (!isValidPort(r.port)) continue;
     if (!SAFE_SLUG.test(r.project)) continue;
@@ -644,13 +748,29 @@ export function renderProjectsConfText(rows: ConfRow[], appAuth?: AppAuth, ws?: 
         blocks.push(`# ${r.project}/${r.app || "(root)"} — run by a command, not routed: no admin to check the sign-in with`, "");
         continue;
       }
-      gated = true;
+      behindSignIn = true;
       blocks.push(`# ${r.project}/${r.app || "(root)"} — run by a command: prefix stripped, for those signed in to the admin`, ...gatedAppBlock({ ...r, port: r.port }, auth, guard), "");
+      continue;
+    }
+    if (r.signin) {
+      // (as a gated app: no way to ask about the sign-in, no route at all rather than an open one)
+      if (!auth) {
+        blocks.push(`# ${r.project}/${r.app || "(root)"} — for those signed in only, not routed: no admin to check the sign-in with`, "");
+        continue;
+      }
+      behindSignIn = true;
+      blocks.push(`# ${r.project}/${r.app || "(root)"} — app basePath must be '${r.mount}'; for those signed in to the admin`, ...signinAppBlock({ ...r, port: r.port }, guard), "");
       continue;
     }
     blocks.push(`# ${r.project}/${r.app || "(root)"} — app basePath must be '${r.mount}'`, ...appBlock({ ...r, port: r.port }, guard), "");
   }
-  return [...head, ...(ws && blocks.length ? wsServerBlock(ws) : []), ...(gated && auth ? appAuthBlock(auth) : []), ...blocks].join("\n");
+  return [
+    ...head,
+    ...(ws && blocks.length ? wsServerBlock(ws) : []),
+    ...(blocks.length ? cookieServerBlock() : []),
+    ...(behindSignIn && auth ? appAuthBlock(auth) : []),
+    ...blocks,
+  ].join("\n");
 }
 
 export type DiffLine = { op: " " | "+" | "-"; text: string };

@@ -15,6 +15,7 @@ import {
   type PortPolicy, type Problem, type Route, type ServerInfo, type WsRoutes,
 } from "@/lib/nginx-routes";
 import { readListeners } from "@/lib/listeners";
+import { signinRequiredSql } from "@/lib/project-signin";
 import { isAppServerRunning } from "@/lib/run-slug";
 import { listRunningSlugs } from "@/lib/runner";
 import { wsGuardPort } from "@/lib/ws-guard";
@@ -47,15 +48,17 @@ export function mountPath(
 const publicHosts = () => (process.env.APP_PUBLIC_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
 
 /**
- * The admin nginx asks whether a request to an app run by a command is signed in: the live one, on the loopback with
- * its base path (as /vscode/ in the site's config), whichever instance writes the include; `NGINX_APP_AUTH_ADMIN`
- * for another (a test instance). Its public hosts are the writer's APP_PUBLIC_HOSTS.
+ * The admin nginx asks whether a request to an app behind the sign-in (run by a command, or of a project for those
+ * signed in only) is signed in: the live one, on the loopback with its base path, whichever instance writes the
+ * include; `NGINX_APP_AUTH_ADMIN` for another (a test instance). Its check is /api/authcheck/projects, by the
+ * projects' gate cookie (the session cookie never comes to /projects/…; /vscode/ keeps /api/authcheck). Its public
+ * hosts are the writer's APP_PUBLIC_HOSTS.
  */
 function appAuth(): AppAuth {
   const base = new URL(process.env.NGINX_APP_AUTH_ADMIN ?? "http://127.0.0.1:3002/admin");
   const prefix = base.pathname.replace(/\/+$/, "");
   return {
-    check: `${base.origin}${prefix}/api/authcheck`,
+    check: `${base.origin}${prefix}/api/authcheck/projects`,
     login: `${prefix}/login`,
     hosts: publicHosts(),
   };
@@ -66,11 +69,14 @@ async function wsRoutes(): Promise<WsRoutes> {
   return { guard: await wsGuardPort(), hosts: publicHosts() };
 }
 
-/** Every app with its port and mount path (and an id), in the include's order; `gated` when it runs by a set command. */
+/**
+ * Every app with its port and mount path (and an id), in the include's order; `gated` when it runs by a set command,
+ * `signin` when its project is for those signed in only (project-signin.ts; every project public before 0058).
+ */
 async function appConfRows(): Promise<(ConfRow & { appId: number })[]> {
   // All apps (to know per-project counts), plus ports for routing.
   const rows = await db
-    .select({ appId: apps.id, proj: projects.slug, app: apps.slug, port: apps.port, runCommand: apps.runCommand })
+    .select({ appId: apps.id, proj: projects.slug, app: apps.slug, port: apps.port, runCommand: apps.runCommand, signin: signinRequiredSql })
     .from(apps)
     .innerJoin(projects, eq(apps.projectId, projects.id))
     .orderBy(projects.slug, apps.slug);
@@ -86,6 +92,7 @@ async function appConfRows(): Promise<(ConfRow & { appId: number })[]> {
     port: r.port,
     mount: mountPath(r.proj, r.app, appsPerProject.get(r.proj) === 1),
     gated: !!r.runCommand,
+    signin: !!r.signin,
   }));
 }
 

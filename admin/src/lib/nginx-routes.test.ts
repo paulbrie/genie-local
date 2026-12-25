@@ -178,7 +178,7 @@ describe("the nginx routes (T242)", () => {
   it("renders the generated include as before, a shared port flagged, unsafe slugs and mounts dropped", () => {
     const text = renderProjectsConfText(APPS.map(({ project, app, port, mount }) => ({ project, app, port, mount })));
     assert.match(text, /^# GENERATED from the admin DB/);
-    assert.match(text, /location \/projects\/acccess \{ proxy_pass http:\/\/127\.0\.0\.1:4001; \}/);
+    assert.match(text, /location \/projects\/acccess \{ proxy_hide_header Service-Worker-Allowed; proxy_pass http:\/\/127\.0\.0\.1:4001; \}/);
     assert.match(text, /# DUPLICATE PORT 4001: shared with eu-funding-drones\/\(root\)/);
     assert.match(text, /# DUPLICATE PORT 4001: shared with acccess\/\(root\)/);
     assert.ok(!text.includes("chetani"));
@@ -196,7 +196,7 @@ describe("the nginx routes (T242)", () => {
       auth,
     );
     // the npm app as before; the shared check once, before the apps
-    assert.match(text, /location \/projects\/garden \{ proxy_pass http:\/\/127\.0\.0\.1:4000; \}/);
+    assert.match(text, /location \/projects\/garden \{ proxy_hide_header Service-Worker-Allowed; proxy_pass http:\/\/127\.0\.0\.1:4000; \}/);
     assert.equal(text.split("location = /__spiridus/app-auth {").length, 2);
     assert.ok(text.indexOf("/__spiridus/app-auth {") < text.indexOf("/projects/garden"));
     assert.match(text, /proxy_pass http:\/\/127\.0\.0\.1:3002\/admin\/api\/authcheck;/);
@@ -241,6 +241,87 @@ describe("the nginx routes (T242)", () => {
       assert.match(text, /# rts\/\(root\) — run by a command, not routed/);
     }
     assert.ok(!renderProjectsConfText([{ project: "garden", app: "", port: 4000, mount: "/projects/garden" }], { check: "http://127.0.0.1:3002/admin/api/authcheck", login: "/admin/login", hosts: [] }).includes("app-auth"));
+  });
+
+  /** The include's Cookie rules replayed: the header a project's server (or the admin) gets for `cookie` at `uri`. */
+  function cookieSent(text: string, uri: string, cookie: string): string {
+    const lines = text.split("\n");
+    assert.ok(lines.includes('if ($uri ~ "^/(projects|__spiridus)/") { set $spiridus_cookie_x "P;$http_cookie"; }'));
+    let out = cookie;
+    let x = /^\/(projects|__spiridus)\//.test(uri) ? `P;${cookie}` : "";
+    for (const l of lines) {
+      const strip = /^if \(\$spiridus_cookie_x ~ "(.+)"\) \{ set \$spiridus_cookie_x \$spiridus_ck_a\$spiridus_ck_b; \}$/.exec(l);
+      const last = /^if \(\$spiridus_cookie_x ~ "(.+)"\) \{ set \$spiridus_cookie \$spiridus_ck_a; \}$/.exec(l);
+      const m = (strip ?? last) && new RegExp((strip ?? last)![1]).exec(x);
+      if (strip && m) x = m.groups!.spiridus_ck_a + m.groups!.spiridus_ck_b;
+      if (last && m) out = m.groups!.spiridus_ck_a;
+    }
+    return out;
+  }
+
+  it("keeps the admin's cookies (the session, the projects' gate) from every project's server, and nothing else", () => {
+    const text = renderProjectsConfText([{ project: "garden", app: "", port: 4000, mount: "/projects/garden" }]);
+    assert.equal(text.split("proxy_set_header Cookie $spiridus_cookie;").length, 2);
+    assert.ok(text.indexOf("set $spiridus_cookie $http_cookie;") < text.indexOf("location"));
+    const cases: [string, string, string][] = [
+      ["/projects/garden/", "theme=dark; admin_session=S; spiridus_gate=G; app_sid=1", "theme=dark; app_sid=1"],
+      ["/projects/garden/", "admin_session=S", ""],
+      ["/projects/garden/", "admin_session=S; spiridus_gate=G", ""],
+      ["/projects/garden/", "spiridus_gate=G; a=1", "a=1"],
+      ["/projects/garden/", "a=1;admin_session=S;b=2", "a=1;b=2"],
+      // one the page added of the same name, under a longer path: every one goes
+      ["/projects/garden/", "spiridus_gate=x; a=1; spiridus_gate=G; b=2; admin_session=y; admin_session=S", "b=2"],
+      // a name that only ends like one of them stays
+      ["/projects/garden/", "my_admin_session=1; xspiridus_gate=2", "my_admin_session=1; xspiridus_gate=2"],
+      ["/projects/garden/", "", ""],
+      ["/__spiridus/app-auth", "admin_session=S; a=1", "a=1"],
+      // the admin, its other instance and /vscode/ keep the header as it came
+      ["/admin/api/x", "admin_session=S; spiridus_gate=G", "admin_session=S; spiridus_gate=G"],
+      ["/admin-dev/", "admin_session=S", "admin_session=S"],
+      ["/vscode/", "admin_session=S", "admin_session=S"],
+    ];
+    for (const [uri, cookie, expected] of cases) assert.equal(cookieSent(text, uri, cookie), expected, `${uri} ${cookie}`);
+    assert.ok(!renderProjectsConfText([]).includes("spiridus_cookie"));
+  });
+
+  it("routes a project for those signed in only behind the sign-in, its prefix kept, by the projects' check", () => {
+    const auth = { check: "http://127.0.0.1:3002/admin/api/authcheck/projects", login: "/admin/login", hosts: ["paul.cloud.example"] };
+    const rows = [
+      { project: "garden", app: "", port: 4000, mount: "/projects/garden" },
+      { project: "robotic-arm", app: "", port: 3025, mount: "/projects/robotic-arm", signin: true },
+    ];
+    const text = renderProjectsConfText(rows, auth);
+    assert.match(text, /location \/projects\/garden \{ proxy_hide_header Service-Worker-Allowed; proxy_pass http:\/\/127\.0\.0\.1:4000; \}/);
+    assert.equal(text.split("location = /__spiridus/app-auth {").length, 2);
+    assert.match(text, /proxy_pass http:\/\/127\.0\.0\.1:3002\/admin\/api\/authcheck\/projects;/);
+    assert.match(text, /# robotic-arm\/\(root\) — app basePath must be '\/projects\/robotic-arm'; for those signed in to the admin/);
+    const from = text.slice(text.indexOf("location /projects/robotic-arm {"));
+    assert.deepEqual(from.slice(0, from.indexOf("\n}") + 2).split("\n").map((l) => l.trim()), [
+      "location /projects/robotic-arm {",
+      "auth_request /__spiridus/app-auth;",
+      "error_page 401 = @spiridus_app_login;",
+      "proxy_hide_header Service-Worker-Allowed;",
+      "proxy_pass http://127.0.0.1:3025;",
+      "}",
+    ]);
+    // no admin to check with: no route at all, rather than an open one
+    for (const none of [undefined, { ...auth, check: "http://evil.example/x" }]) {
+      const t = renderProjectsConfText(rows, none);
+      assert.ok(!t.includes("location /projects/robotic-arm"), JSON.stringify(none));
+      assert.match(t, /# robotic-arm\/\(root\) — for those signed in only, not routed/);
+      assert.match(t, /location \/projects\/garden \{/);
+    }
+    // off (the default): as before
+    assert.ok(!renderProjectsConfText(rows.map((r) => ({ ...r, signin: false })), auth).includes("app-auth"));
+  });
+
+  it("sends an app run by a command the browser's cookies less the admin's, and hides its worker scope", () => {
+    const auth = { check: "http://127.0.0.1:3002/admin/api/authcheck/projects", login: "/admin/login", hosts: [] };
+    const text = renderProjectsConfText([{ project: "rts", app: "", port: 4173, mount: "/projects/rts", gated: true }], auth);
+    const from = text.slice(text.indexOf("location /projects/rts/ {"));
+    const lines = from.slice(0, from.indexOf("\n}") + 2).split("\n").map((l) => l.trim());
+    assert.ok(lines.includes("proxy_set_header Cookie $spiridus_cookie;"));
+    assert.ok(lines.includes("proxy_hide_header Service-Worker-Allowed;"));
   });
 
   describe("WebSocket handshakes", () => {
@@ -294,7 +375,7 @@ describe("the nginx routes (T242)", () => {
       ];
       for (const s of keeps) assert.ok(!re.test(s), s);
       // no guard: the locations as before
-      assert.match(text, /^location \/projects\/garden \{ proxy_pass http:\/\/127\.0\.0\.1:4000; \}$/m);
+      assert.match(text, /^location \/projects\/garden \{ proxy_hide_header Service-Worker-Allowed; proxy_pass http:\/\/127\.0\.0\.1:4000; \}$/m);
       assert.ok(!text.includes("if ($http_upgrade") && !text.includes("@spiridus_ws"));
     });
 
@@ -307,6 +388,7 @@ describe("the nginx routes (T242)", () => {
         "proxy_pass http://127.0.0.1:2999;",
         "error_page 502 = @spiridus_ws/projects/garden;",
         "}",
+        "proxy_hide_header Service-Worker-Allowed;",
         "proxy_pass http://127.0.0.1:4000;",
         "}",
       ]);
@@ -332,9 +414,44 @@ describe("the nginx routes (T242)", () => {
       assert.equal(fallback[1], "rewrite ^/projects/rts(/.*)$ $1 break;");
       assert.ok(fallback.includes('proxy_set_header X-Spiridus-Upstream "";'));
       assert.ok(fallback.includes("proxy_set_header Host 127.0.0.1:4173;"));
+      assert.ok(gated.includes("proxy_set_header X-Forwarded-Host $host;") && fallback.includes("proxy_set_header X-Forwarded-Host $host;"));
       assert.equal(fallback.at(-2), "proxy_pass http://127.0.0.1:4173;");
       // no `proxy_set_header` in an `if` (nginx refuses it there)
       for (const block of text.split('if ($http_upgrade ~* "^websocket$") {').slice(1)) assert.ok(!block.slice(0, block.indexOf("}")).includes("proxy_set_header"));
+    });
+
+    it("with the guard, a project for those signed in only: its handshakes there once signed in, its own variable and headers", () => {
+      const text = renderProjectsConfText([...rows, { project: "privy", app: "", port: 3025, mount: "/projects/privy", signin: true }], auth, { guard: 2999, hosts: ["paul.cloud.example"] });
+      const block = blockOf(text, "location /projects/privy {");
+      assert.deepEqual(block.slice(0, 10), [
+        "location /projects/privy {",
+        'set $spiridus_ws_gated "";',
+        'if ($http_upgrade ~* "^websocket$") {',
+        'set $spiridus_ws_gated "3025";',
+        "proxy_pass http://127.0.0.1:2999;",
+        "error_page 401 = @spiridus_app_login;",
+        "error_page 502 = @spiridus_ws/projects/privy;",
+        "}",
+        "auth_request /__spiridus/app-auth;",
+        "error_page 401 = @spiridus_app_login;",
+      ]);
+      // proxy_set_header here replaces the server's: all of them again, the include's Origin and Cookie too
+      for (const l of [
+        "proxy_set_header Host $host;",
+        "proxy_set_header X-Forwarded-Proto https;",
+        "proxy_set_header X-Forwarded-Host $host;",
+        "proxy_set_header Connection $connection_upgrade;",
+        "proxy_set_header Origin $spiridus_ws_origin;",
+        "proxy_set_header Cookie $spiridus_cookie;",
+        "proxy_set_header X-Spiridus-Upstream $spiridus_ws_gated;",
+        "proxy_hide_header Service-Worker-Allowed;",
+      ]) assert.ok(block.includes(l), l);
+      assert.equal(block.at(-2), "proxy_pass http://127.0.0.1:3025;");
+      const fallback = blockOf(text, "location @spiridus_ws/projects/privy {");
+      assert.ok(fallback.includes('proxy_set_header X-Spiridus-Upstream "";') && fallback.includes("proxy_set_header Cookie $spiridus_cookie;"));
+      assert.equal(fallback.at(-2), "proxy_pass http://127.0.0.1:3025;");
+      assert.ok(fallback.includes("proxy_set_header X-Forwarded-Host $host;"));
+      for (const b of text.split('if ($http_upgrade ~* "^websocket$") {').slice(1)) assert.ok(!b.slice(0, b.indexOf("}")).includes("proxy_set_header"));
     });
 
     it("never routes to a guard port that isn't one", () => {

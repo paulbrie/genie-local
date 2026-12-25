@@ -9,11 +9,8 @@ import {
   type LoginFailure,
 } from "@/lib/admin-auth-log";
 import { originAllowed } from "@/lib/origin";
-import {
-  createSessionToken,
-  SESSION_COOKIE,
-  SESSION_TTL_SECONDS,
-} from "@/lib/session";
+import { createSessionToken, isSecureRequest, signedInCookies } from "@/lib/session";
+import { appendCookies } from "@/lib/session-cookies";
 
 export const dynamic = "force-dynamic";
 
@@ -105,13 +102,7 @@ export async function POST(req: Request) {
   recordActivity("auth.login", { session: sessionId, ip, ua: userAgent, props: { via: "password" } });
 
   const res = NextResponse.json({ ok: true });
-  res.cookies.set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: SESSION_TTL_SECONDS,
-    // Public origin is https (TLS terminates at nginx, which sets this header).
-    secure: req.headers.get("x-forwarded-proto") === "https",
-  });
+  // The session on the admin's surfaces only, never /projects/…; the projects' gate beside it (session-cookies.ts).
+  appendCookies(res.headers, await signedInCookies(token, isSecureRequest(req)));
   return res;
 }

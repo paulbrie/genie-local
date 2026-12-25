@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { GENIE_CALLBACK, isConsentPage, isPeerApi, isPublicPath, skipsOriginCheck } from "./proxy-rules";
+import { GENIE_CALLBACK, isConsentPage, isPeerApi, isPublicPath, PROJECTS_AUTHCHECK, skipsOriginCheck } from "./proxy-rules";
 
 describe("skipsOriginCheck", () => {
   it("lets exactly the Sign in with Genie callback POST through", () => {
@@ -63,6 +63,18 @@ describe("isPublicPath", () => {
     assert.equal(isPublicPath("/api/portal-x/tickets", "GET"), false);
     // a page of this origin, so its POSTs pass the origin check like any other
     assert.equal(skipsOriginCheck("/api/portal/tickets", "POST"), false);
+  });
+
+  it("nginx's check for the projects behind the sign-in: exactly it, to read (it checks the gate cookie itself)", () => {
+    assert.equal(PROJECTS_AUTHCHECK, "/api/authcheck/projects");
+    assert.equal(isPublicPath(PROJECTS_AUTHCHECK, "GET"), true);
+    assert.equal(isPublicPath(PROJECTS_AUTHCHECK, "HEAD"), true);
+    assert.equal(isPublicPath(PROJECTS_AUTHCHECK, "POST"), false);
+    // /vscode's check stays behind the session, and nothing beside it opens
+    for (const p of ["/api/authcheck", "/api/authcheck/projects/x", "/api/authcheck/projectsx", "/api/authcheck/project"]) {
+      assert.equal(isPublicPath(p, "GET"), false, p);
+    }
+    assert.equal(skipsOriginCheck(PROJECTS_AUTHCHECK, "GET"), false);
   });
 });
 

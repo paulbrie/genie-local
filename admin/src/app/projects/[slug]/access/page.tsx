@@ -12,6 +12,7 @@ import { mountPath } from "@/lib/nginx";
 import { listPortalAudit, listPortalUsers } from "@/lib/portal/db";
 import { getPortalSharing } from "@/lib/portal/settings";
 import { getProject } from "@/lib/project-page";
+import { projectSignin } from "@/lib/project-signin";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,7 @@ export default async function ProjectAccessPage({ params }: { params: Promise<{ 
   const detail = await getProject(slug);
   if (!detail) notFound();
   const id = detail.project.id;
-  const [users, audit, sharing, production, routed, vercel, railway, mailRoles, mail] = await Promise.all([
+  const [users, audit, sharing, production, routed, vercel, railway, mailRoles, mail, signin] = await Promise.all([
     listPortalUsers(id),
     listPortalAudit(id),
     getPortalSharing(id),
@@ -32,6 +33,7 @@ export default async function ProjectAccessPage({ params }: { params: Promise<{ 
     db.select({ id: projectRailway.projectId }).from(projectRailway).where(eq(projectRailway.projectId, id)),
     projectMailRoles(id),
     mailState(),
+    projectSignin(id),
   ]);
   const liveLogSources = [vercel.length ? "Vercel" : "", railway.length ? "Railway" : ""].filter(Boolean);
   return (
@@ -41,6 +43,7 @@ export default async function ProjectAccessPage({ params }: { params: Promise<{ 
       audit={audit.map((a) => ({ ...a, at: a.at.toISOString() }))}
       sharing={sharing}
       oneAtATime={detail.project.oneAtATime}
+      signin={signin}
       mail={{
         ready: mailRoles !== null,
         enabled: mail.enabled,

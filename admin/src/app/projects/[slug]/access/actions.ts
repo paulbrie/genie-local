@@ -11,7 +11,9 @@ import { MAIL_ROLES } from "@/lib/mail-requests/core";
 import { inviteLink, PORTAL_ROLES } from "@/lib/portal/core";
 import { invitePortalUser, relinkPortalUser, revokePortalUser, setPortalRole } from "@/lib/portal/db";
 import { setPortalSharing } from "@/lib/portal/settings";
+import { applyNginx } from "@/lib/nginx";
 import { setOneAtATime } from "@/lib/project-lock";
+import { setProjectSignin, SigninNotReady } from "@/lib/project-signin";
 import { requestHost } from "@/lib/request-host.mjs";
 import { requireAdmin } from "@/lib/require-admin";
 import { readSessionToken, SESSION_COOKIE, sessionEmail } from "@/lib/session";
@@ -106,4 +108,32 @@ export async function setOneAtATimeAction(slug: string, on: boolean): Promise<vo
   await setOneAtATime(projectId, z.boolean().parse(on));
   done();
   revalidatePath("/projects/[slug]", "layout");
+}
+
+/**
+ * The project's apps for those signed in to the admin only, or public (src/lib/project-signin.ts): kept, then the
+ * include written again and nginx reloaded, as a port change does. What nginx said, for the toast.
+ */
+export async function setSigninAction(slug: string, on: boolean): Promise<{ ok: boolean; message: string }> {
+  const { projectId } = await owner(slug);
+  try {
+    await setProjectSignin(projectId, z.boolean().parse(on));
+  } catch (e) {
+    if (e instanceof SigninNotReady) return { ok: false, message: e.message };
+    throw e;
+  }
+  const result = await applyNginx();
+  let message = result.message;
+  if (!result.ok) {
+    // nginx kept the old include: put the flag back too, or the switch would say On while the apps stay public
+    try {
+      await setProjectSignin(projectId, !on);
+      message = `${message} The setting was put back (${on ? "off" : "on"}).`;
+    } catch (e) {
+      message = `${message} The setting could not be put back: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+  done();
+  revalidatePath("/nginx");
+  return { ok: result.ok, message };
 }

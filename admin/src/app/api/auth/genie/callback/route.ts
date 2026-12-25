@@ -6,7 +6,8 @@ import { accountFor, noteLogin } from "@/lib/admin-users";
 import { NEXT_COOKIE, NONCE_COOKIE, verifyAssertion, type GenieIdentity } from "@/lib/genie-sso-core";
 import { BASE_PATH, genieIdentity, jwks, markJtiUsed, NONCE_COOKIE_PATH } from "@/lib/genie-sso";
 import { signInReturn } from "@/lib/mcp/paths";
-import { createSessionToken, SESSION_COOKIE, SESSION_TTL_SECONDS, userSubject } from "@/lib/session";
+import { createSessionToken, isSecureRequest, SESSION_TTL_SECONDS, signedInCookies, userSubject } from "@/lib/session";
+import { appendCookies } from "@/lib/session-cookies";
 
 export const dynamic = "force-dynamic";
 
@@ -77,12 +78,7 @@ async function signIn(req: NextRequest, identity: GenieIdentity) {
 
   // (back to the Claude connector's consent page when the sign-in started from it, else home)
   const res = back(`${BASE_PATH}${signInReturn(req.cookies.get(NEXT_COOKIE)?.value) ?? "/"}`);
-  res.cookies.set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: SESSION_TTL_SECONDS,
-    secure: req.headers.get("x-forwarded-proto") === "https",
-  });
+  // (after back()'s res.cookies calls: they rewrite every Set-Cookie header)
+  appendCookies(res.headers, await signedInCookies(token, isSecureRequest(req)));
   return res;
 }

@@ -47,6 +47,12 @@ export const isConsentPage = (path: string) => path.startsWith(CONSENT_PAGE_PREF
 export const BARE_HEADER = "x-spiridus-bare";
 export const isPortalPage = (path: string) => path === PORTAL_PAGE || path.startsWith(`${PORTAL_PAGE}/`);
 
+/**
+ * nginx's sign-in check for the project apps behind the sign-in (src/app/api/authcheck/projects): asked with the
+ * projects' gate cookie, which is no session, so the proxy must let it through signed out; it answers 200 or 401 only.
+ */
+export const PROJECTS_AUTHCHECK = "/api/authcheck/projects";
+
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
@@ -71,10 +77,11 @@ export function skipsOriginCheck(path: string, method: string): boolean {
  * Reachable signed out: the login page (GET), the login / logout routes, Sign in with Genie, the
  * extension's routes (which refuse anything without a paired browser's token themselves), the project portal
  * (its page, GET only, and its API, which refuses anything without an invitation's token), the peers' API
- * (which refuses anything without a peer's key), and the Claude connector's routes (isMcpPublic).
+ * (which refuses anything without a peer's key), the Claude connector's routes (isMcpPublic), and nginx's
+ * check for the projects behind the sign-in (GET only; it checks the gate itself).
  */
 export function isPublicPath(path: string, method: string): boolean {
-  if (path === "/login" || isPortalPage(path)) return SAFE_METHODS.has(method.toUpperCase());
+  if (path === "/login" || isPortalPage(path) || path === PROJECTS_AUTHCHECK) return SAFE_METHODS.has(method.toUpperCase());
   return (
     path === "/api/login" ||
     path === "/api/logout" ||
