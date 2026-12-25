@@ -10,6 +10,7 @@ import { createMcpHandler, isLegacyRequest, WebStandardStreamableHTTPServerTrans
 import { cappedText } from "../peers/api";
 import { clientAddressOf } from "../peers/core";
 import type { RateLimiter } from "../portal/core";
+import { requestHost } from "../request-host.mjs";
 import {
   allowedFromOf,
   auditArgs,
@@ -125,7 +126,8 @@ export function wordsPage(status: number, title: string, words: string): Respons
 
 const retryAfter = (limiter: RateLimiter, key: string, limit: [number, number]) => ({ "retry-after": String(Math.max(1, Math.ceil(limiter.waitMs(key, limit) / 1000))) });
 
-const hostOf = (req: Request) => req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host");
+/** The Host the request was sent to (X-Forwarded-Host isn't read: request-host.mjs); publicOrigin keeps it to APP_PUBLIC_HOSTS. */
+const hostOf = (req: Request) => requestHost(req.headers.get("host")) || null;
 
 /** A JSON-RPC error with no id, as the transport's own (a 400 of ours before the SDK runs). */
 const rpcError = (status: number, code: number, message: string, headers: Record<string, string> = {}) => json(status, { jsonrpc: "2.0", id: null, error: { code, message } }, headers);

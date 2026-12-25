@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 import { BASE_PATH } from "@/lib/config";
+import { requestHost } from "@/lib/request-host.mjs";
 import { zip } from "@/lib/zip";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +18,7 @@ const EXT_DIR = join(process.cwd(), "extension");
  * → Developer mode → Load unpacked.
  */
 export async function GET(req: NextRequest) {
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "";
+  const host = requestHost(req.headers.get("host"));
   const proto = req.headers.get("x-forwarded-proto") ?? (host.startsWith("127.0.0.1") || host.startsWith("localhost") ? "http" : "https");
   const server = `${proto}://${host}${BASE_PATH}`;
   const files = [];

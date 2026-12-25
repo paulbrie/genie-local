@@ -1,13 +1,16 @@
 // Shared bits of the /api/files routes (T243): who acts (for the audit lines), and errors as JSON.
 import { NextRequest, NextResponse } from "next/server";
 
+import { clientIp } from "@/lib/admin-auth-log";
 import { PathError } from "@/lib/files/guard";
 import { UploadError } from "@/lib/files/uploads";
 
-/** the admin (one login) and where the request came from, for the audit lines */
+/**
+ * the admin (one login) and where the request came from, for the audit lines: the address nginx resolved (X-Real-IP,
+ * clientIp as the logins log has it), never the first X-Forwarded-For element, whatever the client wrote there
+ */
 export function whoOf(req: NextRequest): string {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "local";
-  return `admin@${ip}`;
+  return `admin@${clientIp(req)}`;
 }
 
 export function errorResponse(err: unknown): NextResponse {

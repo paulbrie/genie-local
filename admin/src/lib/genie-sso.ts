@@ -5,6 +5,7 @@ import { lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { adminSsoJtis } from "@/db/schema";
 import { createJwksCache, readGenieIdentity, type GenieIdentity } from "@/lib/genie-sso-core";
+import { requestHost } from "@/lib/request-host.mjs";
 
 export const BASE_PATH = process.env.APP_BASE_PATH ?? "/admin";
 /** The nonce cookie is only sent back to the Sign in with Genie routes. */
@@ -35,10 +36,10 @@ export async function markJtiUsed(jti: string, expiresAtMs: number): Promise<boo
   return rows.length === 1;
 }
 
-/** The origin the browser is on (nginx passes Host and X-Forwarded-Proto). */
+/** The origin the browser is on (nginx passes Host and X-Forwarded-Proto; X-Forwarded-Host isn't read: request-host.mjs). */
 export function requestOrigin(req: Request): string {
   const url = new URL(req.url);
   const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || url.protocol.replace(/:$/, "");
-  const host = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host") || url.host;
+  const host = requestHost(req.headers.get("host")) || url.host;
   return `${proto}://${host}`;
 }

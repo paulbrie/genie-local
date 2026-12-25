@@ -482,7 +482,7 @@ What it does, in order (section numbers match the script):
 | 9 | Write `.mcp.json` **only if it does not exist** |
 | 10 | `npm run db:migrate` (failure is a warning) |
 | 11 | systemd units: `genie-stats`, `admin`, `admin-dev` (`[Install]` only if `START_DEV=1`). `admin-ctl` → `/usr/local/bin` + `/etc/sudoers.d/admin-supervisor` (validated with `visudo`). Per-minute stats cron for `genie`. Optional code-server (`deploy/code-server.sh`: `127.0.0.1:$CODE_SERVER_PORT`) |
-| 12 | nginx: `conf.d/upgrade-map.conf` (`$connection_upgrade` map), site `ft-admin` (with the `/vscode/` location when code-server is installed), empty `projects.conf` if missing |
+| 12 | nginx: `conf.d/upgrade-map.conf` (`$connection_upgrade` map), site `ft-admin` (with the `/vscode/` location when code-server is installed; X-Forwarded-For believed only from `TRUSTED_PROXIES`), empty `projects.conf` if missing |
 | 12b | Production build into `.next-prod` (one retry). Log: `/var/log/genie-admin-build.log` |
 | 13 | Enable/restart units, wait for `:3002/admin/login`, switch nginx from the wizard to the admin site |
 | 14 | Print a summary and verify commands |
@@ -669,6 +669,7 @@ server {
 
     proxy_http_version 1.1;
     proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Host  $host;   # never a client's own
     proxy_set_header X-Real-IP         $remote_addr;
     proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto https;   # assumes TLS is terminated in front of nginx
@@ -834,6 +835,7 @@ CLI flags: `--interval <seconds>` (default 5), `--output <file>`.
 | `CODE_SERVER_PORT` | `13337` | code-server's localhost port. |
 | `START_SERVICES` | `1` | Enable and start the units. |
 | `RUN_MIGRATIONS` | `1` | Run Drizzle migrations. |
+| `TRUSTED_PROXIES` | the site's own list, else `10.107.3.66` | The proxy in front of nginx (the cloud's ingress), whose `X-Forwarded-For` nginx believes (`set_real_ip_from`): addresses or ranges, commas or spaces; `none` when nothing is in front. Only these can choose the address the admin sees (logins throttle, the connector's and the outside agents' allowed addresses). |
 | `SETUP_PORT_PUBLIC` | `3000` | Port of the temporary wizard nginx site. |
 | `SETUP_PORT` | `3001` | Internal wizard port. |
 | `SETUP_DIR` | `/tmp/genie-setup` | Wizard ⇄ installer handoff files. |

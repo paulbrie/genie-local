@@ -329,12 +329,14 @@ export const errorBody = (code: string, message: string) => ({ error: { code, me
 //
 // The admin listens on the loopback only, so every request reaches it through this box's nginx (ft-admin), which sets
 // X-Real-IP to its $remote_addr, replacing whatever a client sent. nginx itself sits behind the platform's edge (a
-// 10.x address): with `set_real_ip_from 10.0.0.0/8; real_ip_header X-Forwarded-For; real_ip_recursive on`, its
-// $remote_addr is the right-most X-Forwarded-For element that isn't a 10.x address, that is the address the edge saw
+// 10.x address): with `set_real_ip_from <the edge>; real_ip_header X-Forwarded-For; real_ip_recursive on`, its
+// $remote_addr is the right-most X-Forwarded-For element that isn't the edge's, that is the address the edge saw
 // the connection come from and appended. Checked on 2026-12-18: a request through the edge sent with
 // `X-Forwarded-For: 203.0.113.9, 10.1.2.3` and `X-Real-IP: 203.0.113.10` was logged by nginx under the sender's real
 // address. So X-Real-IP is the one header read here, never X-Forwarded-For (its first elements are whatever the
-// client wrote). What it can't tell: a sender inside 10.0.0.0/8 talking to nginx's port directly can claim any address.
+// client wrote). nginx believes X-Forwarded-For only from the addresses deploy/install.sh's TRUSTED_PROXIES names
+// (the edge, 10.107.3.66); until 2026-12-24 it was all of 10.0.0.0/8, and a sender anywhere in it talking to nginx's
+// port directly could claim any address (a site written before then keeps that until its set_real_ip_from is changed).
 
 /**
  * The address a request came from, as this box's nginx resolved it (X-Real-IP; an IPv4 address mapped into IPv6 as

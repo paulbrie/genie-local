@@ -12,6 +12,7 @@ import { inviteLink, PORTAL_ROLES } from "@/lib/portal/core";
 import { invitePortalUser, relinkPortalUser, revokePortalUser, setPortalRole } from "@/lib/portal/db";
 import { setPortalSharing } from "@/lib/portal/settings";
 import { setOneAtATime } from "@/lib/project-lock";
+import { requestHost } from "@/lib/request-host.mjs";
 import { requireAdmin } from "@/lib/require-admin";
 import { readSessionToken, SESSION_COOKIE, sessionEmail } from "@/lib/session";
 
@@ -32,7 +33,7 @@ async function owner(slug: string) {
 /** The link to send them: on the address the admin is being used from. */
 async function linkFor(token: string) {
   const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
+  const host = requestHost(h.get("host"));
   const proto = h.get("x-forwarded-proto") ?? (/^(127\.0\.0\.1|localhost)/.test(host) ? "http" : "https");
   return inviteLink(`${proto}://${host}`, BASE_PATH, token);
 }

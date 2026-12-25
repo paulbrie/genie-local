@@ -44,7 +44,8 @@ sudo PUBLIC_HOST=my.host.example \
 
 Key knobs: `GENIE_USER`, `REPO_URL`, `SOURCE_DIR` (copy a local tree instead of
 cloning), `INSTALL_DIR`, `PG_MAJOR`, `INSTALL_CODE_SERVER`, `START_SERVICES`,
-`RUN_MIGRATIONS`.
+`RUN_MIGRATIONS`, `TRUSTED_PROXIES` (the proxy in front of nginx whose X-Forwarded-For it believes: by default the
+admin's site's own list on a re-run, else the cloud's ingress, 10.107.3.66; `none` when nothing is in front).
 
 After it finishes, edit `/opt/project/.mcp.json` and replace
 `REPLACE_WITH_GENIE_VPS_TOKEN` with the server's real Genie API token.

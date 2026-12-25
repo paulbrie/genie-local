@@ -40,6 +40,9 @@
 #   CODE_SERVER_PORT        code-server's localhost port          (default: 13337)
 #   START_SERVICES=1        Enable + start systemd units          (default: 1)
 #   RUN_MIGRATIONS=1        Run drizzle migrations                (default: 1)
+#   TRUSTED_PROXIES     The proxy in front of nginx, whose X-Forwarded-For it believes (set_real_ip_from): addresses
+#                       or ranges, spaces or commas; "none" when nothing is in front (default: the admin's site's own
+#                       list on a re-run, else 10.107.3.66, the cloud's ingress; see "nginx: the proxy it believes")
 #   INSTALL_FOREGROUND=1    Run in this session instead of detached (default: 0)
 #   INSTALL_LOG             The installer's own log               (default: /var/log/genie-install.log, 0600)
 #   SETUP_DIR               The setup page's state                (default: /tmp/genie-setup, 0700)
@@ -85,7 +88,7 @@ SELF="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
 #     time>"), its exit code at the end in $INSTALL_STATE_DIR/exit ("<pid> <code>"), where its follower reads it.
 PASS_VARS=(GENIE_USER REPO_URL SOURCE_DIR INSTALL_DIR PUBLIC_HOST SETUP_PORT_PUBLIC SETUP_PORT SETUP_DIR
   DB_NAME DB_USER DB_PASSWORD ADMIN_USER ADMIN_PASSWORD START_DEV GENIE_API_URL GENIE_VPS_TOKEN PG_MAJOR
-  INSTALL_CODE_SERVER CODE_SERVER_PORT START_SERVICES RUN_MIGRATIONS INSTALL_OOMD GUARD_DOCKER GUARD_LIVE
+  INSTALL_CODE_SERVER CODE_SERVER_PORT START_SERVICES RUN_MIGRATIONS INSTALL_OOMD GUARD_DOCKER GUARD_LIVE TRUSTED_PROXIES
   INSTALL_LOG INSTALL_STATE_DIR INSTALL_UNIT INSTALL_SYSTEMD_USER NGINX_DIR ADMIN_UNIT_FILE SETUP_LINGER_SEC SETUP_WAIT_SEC
   HOME LANG LC_ALL http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY)
 
@@ -327,10 +330,24 @@ NODE_MIN=24.22.1
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-# Run a command as the genie user, from a given cwd.
+# Run a command as the genie user, from a given cwd. sudo logs its whole command line (auth.log, the journal): no
+# secret in it, ever. A secret goes on stdin (migrate_db, set_db_role).
 as_genie() {
   local dir="$1"; shift
   sudo -u "$GENIE_USER" -H bash -lc "cd '$dir' && $*"
+}
+# A string as an SQL literal, E'...' with its backslashes and quotes doubled: one meaning whatever
+# standard_conforming_strings says. (printf and $(...) are bash's own: nothing reaches a command line.)
+sql_literal() { local v="${1//\\/\\\\}"; v="${v//\'/\'\'}"; printf "E'%s'" "$v"; }
+# The database's role, with its password: the SQL to psql on stdin, not on sudo's command line.
+set_db_role() {           # set_db_role alter|create
+  local verb="CREATE ROLE $DB_USER LOGIN"
+  if [[ "$1" == alter ]]; then verb="ALTER ROLE $DB_USER WITH LOGIN"; fi
+  printf '%s PASSWORD %s;\n' "$verb" "$(sql_literal "$DB_PASSWORD")" | sudo -u postgres psql -X -v ON_ERROR_STOP=1 >/dev/null
+}
+# drizzle-kit doesn't load .env.local, so DATABASE_URL is given: on stdin, read in genie's shell (it holds the password).
+migrate_db() {            # migrate_db <database URL>
+  printf '%s\n' "$1" | as_genie "$INSTALL_DIR/admin" 'IFS= read -r DATABASE_URL && export DATABASE_URL && npm run db:migrate'
 }
 
 need_root() {
@@ -537,6 +554,57 @@ wait_for_host() {   # until the host is confirmed on the setup page: SETUP_WAIT_
     sleep 1
   done
   [[ -s "$HOST_FILE" ]] || die "Setup UI did not capture a public host (nobody confirmed it within $SETUP_WAIT_SEC s): run the installer again to ask again."
+}
+
+# --- nginx: the proxy it believes ----------------------------------------------------------------------------
+# The admin's site takes a visitor's address from X-Forwarded-For only on a connection from these (set_real_ip_from):
+# whoever they are can choose the address the admin sees, which its logins log and throttle, the connector's
+# MCP_ALLOWED_FROM and the outside agents' allowed addresses go by. TRUSTED_PROXIES when given, else the list the
+# site has (a re-run keeps what its owner set; "none" as the site says it), else the cloud's ingress, the one peer
+# public traffic arrives from (10.107.3.66: the only address in the sign-in records of the server this was written
+# on, from August until nginx began to resolve visitors' addresses in December 2026). Not its /24: the SSH bastion
+# (10.107.3.85) is in it, and a bastion forwards connections. The 10.0.0.0/8 the site had until 2026-12-24 isn't
+# kept: any host on the cloud's private network could reach :3000 and claim any address.
+# Too narrow fails the other way, loudly but not open: were the ingress to move, every visitor would look like it
+# (the connector's allowlist would refuse Anthropic, the agents' keys with addresses would be refused, one login
+# throttle for everyone) until TRUSTED_PROXIES names the new one. On another cloud the default names no peer of its
+# own: nginx keeps each connection's address, right when nothing is in front, and when a proxy is, every visitor
+# looks like it until TRUSTED_PROXIES names it.
+TRUSTED_PROXIES_DEFAULT="10.107.3.66"
+site_trusted_proxies() {  # the list in the admin's site ("none" when it says so); fails without one, or with 10/8
+  local site="$NGINX_DIR/sites-available/ft-admin" list
+  [[ -f "$site" ]] || return 1
+  if grep -q '^[[:space:]]*# TRUSTED_PROXIES=none' "$site"; then echo none; return 0; fi
+  list="$(sed -nE 's/^[[:space:]]*set_real_ip_from[[:space:]]+([^;[:space:]]+)[[:space:]]*;.*/\1/p' "$site" | tr '\n' ' ')"
+  list="${list% }"
+  [[ -n "$list" && "$list" != "10.0.0.0/8" ]] || return 1
+  printf '%s\n' "$list"
+}
+valid_proxy() {           # an IPv4 or IPv6 address, or a range of them (a/len)
+  local ip="${1%%/*}" len="" o
+  if [[ "$1" == */* ]]; then len="${1#*/}"; [[ "$len" =~ ^[0-9]{1,3}$ ]] || return 1; fi
+  if [[ "$ip" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+    for o in "${BASH_REMATCH[@]:1}"; do (( 10#$o <= 255 )) || return 1; done
+    [[ -z "$len" ]] || (( 10#$len <= 32 ))
+  else
+    [[ "$ip" == *:* && "$ip" =~ ^[0-9A-Fa-f:.]+$ ]] || return 1
+    [[ -z "$len" ]] || (( 10#$len <= 128 ))
+  fi
+}
+trusted_proxies() {       # the list to write, spaces between, or "none"; fails naming the entry that isn't an address
+  local given="${TRUSTED_PROXIES:-}" e
+  local -a list
+  if [[ -z "${given//[[:space:],]/}" ]]; then given="$(site_trusted_proxies)" || given="$TRUSTED_PROXIES_DEFAULT"; fi
+  read -ra list <<< "${given//,/ }"
+  if [[ "${list[*]}" == none ]]; then echo none; return 0; fi
+  for e in "${list[@]}"; do valid_proxy "$e" || { printf '%s\n' "$e"; return 1; }; done
+  printf '%s\n' "${list[*]}"
+}
+real_ip_lines() {         # real_ip_lines <trusted_proxies' list>: the site's lines for it
+  local e
+  if [[ "$1" == none ]]; then echo "    # TRUSTED_PROXIES=none: nothing in front, nginx keeps each connection's own address."; return 0; fi
+  for e in $1; do printf '    set_real_ip_from  %s;\n' "$e"; done
+  printf '    real_ip_header    X-Forwarded-For;\n    real_ip_recursive on;\n'
 }
 
 # --- nginx: the setup page's site, the admin's --------------------------------------------------------------
@@ -881,6 +949,9 @@ if [[ -r /etc/os-release ]]; then
 fi
 export DEBIAN_FRONTEND=noninteractive
 ok "root, os=${ID:-?} ${VERSION_ID:-?}"
+# Who nginx will believe X-Forwarded-For from (section 12): checked now, before anything is installed.
+TRUSTED_PROXIES_LIST="$(trusted_proxies)" \
+  || die "The proxies nginx is to believe (TRUSTED_PROXIES, else the admin's site's set_real_ip_from): '$TRUSTED_PROXIES_LIST' is not an address or a range (e.g. 10.107.3.66 or 10.107.3.0/24, or none)."
 
 # ---------------------------------------------------------------------------
 # 1. Base packages
@@ -1059,10 +1130,10 @@ systemctl enable --now postgresql >/dev/null 2>&1 || service postgresql start ||
 
 role_exists="$(sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='$DB_USER';" 2>/dev/null || true)"
 if [[ "$role_exists" == "1" ]]; then
-  sudo -u postgres psql -c "ALTER ROLE $DB_USER WITH LOGIN PASSWORD '$DB_PASSWORD';" >/dev/null
+  set_db_role alter
   ok "role '$DB_USER' password set"
 else
-  sudo -u postgres psql -c "CREATE ROLE $DB_USER LOGIN PASSWORD '$DB_PASSWORD';" >/dev/null
+  set_db_role create
   ok "role '$DB_USER' created"
 fi
 
@@ -1138,11 +1209,11 @@ fi
 if [[ "$RUN_MIGRATIONS" == "1" ]]; then
   log "Running database migrations (drizzle)"
   begin_stage migrate
-  # drizzle-kit does not auto-load .env.local, so pass DATABASE_URL explicitly.
+  # drizzle-kit does not auto-load .env.local, so pass DATABASE_URL explicitly (on stdin: migrate_db).
   # Prefer the value already in .env.local (source of truth across re-runs).
   MIGRATE_URL="$(grep -E '^DATABASE_URL=' "$ENV_FILE" | head -1 | cut -d= -f2-)"
   MIGRATE_URL="${MIGRATE_URL:-postgresql://$DB_USER:$DB_PASSWORD@localhost:5432/$DB_NAME}"
-  if as_genie "$INSTALL_DIR/admin" "DATABASE_URL='$MIGRATE_URL' npm run db:migrate" >/dev/null; then
+  if migrate_db "$MIGRATE_URL" >/dev/null; then
     ok "migrations applied"; end_stage migrate
   else
     warn "db:migrate failed; run it manually later."; stage migrate failed
@@ -1363,15 +1434,15 @@ server {
     absolute_redirect off;   # relative redirects -> resolve to public https origin
     client_max_body_size 100m;   # allow large uploads (project source zips, the Files page's and the chat's parts)
 
-    # Behind the cloud's ingress (a 10.x address), the visitor's address arrives in X-Forwarded-For: taken from
-    # there when the connection is the private network's, so the app (its logins log, the portal's audit and
-    # limits) sees the visitor and not the ingress.
-    set_real_ip_from  10.0.0.0/8;
-    real_ip_header    X-Forwarded-For;
-    real_ip_recursive on;
+    # Behind the cloud's ingress, the visitor's address arrives in X-Forwarded-For: taken from there only when the
+    # connection is the ingress's (deploy/install.sh's TRUSTED_PROXIES; a re-run keeps this list), so the app (its
+    # logins log and throttle, the connector's and the outside agents' allowed addresses) sees the visitor and not
+    # the ingress, and no other host on the private network can choose the address it sees.
+$(real_ip_lines "$TRUSTED_PROXIES_LIST")
 
     proxy_http_version 1.1;
     proxy_set_header Host              \$host;
+    proxy_set_header X-Forwarded-Host  \$host;   # never a client's own (Next's Server Actions check reads it)
     proxy_set_header X-Real-IP         \$remote_addr;
     proxy_set_header X-Forwarded-For   \$proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto https;
@@ -1399,6 +1470,8 @@ $VSCODE_LOCATIONS
     include $INSTALL_DIR/admin/nginx/projects.conf;
 }
 EOF
+
+ok "nginx believes X-Forwarded-For from: $TRUSTED_PROXIES_LIST (TRUSTED_PROXIES)"
 
 # The include target must exist for `nginx -t` to pass.
 mkdir -p "$INSTALL_DIR/admin/nginx"

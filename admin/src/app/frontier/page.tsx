@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { FrontierPage } from "@/components/frontier/frontier-page";
 import { frontierPage, frontierViewer } from "@/lib/peers";
 import { clientAddressOf } from "@/lib/peers/core";
+import { requestHost } from "@/lib/request-host.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +13,7 @@ function publicBase(h: Headers): string {
   const base = process.env.APP_BASE_PATH ?? "/admin";
   if (host) return `https://${host}${base}/api/peer`;
   const proto = h.get("x-forwarded-proto")?.split(",")[0]?.trim() || "http";
-  const own = h.get("x-forwarded-host")?.split(",")[0]?.trim() || h.get("host") || "localhost";
+  const own = requestHost(h.get("host")) || "localhost";
   return `${proto}://${own}${base}/api/peer`;
 }
 

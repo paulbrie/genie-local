@@ -33,6 +33,7 @@ import { handleBrowserConnection } from "./server/browser-bridge.mjs";
 import { startOllamaGateway } from "./server/ollama-gateway.mjs";
 import { clientIpOf } from "./src/lib/activity-core.mjs";
 import { publicHostOf } from "./src/lib/clean-env.mjs";
+import { publicHostsOf, sameOriginHost } from "./src/lib/request-host.mjs";
 
 // Browser terminals of a previous run of this server are still attached to
 // their tmux sessions (see reapOrphanedAttaches): detach them.
@@ -66,22 +67,11 @@ const hostname = process.env.HOST || "127.0.0.1";
 const app = next({ dev, hostname, port });
 
 // The pty WebSocket is a full shell, so besides the cookie we require the
-// handshake's Origin to be one of this app's public hosts (or the Host itself).
-const PUBLIC_HOSTS = (process.env.APP_PUBLIC_HOSTS ?? "")
-  .split(",")
-  .map((h) => h.trim().toLowerCase())
-  .filter(Boolean);
+// handshake's Origin to be one of this app's public hosts (or the Host itself),
+// host and port exactly (src/lib/request-host.mjs: X-Forwarded-Host isn't read).
+const PUBLIC_HOSTS = publicHostsOf();
 function originAllowed(req) {
-  const origin = req.headers.origin;
-  if (!origin) return false;
-  let host;
-  try {
-    host = new URL(origin).host.toLowerCase();
-  } catch {
-    return false;
-  }
-  const reqHost = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "").toLowerCase();
-  return host === reqHost || PUBLIC_HOSTS.includes(host) || PUBLIC_HOSTS.includes(host.replace(/:\d+$/, ""));
+  return sameOriginHost(req.headers.origin, req.headers.host, PUBLIC_HOSTS);
 }
 
 // getUpgradeHandler() touches the prepared server, so prepare() must run first.

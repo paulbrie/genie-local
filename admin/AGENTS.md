@@ -63,6 +63,16 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `/admin-dev`→:3003 (longest-prefix, so they never collide). It also proxies each
   project at `/projects/<name>/` → a per-port app (generated in `nginx/projects.conf`): public, the prefix kept,
   except an app run by a command (below), which is behind the admin's login with the prefix stripped.
+- **What the admin believes of a request's headers** (2026-12-24): the address is X-Real-IP (nginx's `$remote_addr`),
+  which nginx takes from X-Forwarded-For only on a connection from `set_real_ip_from`'s addresses: the cloud's
+  ingress, 10.107.3.66 (`TRUSTED_PROXIES` in `deploy/install.sh`; not 10.0.0.0/8 any more, from which any host on
+  the private network could choose its address). The host is the Host header (`src/lib/request-host.mjs`, used by the
+  origin check, server.mjs's socket Origin check, Sign in with Genie's return address, the extension download, the
+  connector's metadata, the invite links): X-Forwarded-Host is never read, though nginx sets it to the same `$host`
+  so that a client's own doesn't reach Next (its Server Actions check reads it). An Origin passes when its host and
+  port are exactly the request's Host or one of APP_PUBLIC_HOSTS; another port on the public host is another site.
+  If the ingress ever moves, every visitor looks like it (the connector refuses Anthropic, one login throttle for
+  all): set `set_real_ip_from` to the new address.
 - **WebSocket handshakes** to the projects always get an answer within seconds. Chrome opens WebSockets to one
   IP:port one at a time while a handshake is pending, and all of the owner's servers share one public address (the
   edge, then this box's nginx on :3000): one handshake left unanswered, in any tab, on any of them, held every admin
@@ -961,11 +971,12 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   logs `[peers] key=<name> refused: from <address>, …` (checked before the pause, so a stranger isn't told of it). The
   address is `clientAddressOf`: X-Real-IP only, never X-Forwarded-For. The admin listens on the loopback, so every
   request comes through nginx, which replaces X-Real-IP with its `$remote_addr`, and ft-admin's `set_real_ip_from
-  10.0.0.0/8; real_ip_header X-Forwarded-For; real_ip_recursive on` makes that the right-most X-Forwarded-For element
-  outside 10/8: the address the platform's edge appended. Checked 2026-12-18: through the edge, a request sent with
-  `X-Forwarded-For: 203.0.113.9, 10.1.2.3` and `X-Real-IP: 203.0.113.10` was logged under its real address. Left open:
-  anything inside 10.0.0.0/8 reaching nginx's :3000 directly can claim any address (narrowing set_real_ip_from to the
-  edge's own addresses would close it). GET /api/peer shows the key its `allowedFrom` and `seenFrom`.
+  10.107.3.66; real_ip_header X-Forwarded-For; real_ip_recursive on` makes that the right-most X-Forwarded-For element
+  that isn't the edge's: the address the platform's edge appended. Checked 2026-12-18: through the edge, a request
+  sent with `X-Forwarded-For: 203.0.113.9, 10.1.2.3` and `X-Real-IP: 203.0.113.10` was logged under its real address.
+  Until 2026-12-24 the site trusted all of 10.0.0.0/8, so anything inside it reaching nginx's :3000 directly could
+  claim any address; a site written before then keeps that until its set_real_ip_from is narrowed (above, "What the
+  admin believes"). GET /api/peer shows the key its `allowedFrom` and `seenFrom`.
 - The API, a key in `X-Api-Key` or `Authorization: Bearer` and never a cookie: `proxy-rules.ts` lets exactly
   `/api/peer` and what's under it past the session and the origin check (`isPeerApi`), and every handler authenticates
   first. `GET /api/peer` (who, the scope in words, what it may ask and will never be told, limits, endpoints; never the

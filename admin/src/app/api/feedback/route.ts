@@ -6,6 +6,7 @@ import { z } from "zod";
 import { FEEDBACK_BODY_MAX, FEEDBACK_KINDS, FEEDBACK_TITLE_MAX, feedbackIssue, feedbackNotice, refOf } from "@/lib/feedback-core";
 import { callGenieTool, GenieError, hasGenieService } from "@/lib/genie-mcp";
 import { readGenieIdentity } from "@/lib/genie-sso-core";
+import { requestHost } from "@/lib/request-host.mjs";
 import { readSessionToken, SESSION_COOKIE, sessionEmail } from "@/lib/session";
 import { describeUserAgent } from "@/lib/user-agent";
 
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
   const ctx = {
     who: sessionEmail(session.sub),
     page: page ?? null,
-    server: identity?.publicOrigin ?? req.headers.get("x-forwarded-host") ?? req.headers.get("host"),
+    server: identity?.publicOrigin ?? (requestHost(req.headers.get("host")) || null),
     build: process.env.ADMIN_BUILT_COMMIT?.slice(0, 7) || null,
     browser: describeUserAgent(req.headers.get("user-agent")) || null,
     screen: screen ?? null,

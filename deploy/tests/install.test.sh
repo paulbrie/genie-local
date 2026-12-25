@@ -67,7 +67,7 @@ new_sandbox() {     # fresh folders and a free port, exported for the harness an
   SETUP_PORT="$(free_port)"
   export GENIE_USER; GENIE_USER="$(id -un)"
   export INSTALL_DETACH_VIA=setsid SETUP_LINGER_SEC=3600 SETUP_CHECK_MS=200 PUBLIC_HOST="" HOLD=30
-  unset ADMIN_USER ADMIN_PASSWORD START_DEV INSTALL_SYSTEMD_USER INSTALL_UNIT TEE
+  unset ADMIN_USER ADMIN_PASSWORD START_DEV INSTALL_SYSTEMD_USER INSTALL_UNIT TEE TRUSTED_PROXIES
   mkdir -p "$NGINX_DIR/sites-available" "$NGINX_DIR/sites-enabled" "$NGINX_DIR/conf.d" "$INSTALL_DIR/admin"
   echo '# the admin site (section 12)' > "$NGINX_DIR/sites-available/ft-admin"
   unset FAKE_EXECSTART FAKE_NGINX_T FAKE_NGINX_BAD_ADMIN SELFCHECK_ADMIN_URL SELFCHECK_SITE_URL
@@ -482,6 +482,47 @@ out="$( source "$INSTALL_SH"; INSTALL_FOREGROUND=1; should_detach && echo yes ||
 check "INSTALL_FOREGROUND=1: never" [ "$out" == no ]
 out="$( source "$INSTALL_SH"; should_detach && echo yes || echo no )"
 check "not root: never (it would need the system's systemd)" [ "$out" == no ]
+
+section "h. nginx: the proxies it believes X-Forwarded-For from (TRUSTED_PROXIES)"
+new_sandbox
+SITE="$NGINX_DIR/sites-available/ft-admin"
+tp() { ( source "$INSTALL_SH"; trusted_proxies ); }
+check "no setting, a site without the lines: the cloud's ingress" eq "$(tp)" 10.107.3.66
+printf '    set_real_ip_from  10.0.0.0/8;\n    real_ip_header    X-Forwarded-For;\n' > "$SITE"
+check "the site's old 10.0.0.0/8: not kept" eq "$(tp)" 10.107.3.66
+printf '    set_real_ip_from  10.107.3.66;\n    set_real_ip_from 10.107.3.0/28 ;\n' > "$SITE"
+check "a re-run keeps the site's own list" eq "$(tp)" "10.107.3.66 10.107.3.0/28"
+check "given: it wins, commas or spaces" eq "$(TRUSTED_PROXIES='10.1.2.3, 2001:db8::/32' tp)" "10.1.2.3 2001:db8::/32"
+check "none: no real_ip lines, and a re-run keeps it" bash -c '
+  lines="$(source "$1"; real_ip_lines none)"; ! grep -q real_ip <<< "$lines" || exit 1
+  printf "%s\n" "$lines" > "$2"; [[ "$(source "$1"; trusted_proxies)" == none ]]' _ "$INSTALL_SH" "$SITE"
+for bad in '10.1.2.3; include /etc/passwd' 300.1.1.1 10.0.0.0/33 '*' proxy.example none,10.1.2.3; do
+  out="$(TRUSTED_PROXIES="$bad" tp)"; rc=$?
+  check "refused, and named: $bad" bash -c '(( $1 != 0 )) && [[ -n "$2" && "$3" == *"$2"* ]]' _ "$rc" "$out" "$bad"
+done
+check "the site's lines: one set_real_ip_from each, then the header" eq "$(source "$INSTALL_SH"; real_ip_lines "10.1.2.3 10.1.2.4")" \
+  "$(printf '    set_real_ip_from  10.1.2.3;\n    set_real_ip_from  10.1.2.4;\n    real_ip_header    X-Forwarded-For;\n    real_ip_recursive on;')"
+
+section "i. no secret on sudo's command line (it logs every one): the database password goes on stdin"
+new_sandbox
+mkdir -p "$T/bin"
+printf '#!/usr/bin/env bash\nprintf "npm %%s with DATABASE_URL=%%s\\n" "$*" "$DATABASE_URL" >> "%s"\n' "$T/got" > "$T/bin/npm"
+chmod +x "$T/bin/npm"
+(
+  source "$INSTALL_SH"
+  # sudo as a stand-in: its argv to a file, its stdin to another; the genie shell's command is run, as this user
+  sudo() {
+    printf '%s\n' "$*" >> "$T/argv"
+    if [[ "$1 $2" == "-u postgres" ]]; then cat >> "$T/got"; else PATH="$T/bin:$PATH" bash -c "${*: -1}"; fi
+  }
+  DB_USER=admin_app DB_PASSWORD="FAKEPW123'\\x"
+  set_db_role alter; set_db_role create
+  migrate_db "postgresql://admin_app:FAKEPW123@localhost:5432/admin_dashboard" > /dev/null
+)
+check "sudo's argv: no password (psql, then genie's shell)" bash -c '[[ -s "$1" ]] && ! grep -q FAKEPW "$1"' _ "$T/argv"
+check "psql got it on stdin, quoted for SQL" file_has "^ALTER ROLE admin_app WITH LOGIN PASSWORD E'FAKEPW123''\\\\\\\\x';$" "$T/got"
+check "  and the CREATE the same way" file_has "^CREATE ROLE admin_app LOGIN PASSWORD E'FAKEPW123''" "$T/got"
+check "the migration got DATABASE_URL in genie's shell" file_has "^npm run db:migrate with DATABASE_URL=postgresql://admin_app:FAKEPW123@localhost:5432/admin_dashboard$" "$T/got"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))
