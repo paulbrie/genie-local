@@ -930,7 +930,8 @@ public_host_step() {
   fi
 }
 
-# deploy/tests source this file for its functions: nothing below runs then.
+# deploy/tests and deploy/nginx-real-ip.sh source this file for its functions: nothing below runs then (nor above:
+# only settings and functions).
 if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 
 # ---------------------------------------------------------------------------

@@ -16,6 +16,7 @@ Next.js dashboard (systemd: PROD at `/admin` on :3002 and an on-demand DEV at
 | `tests/` | `install.sh`'s run control and `setup-server.mjs` in a sandbox, no root (see "Tests"). |
 | `code-server.sh` | VS Code in the browser at `/vscode/`, behind the admin login. Run by `install.sh`; on its own on a box installed without it (idempotent). |
 | `box-guard.sh` | The admin keeps running when the box runs out of memory (see below). Run by `install.sh`; on its own too. |
+| `nginx-real-ip.sh` | On a box installed before 2026-12-25: the admin's nginx site believes X-Forwarded-For only from the proxy in front, and sets X-Forwarded-Host (see below). Run by the Genie manager's upgrade; on its own too. |
 | `vendor/vps-stats/` | The private `@genie/vps-stats` package (not on npm), installed globally by the script. |
 
 ## Install on a real server
@@ -178,6 +179,31 @@ the nginx locations, which is how `install.sh` takes them for the site it writes
 The Genie manager's genie-local recipe installs with it and runs the script on
 every upgrade in place.
 
+## nginx on a box installed before 2026-12-25
+
+`install.sh` writes the admin's site with `set_real_ip_from` naming only the proxy in front (`TRUSTED_PROXIES`)
+and with `proxy_set_header X-Forwarded-Host $host;`. A box installed before then keeps
+`set_real_ip_from 10.0.0.0/8;` (any host on the private network can choose the address the admin sees) and passes
+a client's own X-Forwarded-Host on, and the Genie manager's upgrade never runs `install.sh`. It runs
+`deploy/nginx-real-ip.sh` instead, which is idempotent and can also be run by hand:
+
+```bash
+sudo /opt/project/deploy/nginx-real-ip.sh
+sudo TRUSTED_PROXIES=10.107.3.66 /opt/project/deploy/nginx-real-ip.sh   # name the proxy yourself
+```
+
+A given `TRUSTED_PROXIES` wins, as in `install.sh`: it replaces 10.0.0.0/8 or the site's own list, so the same
+command puts right a wrong narrowing. A site that says `# TRUSTED_PROXIES=none`, or has no `set_real_ip_from`, is
+left as it is, given or not. With none given, a site that names a list of its own is left as it is too, and one
+with 10.0.0.0/8 makes it watch the established connections to :3000 for about 20 s (`ss`), leaving out loopback
+and the box's own addresses. When they all come from one address inside 10.0.0.0/8, it believes that one only. When it sees nobody, more than one address, or one outside 10.0.0.0/8, it leaves the site
+as it is and prints a WARNING with what it saw and the command above. It never guesses: believing the wrong
+address makes every visitor look like that one. It also adds X-Forwarded-Host after the server-level Host line
+when it is missing, and removes a second one at that level. Only when the site changed does it copy it to
+`ft-admin.bak-<time>`, run `nginx -t` and reload nginx. A site `nginx -t` refuses is put back as it was, without a
+reload, and the script ends with 1. It takes its checks and the lines it writes from `install.sh` (sourced), so
+the two agree.
+
 ## Box guard
 
 `install.sh` ends its units step with `deploy/box-guard.sh` (idempotent; on a box
@@ -273,8 +299,12 @@ If the release doesn't start, back to the checkout's own server and build:
 
 ```bash
 bash deploy/tests/install.test.sh          # ~1 min, no root
+bash deploy/tests/nginx-real-ip.test.sh    # a few seconds, no root
 node --test deploy/tests/setup-server.test.mjs
 ```
+
+`nginx-real-ip.test.sh` runs `nginx-real-ip.sh` against copies of a real admin site (`tests/fixtures/ft-admin`,
+and that site as it was before its fix), with nginx, systemctl, ss and ip stubbed.
 
 `install.test.sh` sources `install.sh` for its functions (it returns before its first step when sourced) and runs
 them as its main flow does, in a temp folder (`SETUP_DIR`, `NGINX_DIR`, the state folder, the log), with nginx and

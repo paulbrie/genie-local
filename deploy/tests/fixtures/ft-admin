@@ -1,0 +1,71 @@
+# Public entrypoint (port 3000 is the exposed port). server_name is `_` so this
+# serves whatever public host the box is reached at — nothing is hardcoded; the
+# app's own origin allowlist (APP_PUBLIC_HOSTS) is what pins the domain.
+server {
+    listen 3000;
+    listen [::]:3000;
+    server_name _;
+    absolute_redirect off;   # relative redirects -> resolve to public https origin
+    client_max_body_size 100m;   # allow large uploads (e.g. project source zips)
+
+    # Behind the cloud's ingress (a 10.x address), the visitor's address arrives in X-Forwarded-For: taken from
+    # there when the connection is the private network's, so the app (its logins log, the portal's audit and
+    # limits) sees the visitor and not the ingress.
+    set_real_ip_from  10.107.3.66;
+    real_ip_header    X-Forwarded-For;
+    real_ip_recursive on;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Host  $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Upgrade           $http_upgrade;
+    proxy_set_header Connection        $connection_upgrade;
+    proxy_read_timeout 300s;
+    proxy_buffering off;            # let HMR/SSE streams through (dev hot-reload)
+
+    # Admin Next.js app (basePath /admin) on :3002, behind HTTP Basic Auth.
+    location /admin {
+        proxy_pass http://127.0.0.1:3002;
+    }
+
+    # Hot-reload dev instance (basePath /admin-dev) on :3003. nginx longest-prefix
+    # matching sends /admin-dev* here and everything else under /admin* to :3002,
+    # so the two never collide. Started on demand from the admin UI (admin-ctl).
+    location /admin-dev {
+        proxy_pass http://127.0.0.1:3003;
+    }
+
+    location = / { return 302 /admin; }
+
+    # code-server (VS Code in the browser) on 127.0.0.1:13337, exposed at
+    # /vscode. Gated by the SAME admin session cookie as /admin: auth_request
+    # calls the admin app's /api/authcheck (200 with a valid admin_session
+    # cookie, 401 otherwise), so there is one login for the whole surface.
+    # code-server itself runs `auth: none` — the cookie gate plus its
+    # localhost-only bind are the access control. code-server 4.x emits
+    # relative URLs, so stripping the /vscode/ prefix (trailing slash on
+    # proxy_pass) serves it correctly under a subpath.
+    location = /vscode { return 301 /vscode/; }
+    location /vscode/ {
+        auth_request /vscode-authcheck;
+        error_page 401 = @vscode_login;
+        proxy_pass http://127.0.0.1:13337/;
+    }
+    location = /vscode-authcheck {
+        internal;
+        proxy_pass http://127.0.0.1:3002/admin/api/authcheck;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+    }
+    # Unauthenticated (expired/absent cookie) → send them through the admin login.
+    location @vscode_login {
+        return 302 /admin/login;
+    }
+
+    # Per-app live routes, GENERATED from the admin DB (apps.port).
+    # Regenerated + reloaded whenever a port is edited in the admin UI.
+    include /opt/project/admin/nginx/projects.conf;
+}
