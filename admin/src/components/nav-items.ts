@@ -39,6 +39,8 @@ export type NavItem = {
   label: string;
   icon: typeof House;
   exact?: boolean;
+  /** a small pill after the name: an early feature that is still changing */
+  tag?: "ALPHA";
   /** A collapsible group: the item itself links to its own page, these under it. */
   children?: NavItem[];
 };
@@ -47,7 +49,7 @@ export const NAV: NavItem[] = [
   // the wallpaper with its widgets (components/desktop)
   { href: "/", label: "Home", icon: House, exact: true },
   // the decisions the Chief of Staff asks the owner for (components/chief); its badge counts those waiting
-  { href: "/chief", label: "Chief of Staff", icon: Crown },
+  { href: "/chief", label: "Chief of Staff", icon: Crown, tag: "ALPHA" },
   // Its sub-items are the projects themselves (ProjectsGroup), loaded live.
   { href: "/projects", label: "Projects", icon: FolderKanban, exact: true },
   { href: "/terminals", label: "Terminals", icon: SquareTerminal },

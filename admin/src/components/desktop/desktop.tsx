@@ -1168,7 +1168,7 @@ export function DeskNavLink({
       href={href}
       aria-current={active ? "page" : undefined}
       aria-label={rail ? label : undefined}
-      title={rail ? `${label}${badge ? ` (${badge})` : ""}` : undefined}
+      title={rail ? `${label}${item.tag ? ` (${item.tag.toLowerCase()})` : ""}${badge ? ` (${badge})` : ""}` : undefined}
       onClick={onClick}
       onNavigate={(e) => {
         // (Home: as it is while a page floats over it, live)
@@ -1183,6 +1183,9 @@ export function DeskNavLink({
       <SideIcon icon={item.icon} size={size} />
       {rail && badge != null && <RailBadge count={badge} />}
       {!rail && <span className="truncate">{label}</span>}
+      {!rail && item.tag && (
+        <span className="shrink-0 rounded border px-1 text-[9px] leading-[14px] font-medium tracking-wide text-muted-foreground uppercase">{item.tag}</span>
+      )}
       {!rail && children}
     </Link>
   );

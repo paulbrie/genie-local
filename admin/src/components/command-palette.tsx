@@ -134,6 +134,7 @@ function Palette() {
       id: `page:${n.href}`,
       kind: "page",
       label: n.label,
+      detail: n.tag,
       // (Home: the wallpaper with its widgets)
       keywords: n.href === "/" ? "home desktop widgets" : n.href.slice(1).replace(/\//g, " "),
       icon: n.icon,
