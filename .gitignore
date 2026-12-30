@@ -21,6 +21,8 @@ out/
 # Runtime logs / pids / caches
 .run-logs/
 .stats-history/
+# the Logs page's record of the trims run on this server (admin/src/lib/logs-trim.ts)
+.logs-trim/
 # files attached to tickets and comments in the admin (screenshots, pasted data)
 .task-attachments/
 # images people put on the admin's boards

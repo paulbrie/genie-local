@@ -1,4 +1,4 @@
-import { LogsViewer } from "@/components/logs/logs-viewer";
+import { LogsTabs } from "@/components/logs/logs-tabs";
 import { LOGS_ROOT } from "@/lib/logs";
 
 export const dynamic = "force-dynamic";
@@ -9,12 +9,11 @@ export default function LogsPage() {
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Logs</h1>
         <p className="text-sm text-muted-foreground">
-          Inspect log files under{" "}
-          <code className="font-mono">{LOGS_ROOT}</code>. Auto-tails the selected
-          file.
+          The admin&apos;s and the project apps&apos; logs, and the server&apos;s own: the journal and <code className="font-mono">/var/log</code>, with what
+          they take and a safe way to trim them.
         </p>
       </header>
-      <LogsViewer />
+      <LogsTabs logsRoot={LOGS_ROOT} />
     </main>
   );
 }

@@ -2216,6 +2216,50 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   the lines, the fallback, the tooltip, a change of material followed in 23 s, nothing sent of a thread of a project
   not allowed or of none.
 
+## Server logs (the Logs page's second tab; #971)
+
+- **What it shows** (`/logs?view=server`; `src/components/logs/server-logs.tsx` and its parts, the App logs tab as it
+  was): the disk, the journal (its size by owner, the system's and each user's, read from its files' sizes, with what
+  is past the floor and journald's own limit as journald last said it, `journalctl -u systemd-journald`), the files
+  in `/var/log` and the project apps' run logs (`RUN_LOG_ROOT`, default `/tmp/projects`, read in App logs, which lists
+  them already). Sub-tabs: Journal (by unit, the system's or genie's, by time, priority and a literal text, newest
+  first, 200 at a time, Older through journalctl's cursor; "Who writes the most" counts lines and message bytes per unit
+  over the last 24 h, a few seconds, cached 10 min: the journal's files aren't per unit, so a unit's size on disk can't
+  be had cheaply), Files in /var/log (each live log with its rotations, `.N`, `.N.gz|xz|bz2|zst`, `-YYYYMMDD`; read
+  as text from the end, pages back and forth by whole lines, gz and xz streamed through so only the page is kept, a
+  binary file's size only, wtmp through `last -F -w -i -x`; never a link, nothing outside the root) and Trims (the
+  record). Reading needs nothing but genie's `adm` group; a folder or file it can't open is said, not hidden.
+- **Admin sessions only**: every route (`/api/logs/server`, `…/file`, `…/journal`, `…/journal/units`, `…/trim`) starts
+  with `signedInAdmin(req)` (`src/lib/server-logs-auth.ts`: a valid `admin_session` whose subject is still allowed,
+  as `requireAdmin`), so the gate cookie, a portal token, an API key or a bearer token get 401 even where the proxy
+  would have let them through. auth.log holds addresses and user names.
+- **Trimming goes through one root helper, `ops/ft-logs-trim`** (installed `/usr/local/bin/ft-logs-trim`, root 0755,
+  named in `ops/admin-supervisor.sudoers` as `LOGS_TRIM`; never general sudo): `info`, `[--dry-run] journal-vacuum
+  [--keep-days N] [--max-size SIZE]`, `[--dry-run] delete-rotated PATH...`, `[--dry-run] truncate PATH`. Its header is
+  the contract (output lines `remove|truncate|keep|total|record|error`, exit 2 refused with nothing done). The floor:
+  `FLOOR_DAYS=30` in the script and `LOGS_FLOOR_DAYS` in `server-logs-core.ts`, a test keeping them equal (and the
+  allow-lists, the subfolders, the rotated-name pattern); neither the journal's last 30 days nor any rotated log
+  written in them (auth.log's too) is removed. The journal is trimmed by removing archived files itself, by their
+  mtime (their last entry), oldest first, not by `journalctl --vacuum-time`, which judges a file by its first entry
+  and has no dry run. Only syslog, kern.log, mail.log, nginx/access.log and nginx/error.log may be emptied, in place,
+  over 10 MiB; auth.log, wtmp, btmp, lastlog and faillog never. journald's settings are not changed here.
+- **The flow** (`src/lib/logs-trim.ts`): a dry run first (the helper's own `--dry-run`), its answer listed with what
+  is kept and why, then the run with the dry run's `confirmId` (single use, 10 min, same person, same trim; a run
+  without one is a 409), one trim at a time. Each run is recorded in `/opt/project/.logs-trim/history.jsonl`
+  (`LOGS_TRIM_HISTORY`; 0600: when, who, what, bytes freed, files, the outcome), and by the helper in syslog
+  (`ft-logs-trim`, auth.notice, with `SUDO_USER`); the activity log has the POST as any route.
+- **Helper missing, foreign or old** (`helperStatus`, read without sudo: root-owned, not group/world-writable, its
+  `VERSION` and `FLOOR_DAYS`): the page reads as before and shows trimming unavailable with the one root command,
+  `installCommand()`, from the running build's `ops/` (visudo checks the sudoers file before anything is installed).
+  Taking it back: `sudo rm -f /usr/local/bin/ft-logs-trim` (the sudoers line then names a missing file, harmless).
+- **Tests and the test instance**: `LOGS_TRIM_TEST_ROOT=<a fake /var/log>` makes a dev instance list, read and trim
+  that tree with `bash ops/ft-logs-trim` as genie, without sudo (ignored when `NODE_ENV=production`); the helper honours
+  it only when not root (as root it refuses to run), and sudo's `env_reset` drops it anyway (the sudoers line has no
+  SETENV). Without it, not as root, the helper refuses too. `JOURNALCTL_BIN` and `LAST_BIN` stand in for the
+  commands in tests. `server-logs-core.test.ts` (rules), `server-logs.test.ts` (listing, paging, links),
+  `logs-trim.test.ts` (confirmation, state, record), `logs-trim-helper.test.ts` (the script on fake trees, refusals,
+  fakeroot for the root case) and `src/app/api/logs/server/routes.test.ts` (every route admin-only, the whole flow).
+
 ## Work servers (a project's Servers tab)
 
 - **What's on a project's work servers, and for whom** (armata's training servers t1 to t8). The tab shows only on a

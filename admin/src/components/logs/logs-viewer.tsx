@@ -143,7 +143,7 @@ export function LogsViewer() {
     : files;
 
   return (
-    <div className="flex h-[calc(100vh-11rem)] gap-4">
+    <div className="flex h-[calc(100vh-15rem)] gap-4">
       {/* File list */}
       <aside className="flex w-72 shrink-0 flex-col gap-2">
         <Input

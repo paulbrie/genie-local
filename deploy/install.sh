@@ -1259,10 +1259,16 @@ if [[ -f "$INSTALL_DIR/admin/ops/admin-ctl" ]]; then
   # after it writes admin/nginx/projects.conf (an app's port, a project's route). The sudoers file names it with
   # admin-ctl; a box without it keeps the old include and the admin says "ft-nginx-reload: command not found".
   install -o root -g root -m 0755 "$INSTALL_DIR/admin/ops/ft-nginx-reload" /usr/local/bin/ft-nginx-reload
+  # ft-logs-trim: the Logs page's one way to free the space the server's logs take (old archived journal files,
+  # rotated logs past the 30-day floor, a listed live log emptied in place), each argument checked, a dry run first.
+  # Named in the same sudoers file; a box without it shows trimming as unavailable, with this line's root command.
+  if [[ -f "$INSTALL_DIR/admin/ops/ft-logs-trim" ]]; then
+    install -o root -g root -m 0755 "$INSTALL_DIR/admin/ops/ft-logs-trim" /usr/local/bin/ft-logs-trim
+  fi
   install -o root -g root -m 0440 \
     "$INSTALL_DIR/admin/ops/admin-supervisor.sudoers" /etc/sudoers.d/admin-supervisor
   if visudo -cf /etc/sudoers.d/admin-supervisor >/dev/null 2>&1; then
-    ok "admin-ctl, ft-nginx-reload + scoped sudoers (genie -> deploy/dev controls, nginx reload)"
+    ok "admin-ctl, ft-nginx-reload, ft-logs-trim + scoped sudoers (genie -> deploy/dev controls, nginx reload, log trims)"
   else
     rm -f /etc/sudoers.d/admin-supervisor
     warn "admin-supervisor sudoers failed validation; removed. UI deploy/dev controls disabled."

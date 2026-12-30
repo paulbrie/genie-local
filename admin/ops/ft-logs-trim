@@ -1,0 +1,329 @@
+#!/usr/bin/env bash
+#
+# ft-logs-trim — confined privileged helper for the admin's Logs page: the one way the admin (as genie) frees the
+# space the server's logs take. Install as /usr/local/bin/ft-logs-trim (root-owned, mode 0755, NOT group/other-
+# writable); the admin runs it as `sudo -n /usr/local/bin/ft-logs-trim …` (admin/src/lib/logs-trim.ts) through its line
+# in admin-supervisor.sudoers. It takes these and nothing else; every argument is checked, and anything else is
+# refused (exit 2) before a file is touched:
+#
+#   ft-logs-trim info
+#   ft-logs-trim [--dry-run] journal-vacuum [--keep-days N] [--max-size SIZE]
+#   ft-logs-trim [--dry-run] delete-rotated PATH...
+#   ft-logs-trim [--dry-run] truncate PATH
+#
+# journal-vacuum  removes ARCHIVED journal files (never the active system.journal / user-N.journal) under
+#                 /var/log/journal/<machine id>/: those last written more than N days ago (N >= the floor), and/or the
+#                 oldest first while the journal is over SIZE (1024-based K, M, G, T). The floor holds by construction:
+#                 a file written in the last FLOOR_DAYS days is never removed, whatever SIZE asks. Not `journalctl
+#                 --vacuum-time`, which judges a file by its FIRST entry (the time in its name) and so can remove
+#                 entries newer than the cutoff, and has no dry run; a file's last write (mtime) is never older than
+#                 its last entry. Removing an archived file is all journald's own vacuuming does; journald's settings
+#                 (SystemMaxUse…) are not touched.
+# delete-rotated  removes rotated logs (name.N, name.N.gz|xz|bz2|zst, name-YYYYMMDD[.gz…]) directly in /var/log or
+#                 one of SUBDIRS, last written more than FLOOR_DAYS days ago. Never a live file (a name without a
+#                 rotation suffix is refused), never a link, never outside /var/log. A path that is gone or too new is
+#                 kept and said so; a path that isn't a rotated log refuses the whole call.
+# truncate        empties a live log in place (never deletes it): only the files in TRUNCATE_ALLOW (written in append
+#                 mode, so the writer goes on at the start), never those in TRUNCATE_NEVER, only a regular file with
+#                 one link and over TRUNCATE_MIN_BYTES, opened without following a link.
+# --dry-run       says the same lines and changes nothing.
+#
+# Output, one tab-separated line each (paths last; they can't hold a tab, a space or a newline):
+#   ft-logs-trim <version> floor-days=<n> mode=<dry-run|run|info> action=<action>     the header
+#   remove   <bytes> <path>            removed (would be, in a dry run); bytes = the space it takes on disk
+#   truncate <bytes> <path>            emptied (would be)
+#   keep     <bytes> <path> <reason>   left alone: floor, active, limit, missing, changed, other, too-small
+#   total    <bytes> <count>           freed (would be) and how many files
+#   record   <text>                    what was written to the system log (auth.notice, tag ft-logs-trim); run only
+#   error    <text>                    refused (exit 2) or failed (exit 1)
+#
+# Tests (admin/src/lib/logs-trim-helper.test.ts) run it as an ordinary user against a fake /var/log tree named by
+# LOGS_TRIM_TEST_ROOT. That variable is refused when the helper runs as root (an error, so nothing happens), and sudo
+# couldn't pass it anyway: sudoers' env_reset drops it and the rule has no SETENV. As an ordinary user the helper has
+# only that user's own rights, and without the variable it refuses to run at all, so it never acts on the real
+# /var/log as anyone but root. The admin checks that FLOOR_DAYS, SUBDIRS and the lists here are its own
+# (server-logs-core.test.ts).
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+umask 077
+
+readonly VERSION=1
+readonly FLOOR_DAYS=30
+readonly TRUNCATE_MIN_BYTES=10485760
+readonly SUBDIRS="apt nginx postgresql unattended-upgrades letsencrypt apache2 mysql redis installer dist-upgrade landscape"
+readonly TRUNCATE_ALLOW="syslog kern.log mail.log nginx/access.log nginx/error.log"
+readonly TRUNCATE_NEVER="auth.log wtmp btmp lastlog faillog"
+readonly MAX_PATHS=500
+
+readonly NAME_RE='^[A-Za-z0-9][A-Za-z0-9._+@-]*$'
+readonly ROTATED_RE='^[A-Za-z0-9][A-Za-z0-9._+@-]*(\.[0-9]{1,3}|-[0-9]{8})(\.(gz|xz|bz2|zst))?$'
+readonly JOURNAL_ACTIVE_RE='^(system|user-[0-9]+)\.journal$'
+readonly JOURNAL_ARCHIVED_RE='^(system|user-[0-9]+)@[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{16}\.journal$'
+readonly JOURNAL_CORRUPT_RE='^(system|user-[0-9]+)@[0-9a-f]{16}-[0-9a-f]{16}\.journal~$'
+
+line() { local IFS=$'\t'; printf '%s\n' "$*"; }
+die() {   # (a caller's text can't start another line of the output)
+  local code="$1" msg; shift; msg="$*"; msg="${msg//[$'\t\n\r']/ }"
+  line error "$msg"; printf 'ft-logs-trim: %s\n' "$msg" >&2; exit "$code"
+}
+usage() {
+  die 2 "usage: ft-logs-trim info | [--dry-run] journal-vacuum [--keep-days N] [--max-size SIZE] | [--dry-run] delete-rotated PATH... | [--dry-run] truncate PATH"
+}
+in_list() { local w; for w in $2; do [[ "$w" == "$1" ]] && return 0; done; return 1; }
+
+# ── where: /var/log, or a test's fake tree (an ordinary user only) ────────────────────────────────────────────────
+ROOT=/var/log
+TEST_MODE=0
+if [[ -n "${LOGS_TRIM_TEST_ROOT:-}" ]]; then
+  [[ $EUID -ne 0 && $UID -ne 0 ]] || die 2 "LOGS_TRIM_TEST_ROOT is for tests run as an ordinary user; refused as root"
+  t="$LOGS_TRIM_TEST_ROOT"
+  [[ "$t" == /* && -d "$t" && ! -L "$t" ]] || die 2 "LOGS_TRIM_TEST_ROOT must be an existing folder, by its absolute path"
+  t="$(cd -P -- "$t" && pwd -P)"
+  real_varlog="$(cd -P -- /var/log 2>/dev/null && pwd -P || echo /var/log)"
+  [[ "$t" != / && "$t" != "$real_varlog" && "$t" != "$real_varlog"/* ]] || die 2 "LOGS_TRIM_TEST_ROOT can't be / or the real /var/log"
+  ROOT="$t"
+  TEST_MODE=1
+elif [[ $EUID -ne 0 ]]; then
+  die 2 "run as root, through sudo: sudo -n /usr/local/bin/ft-logs-trim …"
+fi
+[[ -d "$ROOT" && ! -L "$ROOT" && "$(cd -P -- "$ROOT" && pwd -P)" == "$ROOT" ]] || die 2 "$ROOT isn't a plain folder"
+readonly ROOT TEST_MODE
+
+NOW="$(date +%s)"
+readonly NOW
+readonly FLOOR_CUT=$((NOW - FLOOR_DAYS * 86400))
+
+# ── the arguments ─────────────────────────────────────────────────────────────────────────────────────────────────
+DRY=0
+if [[ "${1:-}" == "--dry-run" ]]; then DRY=1; shift; fi
+ACTION="${1:-}"
+[[ $# -gt 0 ]] && shift
+case "$ACTION" in
+  info) [[ $DRY -eq 0 && $# -eq 0 ]] || usage ;;
+  journal-vacuum|delete-rotated|truncate) ;;
+  *) usage ;;
+esac
+MODE=run
+[[ $DRY -eq 1 ]] && MODE=dry-run
+[[ "$ACTION" == info ]] && MODE=info
+
+# enter_dir <dir relative to ROOT, "" for ROOT>: cd into it, refusing a link anywhere on the way. Every later
+# operation is on ./<name> from inside it, so a folder swapped for a link after this check changes nothing.
+enter_dir() {
+  local rel="$1" abs="$ROOT${1:+/$1}"
+  [[ -z "$rel" || ! -L "$abs" ]] || return 1
+  cd -P -- "$abs" 2>/dev/null || return 1
+  [[ "$(pwd -P)" == "$abs" ]] || return 1
+}
+
+# split_path <absolute path>: sets P_DIR (relative to ROOT, "" for ROOT itself) and P_NAME, or refuses the call.
+split_path() {
+  local p="$1" rel
+  [[ "$p" == "$ROOT"/* ]] || die 2 "outside $ROOT: $p"
+  rel="${p#"$ROOT"/}"
+  [[ "$rel" != /* ]] || die 2 "not written plainly (//): $p"
+  if [[ "$rel" == */*/* ]]; then die 2 "too deep (only $ROOT and its known folders): $p"; fi
+  if [[ "$rel" == */* ]]; then P_DIR="${rel%/*}"; P_NAME="${rel#*/}"; else P_DIR=""; P_NAME="$rel"; fi
+  [[ "$P_NAME" =~ $NAME_RE ]] || die 2 "not a plain file name: $p"
+  if [[ -n "$P_DIR" ]]; then
+    in_list "$P_DIR" "$SUBDIRS" || die 2 "not one of the known folders ($SUBDIRS): $p"
+  fi
+}
+
+# file_facts ./name → "<type> <mtime> <allocated bytes> <size> <links>" (lstat: a link is a link)
+file_facts() {
+  local t m b bs s h
+  read -r m b bs s h t < <(stat -c '%Y %b %B %s %h %F' -- "$1" 2>/dev/null) || return 1
+  case "$t" in "regular file"|"regular empty file") t=file ;; "symbolic link") t=link ;; *) t=other ;; esac
+  printf '%s %s %s %s %s\n' "$t" "$m" "$((b * bs))" "$s" "$h"
+}
+
+record() {   # record <text>: the system log in a real run (auth.notice), the output always
+  local who="${SUDO_USER:-$(id -un 2>/dev/null || echo "?")}"
+  local text="by=$who action=$ACTION $*"
+  if [[ $TEST_MODE -eq 0 ]]; then logger -t ft-logs-trim -p auth.notice -- "$text" 2>/dev/null || true; fi
+  line record "$text"
+}
+
+line ft-logs-trim "$VERSION" "floor-days=$FLOOR_DAYS" "mode=$MODE" "action=$ACTION"
+
+# ── info ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+if [[ "$ACTION" == info ]]; then
+  line root "$ROOT"
+  line truncate-min "$TRUNCATE_MIN_BYTES"
+  line subdirs $SUBDIRS
+  line truncate-allow $TRUNCATE_ALLOW
+  line truncate-never $TRUNCATE_NEVER
+  exit 0
+fi
+
+FREED=0
+COUNT=0
+FAILED=0
+
+# ── journal-vacuum ────────────────────────────────────────────────────────────────────────────────────────────────
+if [[ "$ACTION" == journal-vacuum ]]; then
+  KEEP_DAYS=""
+  MAX_SIZE=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --keep-days)
+        [[ $# -ge 2 && -z "$KEEP_DAYS" ]] || usage
+        [[ "$2" =~ ^[0-9]{1,5}$ ]] || die 2 "--keep-days takes a whole number of days: $2"
+        KEEP_DAYS=$((10#$2))
+        [[ $KEEP_DAYS -ge $FLOOR_DAYS ]] || die 2 "--keep-days $KEEP_DAYS is below the floor of $FLOOR_DAYS days"
+        shift 2 ;;
+      --max-size)
+        [[ $# -ge 2 && -z "$MAX_SIZE" ]] || usage
+        [[ "$2" =~ ^([0-9]{1,6})([KMGT]?)$ ]] || die 2 "--max-size takes a size such as 500M or 2G: $2"
+        n=$((10#${BASH_REMATCH[1]}))
+        case "${BASH_REMATCH[2]}" in K) n=$((n << 10)) ;; M) n=$((n << 20)) ;; G) n=$((n << 30)) ;; T) n=$((n << 40)) ;; esac
+        [[ $n -gt 0 ]] || die 2 "--max-size must be over 0"
+        MAX_SIZE=$n
+        shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [[ -n "$KEEP_DAYS$MAX_SIZE" ]] || die 2 "journal-vacuum needs --keep-days N and/or --max-size SIZE"
+  KEEP_CUT=0
+  [[ -n "$KEEP_DAYS" ]] && KEEP_CUT=$((NOW - KEEP_DAYS * 86400))
+
+  # every file of the persistent journal: "<mtime> <bytes> <kind> <machine id>/<name>", oldest first
+  LIST=""
+  USAGE=0
+  if [[ -d "$ROOT/journal" && ! -L "$ROOT/journal" ]]; then
+    for d in "$ROOT"/journal/*; do
+      id="${d##*/}"
+      [[ "$id" =~ ^[0-9a-f]{32}$ && -d "$d" && ! -L "$d" ]] || continue
+      for f in "$d"/*; do
+        [[ -e "$f" || -L "$f" ]] || continue
+        n="${f##*/}"
+        read -r t m b _ _ < <(file_facts "$f") || continue
+        kind=other
+        if [[ "$t" == file ]]; then
+          if [[ "$n" =~ $JOURNAL_ACTIVE_RE ]]; then kind=active
+          elif [[ "$n" =~ $JOURNAL_ARCHIVED_RE || "$n" =~ $JOURNAL_CORRUPT_RE ]]; then kind=archived
+          fi
+        fi
+        [[ "$n" =~ $NAME_RE || "$n" =~ $JOURNAL_CORRUPT_RE ]] || continue   # (a name we couldn't print safely)
+        USAGE=$((USAGE + b))
+        LIST+="$m $b $kind $id/$n"$'\n'
+      done
+    done
+  fi
+  while read -r m b kind rel; do
+    [[ -n "$rel" ]] || continue
+    path="$ROOT/journal/$rel"
+    if [[ "$kind" != archived ]]; then line keep "$b" "$path" "$kind"; continue; fi
+    if [[ $m -ge $FLOOR_CUT ]]; then line keep "$b" "$path" floor; continue; fi
+    want=0
+    [[ -n "$KEEP_DAYS" && $m -lt $KEEP_CUT ]] && want=1
+    [[ -n "$MAX_SIZE" && $USAGE -gt $MAX_SIZE ]] && want=1
+    if [[ $want -eq 0 ]]; then line keep "$b" "$path" limit; continue; fi
+    if [[ $DRY -eq 0 ]]; then
+      # again, from inside its folder, right before: still an archived file older than the floor
+      if ! ( enter_dir "journal/${rel%/*}" && read -r t2 m2 _ _ _ < <(file_facts "./${rel#*/}") &&
+             [[ "$t2" == file && $m2 -lt $FLOOR_CUT ]] && rm -f -- "./${rel#*/}" ); then
+        if [[ -e "$path" ]]; then line keep "$b" "$path" changed; FAILED=1; else line keep 0 "$path" missing; fi
+        continue
+      fi
+    fi
+    line remove "$b" "$path"
+    USAGE=$((USAGE - b))
+    FREED=$((FREED + b))
+    COUNT=$((COUNT + 1))
+  done < <(printf '%s' "$LIST" | sort -n -k1,1)
+  line total "$FREED" "$COUNT"
+  if [[ $DRY -eq 0 ]]; then record "keep-days=${KEEP_DAYS:--} max-size=${MAX_SIZE:--} freed=$FREED files=$COUNT"; fi
+  [[ $FAILED -eq 0 ]] || die 1 "some files changed while they were being removed: look again"
+  exit 0
+fi
+
+# ── delete-rotated ────────────────────────────────────────────────────────────────────────────────────────────────
+if [[ "$ACTION" == delete-rotated ]]; then
+  [[ $# -ge 1 ]] || usage
+  [[ $# -le $MAX_PATHS ]] || die 2 "at most $MAX_PATHS paths at a time"
+  declare -A SEEN=()
+  PATHS=()
+  # first every path, before anything is touched: a rotated log's name, in a known folder, not a link
+  for p in "$@"; do
+    [[ -z "${SEEN[$p]:-}" ]] || continue
+    SEEN[$p]=1
+    split_path "$p"
+    [[ "$P_NAME" =~ $ROTATED_RE ]] || die 2 "not a rotated log (name.N, name.N.gz, name-YYYYMMDD): $p"
+    ( enter_dir "$P_DIR" ) || die 2 "its folder is a link or isn't a folder: $p"
+    [[ ! -L "$p" ]] || die 2 "a link, not a log: $p"
+    [[ ! -e "$p" || -f "$p" ]] || die 2 "not a regular file: $p"
+    PATHS+=("$p")
+  done
+  for p in "${PATHS[@]}"; do
+    split_path "$p"
+    if ! read -r t m b _ _ < <(file_facts "$p"); then line keep 0 "$p" missing; continue; fi
+    if [[ "$t" != file ]]; then line keep "$b" "$p" changed; FAILED=1; continue; fi
+    if [[ $m -ge $FLOOR_CUT ]]; then line keep "$b" "$p" floor; continue; fi
+    if [[ $DRY -eq 0 ]]; then
+      if ! ( enter_dir "$P_DIR" && read -r t2 m2 _ _ _ < <(file_facts "./$P_NAME") &&
+             [[ "$t2" == file && $m2 -lt $FLOOR_CUT ]] && rm -f -- "./$P_NAME" ); then
+        if [[ -e "$p" ]]; then line keep "$b" "$p" changed; FAILED=1; else line keep 0 "$p" missing; fi
+        continue
+      fi
+    fi
+    line remove "$b" "$p"
+    FREED=$((FREED + b))
+    COUNT=$((COUNT + 1))
+  done
+  line total "$FREED" "$COUNT"
+  if [[ $DRY -eq 0 ]]; then
+    list="$(printf '%s,' "${PATHS[@]}")"
+    list="${list%,}"
+    [[ ${#list} -le 800 ]] || list="${list:0:800}…"
+    record "freed=$FREED files=$COUNT paths=$list"
+  fi
+  [[ $FAILED -eq 0 ]] || die 1 "some files changed before they could be removed: look again"
+  exit 0
+fi
+
+# ── truncate ──────────────────────────────────────────────────────────────────────────────────────────────────────
+if [[ "$ACTION" == truncate ]]; then
+  [[ $# -eq 1 ]] || usage
+  p="$1"
+  split_path "$p"
+  rel="${P_DIR:+$P_DIR/}$P_NAME"
+  ! in_list "$rel" "$TRUNCATE_NEVER" || die 2 "never emptied: $p"
+  ! in_list "$P_NAME" "$TRUNCATE_NEVER" || die 2 "never emptied: $p"
+  in_list "$rel" "$TRUNCATE_ALLOW" || die 2 "not one of the logs that may be emptied ($TRUNCATE_ALLOW): $p"
+  enter_dir "$P_DIR" || die 2 "its folder is a link or isn't a folder: $p"
+  # open ./name without following a link (and without blocking on a fifo), then judge what was opened: a regular file
+  # with one link, over the minimum; empty it through that same descriptor
+  set +e
+  out="$(perl -e '
+    use strict; use Fcntl qw(O_RDONLY O_WRONLY O_NOFOLLOW O_NONBLOCK S_ISREG);
+    my ($name, $min, $dry) = @ARGV;
+    sysopen(my $fh, $name, ($dry ? O_RDONLY : O_WRONLY) | O_NOFOLLOW | O_NONBLOCK) or exit 3;
+    my @st = stat($fh) or exit 3;
+    S_ISREG($st[2]) or exit 4;
+    $st[3] == 1 or exit 5;
+    $st[7] > $min or do { print $st[12] * 512, "\n"; exit 6 };
+    my $alloc = $st[12] * 512;
+    if (!$dry) { truncate($fh, 0) or exit 7; }
+    print "$alloc\n";
+    close $fh;
+    exit 0;
+  ' -- "./$P_NAME" "$TRUNCATE_MIN_BYTES" "$DRY")"
+  rc=$?
+  set -e
+  case $rc in
+    0) line truncate "$out" "$p"; FREED=$out; COUNT=1 ;;
+    3) [[ -e "$p" || -L "$p" ]] || { line keep 0 "$p" missing; line total 0 0; exit 0; }
+       die 2 "couldn't open it without following a link: $p" ;;
+    4) die 2 "not a regular file: $p" ;;
+    5) die 2 "has other hard links, so emptying it would empty them too: $p" ;;
+    6) line keep "$out" "$p" too-small; line total 0 0; exit 0 ;;
+    *) die 1 "couldn't empty it: $p" ;;
+  esac
+  line total "$FREED" "$COUNT"
+  if [[ $DRY -eq 0 ]]; then record "freed=$FREED path=$p"; fi
+  exit 0
+fi
+usage

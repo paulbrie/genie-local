@@ -233,7 +233,7 @@ flowchart TB
   Claude["claude CLI<br/>(agent runs, narrate/ask)"]
   Kokoro["Kokoro-FastAPI :8880<br/>(optional, Docker)"]
   Host["systemd · docker · /proc · git"]
-  Ctl["/usr/local/bin/admin-ctl<br/>/usr/local/bin/ft-nginx-reload<br/>(root, scoped sudoers)"]
+  Ctl["/usr/local/bin/admin-ctl<br/>/usr/local/bin/ft-nginx-reload<br/>/usr/local/bin/ft-logs-trim<br/>(root, scoped sudoers)"]
   MCP["tools/local-genie-mcp<br/>(stdio MCP, spawned by Claude Code)"]
   Railway["Railway GraphQL API"]
 
@@ -279,13 +279,16 @@ proxy does not run for raw upgrades.
 
 **Process model.** Everything runs as `genie`. Both admin units use
 `KillMode=process`, so restarting the dashboard does **not** kill the project
-dev servers, tmux sessions or agent runs it spawned (all detached). Two root-owned
+dev servers, tmux sessions or agent runs it spawned (all detached). Three root-owned
 helpers are the only privileged operations the app needs by design:
 - `admin-ctl`: `deploy [--commit SHA]`, `rollback`, `dev-start|dev-stop|dev-restart`, `status` (and `serve`,
   `admin.service`'s start, run as genie)
 - `ft-nginx-reload`: `nginx -t && systemctl reload nginx`
+- `ft-logs-trim`: the Logs page's trims, `[--dry-run] journal-vacuum [--keep-days N] [--max-size SIZE]`,
+  `[--dry-run] delete-rotated PATH...`, `[--dry-run] truncate PATH` and `info`; under `/var/log` only, never the
+  last 30 days of the journal or of a rotated log, never auth.log, wtmp, btmp or lastlog emptied (its header)
 
-Both are granted through `/etc/sudoers.d/admin-supervisor`.
+All three are granted through `/etc/sudoers.d/admin-supervisor`.
 
 ### Ports
 
@@ -322,7 +325,7 @@ Both are granted through `/etc/sudoers.d/admin-supervisor`.
 │   ├── drizzle/              SQL migrations + snapshots (0000 … 0008)
 │   ├── scripts/              agent-run.mjs (detached agent orchestrator),
 │   │                         stats-history.mjs (cron sampler)
-│   ├── ops/                  systemd units, admin-ctl, ft-nginx-reload, sudoers,
+│   ├── ops/                  systemd units, admin-ctl, ft-nginx-reload, ft-logs-trim, sudoers,
 │   │                         reference nginx site
 │   ├── nginx/projects.conf   GENERATED per-app nginx locations (included by the site; not in git)
 │   ├── docs/                 Architecture diagram (Mermaid source + PNG)
@@ -635,6 +638,7 @@ spawned project servers alive across restarts.
 ```bash
 sudo install -o root -g root -m 0755 /opt/project/admin/ops/admin-ctl /usr/local/bin/admin-ctl
 sudo install -o root -g root -m 0755 /opt/project/admin/ops/ft-nginx-reload /usr/local/bin/ft-nginx-reload
+sudo install -o root -g root -m 0755 /opt/project/admin/ops/ft-logs-trim /usr/local/bin/ft-logs-trim
 sudo install -o root -g root -m 0440 /opt/project/admin/ops/admin-supervisor.sudoers /etc/sudoers.d/admin-supervisor
 sudo visudo -cf /etc/sudoers.d/admin-supervisor
 ```
@@ -1226,9 +1230,9 @@ agents with write tools. Depending on sudo configuration, they can also start
 and stop systemd units.
 
 ### Privilege boundaries
-- The app runs as `genie`. It only needs two root helpers, `admin-ctl` and
-  `ft-nginx-reload`. Both are root-owned, take whitelisted or no arguments, and
-  are granted with `NOPASSWD` in `/etc/sudoers.d/admin-supervisor`.
+- The app runs as `genie`. It only needs three root helpers, `admin-ctl`,
+  `ft-nginx-reload` and `ft-logs-trim`. All are root-owned, take whitelisted or
+  no arguments, and are granted with `NOPASSWD` in `/etc/sudoers.d/admin-supervisor`.
 - `admin-ctl` never touches files in the genie-owned `/tmp/projects` as root.
   Log and status reads and writes go through `runuser -u genie`, so a planted
   symlink can't make root read or overwrite files such as `/etc/shadow`.

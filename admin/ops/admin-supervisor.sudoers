@@ -1,14 +1,21 @@
 # Install as /etc/sudoers.d/admin-supervisor (mode 0440, root:root).
 #
-# The Projects Supervisor admin app runs as `genie` with no sudo. Grant it two
+# The Projects Supervisor admin app runs as `genie` with no sudo. Grant it three
 # confined privileges — and nothing else — via fixed root-owned helpers:
 #   admin-ctl        control the prod/dev services and ship builds
 #   ft-nginx-reload  validate + reload nginx after a project port change
+#   ft-logs-trim     free the space the server's logs take (the Logs page)
 #
 # The wildcard covers admin-ctl's subcommands/flags; because sudo passes them as
 # literal argv (no shell) to a fixed root-owned binary that whitelists its
 # subcommands, this cannot be used to run arbitrary commands. ft-nginx-reload
 # takes no arguments (see admin/src/lib/nginx.ts: `sudo -n <helper>`).
+# ft-logs-trim's arguments are the same: literal argv to a root-owned script
+# that takes only its fixed actions and checks every argument (paths under
+# /var/log only, the 30-day floor, its allow-lists; see its header), refusing
+# anything else before it touches a file. No SETENV: sudo's env_reset drops
+# its test variable, which it refuses as root anyway.
 Cmnd_Alias ADMIN_CTL = /usr/local/bin/admin-ctl, /usr/local/bin/admin-ctl *
 Cmnd_Alias NGINX_RELOAD = /usr/local/bin/ft-nginx-reload
-genie ALL=(root) NOPASSWD: ADMIN_CTL, NGINX_RELOAD
+Cmnd_Alias LOGS_TRIM = /usr/local/bin/ft-logs-trim, /usr/local/bin/ft-logs-trim *
+genie ALL=(root) NOPASSWD: ADMIN_CTL, NGINX_RELOAD, LOGS_TRIM
