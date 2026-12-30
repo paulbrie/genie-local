@@ -8,14 +8,14 @@ import type { PageData } from "@/lib/chief/api";
 import type { ChatData } from "@/lib/chief/chat-api";
 import { steadyList } from "@/lib/chief/chat-core";
 import { PROJECT_RE } from "@/lib/chief/core";
-import { composerTarget, NOTHING_PICKED, viewOf } from "@/lib/chief/layout-core";
+import { composerTarget, viewOf } from "@/lib/chief/layout-core";
 import { BASE_PATH } from "@/lib/config";
 import { useIsMobile } from "@/lib/use-is-mobile";
 import { CHIEF_WAITING_EVENT } from "@/lib/use-nav-badges";
 import { openTerminal } from "@/store/terminals";
 
 import { ChiefModelPicker } from "./chief-model-picker";
-import { ChatView } from "./chat-view";
+import { ChatView, GeneralChat } from "./chat-view";
 import { ChatBar, useTeam } from "./chief-extras";
 import { DecisionsView } from "./decisions-view";
 import { type UsageBy, UsageTotal, UsageView } from "./usage-view";
@@ -31,7 +31,7 @@ import "./chief-chat.css";
 const POLL_MS = 5_000;
 
 /** The page's tabs: the chat (General or a thread), the decisions, the usage (admins only); on a phone also the threads'
- *  list (General among them). */
+ *  list. */
 type Tab = "chat" | "decide" | "threads" | "usage";
 
 type ReadyPage = Extract<PageData, { ready: true }>;
@@ -48,8 +48,7 @@ function chiefPill(c: ReadyPage["chief"]): { tone: string; text: string } {
 }
 
 /**
- * What the address says: ?tab=decide|threads|usage, ?thread=<n> (or `general`: General picked, said only when General
- * isn't what shows with nothing picked, NOTHING_PICKED), ?d=<n> (a decision's card), ?project=<folder name> (the rail's
+ * What the address says: ?tab=decide|threads|usage, ?thread=<n> (or `general`: General open without a selected thread), ?d=<n> (a decision's card), ?project=<folder name> (the rail's
  * filter), ?by=thread (the Usage tab by thread and project).
  */
 function fromAddress(): { tab: Tab | null; thread: number | null; general: boolean; d: number | null; project: string | null; by: UsageBy } {
@@ -79,8 +78,7 @@ function steadyChat(prev: ChatData | null, next: ChatData): ChatData {
 }
 
 /**
- * The Chief of Staff page (/chief): the chat with the chief (General, the main chat, and its threads, one at a time in
- * the view beside the rail: layout-core.ts) and the decisions it asks for (step 1's queue and card, the Decisions tab).
+ * The Chief of Staff page (/chief): threads beside the rail, General in a floating dialog and the decisions it asks for (step 1's queue and card, the Decisions tab).
  * Header: the chief's state, the tabs, its terminal. Anyone signed in reads and writes; only the server's admins answer
  * decisions and close threads (the routes check it). The page runs nothing: messages and answers are records the chief
  * is told of by one fixed line in its terminal (src/lib/chief).
@@ -92,10 +90,8 @@ export function ChiefPage() {
   // what the address says at first (the page's first render is "Reading…" either way, so the server's null matches)
   const [first] = useState(() => (typeof window === "undefined" ? { tab: null, thread: null, general: false, d: null, project: null, by: "model" as const } : fromAddress()));
   const [tab, setTab] = useState<Tab | null>(first.d ? "decide" : first.tab);
-  // the thread in the view (null: General, the main chat), and whether something was picked (NOTHING_PICKED says what
-  // shows before: General, or a quiet empty view)
   const [threadId, setThreadId] = useState<number | null>(first.thread);
-  const [picked, setPicked] = useState(first.thread !== null || first.general);
+  const [general, setGeneral] = useState(first.general && !first.d);
   const [card, setCard] = useState<number | null>(first.d);
   // the rail's project filter (its threads and the tickets block; never the main chat)
   const [project, setProject] = useState<string | null>(first.project);
@@ -112,13 +108,13 @@ export function ChiefPage() {
     const q = new URLSearchParams();
     if (tab && tab !== "chat") q.set("tab", tab);
     if (threadId && tab !== "decide" && tab !== "usage") q.set("thread", String(threadId));
-    else if (!threadId && picked && NOTHING_PICKED !== "general" && tab !== "decide" && tab !== "usage") q.set("thread", "general");
+    else if (general && tab !== "decide" && tab !== "usage") q.set("thread", "general");
     if (card && tab === "decide") q.set("d", String(card));
     if (tab === "usage" && usageBy === "thread") q.set("by", "thread");
     if (project) q.set("project", project);
     const next = `${window.location.pathname}${q.size ? `?${q}` : ""}`;
     if (next !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, "", next);
-  }, [tab, threadId, picked, card, project, usageBy]);
+  }, [tab, threadId, general, card, project, usageBy]);
 
   useEffect(() => {
     let active = true;
@@ -155,12 +151,12 @@ export function ChiefPage() {
     };
   }, [tick, threadId]);
 
-  const view = viewOf(threadId, picked);
+  const view = viewOf(threadId, false);
   const ready = page?.ready ? page : null;
   const chatReady = chat?.ready ? chat : null;
   const waiting = ready ? ready.decisions.filter((d) => d.state === "open").length : 0;
-  // the tab before the address or a choice says one: on a phone with decisions waiting, Decide; else the chat
-  const shownTab: Tab = tab ?? (mobile && waiting > 0 ? "decide" : "chat");
+  // the tab before the address or a choice says one: on phones prefer pending decisions, then the list when no thread is selected
+  const shownTab: Tab = tab ?? (mobile && waiting > 0 ? "decide" : mobile && !threadId ? "threads" : "chat");
   const desktopTab = shownTab === "threads" ? "chat" : shownTab;
   const admin = !!(page?.me.admin ?? chat?.me.admin);
   const problem = ready?.chief.problem ?? chatReady?.chief.problem ?? null;
@@ -173,19 +169,20 @@ export function ChiefPage() {
   const answersWaiting = ready?.delivery.waiting ?? 0;
 
   const go = useCallback((t: Tab) => setTab(t), []);
-  // a rail row (a thread, or General: null) opened in the view, the Chat tab shown (on a phone, the view)
+  // Voice can open General (null) without losing the selected thread.
   const onThread = useCallback((id: number | null) => {
-    setThreadId(id);
-    setPicked(true);
+    setGeneral(id === null);
+    if (id !== null) setThreadId(id);
     setTab("chat");
   }, []);
   const onFullCard = useCallback((n: number) => {
+    setGeneral(false);
     setCard(n);
     setTab("decide");
   }, []);
   // (the Claude connector's voice focus: its thread opened as a click would, or a chip; voice-follow.tsx)
   // (the view not on screen: the Decisions tab, or the phone's list)
-  const voice = useVoiceFollow({ chat: chatReady, shown: view.kind === "thread" ? view.id : view.kind === "general" ? null : undefined, elsewhere: shownTab === "decide" || shownTab === "usage" || (mobile && shownTab === "threads"), open: onThread });
+  const voice = useVoiceFollow({ chat: chatReady, shown: general ? null : threadId ?? undefined, elsewhere: !general && (shownTab === "decide" || shownTab === "usage" || (mobile && shownTab === "threads")), open: onThread });
   // (a voice call: the Talk button and its panel, only for the Claude connector's owner with voice calls on; voice-call.tsx)
   const call = useVoiceCall(chatReady && "voiceFocus" in chatReady ? chatReady.me.name : null);
 
@@ -283,6 +280,7 @@ export function ChiefPage() {
           admin={admin}
           problem={problem}
           mobile={mobile}
+          generalOpen={general}
           phonePane={shownTab === "threads" ? "threads" : "chat"}
           threadId={threadId}
           view={view}
@@ -293,12 +291,28 @@ export function ChiefPage() {
           onAllDecisions={() => go("decide")}
           project={project}
           onProject={setProject}
-          headNote={voice.headNote}
+          headNote={general ? null : voice.headNote}
           team={team?.team ?? null}
           chiefName={chiefName}
         />
       ) : null}
-      <ChatBar chat={chatReady} target={target} chief={pill} problem={problem} onScreen={onScreen} reload={reload} extra={voice.toggle} onOpen={() => go("chat")} />
+      {chatReady && (
+        <GeneralChat
+          chat={chatReady}
+          open={general}
+          onOpenChange={setGeneral}
+          decisions={ready?.decisions ?? null}
+          admin={admin}
+          problem={problem}
+          reload={reload}
+          onThread={onThread}
+          onFullCard={onFullCard}
+          onAllDecisions={() => { setGeneral(false); go("decide"); }}
+          headNote={general ? voice.headNote : null}
+          composer={<ChatBar chat={chatReady} target={general ? composerTarget({ kind: "general" }) : null} chief={pill} problem={problem} onScreen reload={reload} extra={general && voice.toggle} onOpen={() => setGeneral(true)} />}
+        />
+      )}
+      <ChatBar chat={chatReady} target={target} chief={pill} problem={problem} onScreen={onScreen} reload={reload} extra={!general && voice.toggle} onOpen={() => go("chat")} />
       {call.panel}
     </main>
   );

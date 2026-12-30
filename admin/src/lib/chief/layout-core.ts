@@ -1,14 +1,5 @@
 // The Chief of Staff page's columns and what its view column shows. Pure and client-safe, tested in layout-core.test.ts.
 //
-// The owner, 2026-12-20: "it is confusing to have the main chat open to the right; instead show in the 3rd column the
-// project view … In this way it is clear what the chat is connected to, and we don't need the extra 'to' select", and
-// on the page (D-73) "(c) General thread + request box". So the main chat is General, one more row of the rail opening
-// in the view column as a thread does, never a side column; the composer writes to what the view shows. From 1024 px:
-// the rail and the view (a thread, or General); beside a thread, from 1280 px, the project's panel (step 2 of D-73:
-// "show in the 3rd column the project view … In this way it is clear what the chat is connected to"), below that a
-// sheet opened from the thread's header. The panes come in this order in the page too (ChatView), so the keyboard and
-// a screen reader go as the eye.
-
 export type Column = "rail" | "view" | "project";
 
 /** The columns from left to right from 1024 px (the project's panel from 1280), which is also their order in the page. */
@@ -16,11 +7,8 @@ export function columnsOf(o: { project?: boolean } = {}): Column[] {
   return o.project ? ["rail", "view", "project"] : ["rail", "view"];
 }
 
-/**
- * What the view shows when nothing was picked (a page opened without `?thread=`): General, as the main chat was (the
- * closest to before), or "empty", a quiet line saying what to pick. The owner hasn't said which yet: change it here.
- */
-export const NOTHING_PICKED: "general" | "empty" = "general";
+/** General opens separately from the thread column. */
+export const NOTHING_PICKED: "general" | "empty" = "empty";
 
 /** What the view column shows: General (the main chat), a thread, or nothing yet. */
 export type View = { kind: "general" } | { kind: "thread"; id: number } | { kind: "empty" };

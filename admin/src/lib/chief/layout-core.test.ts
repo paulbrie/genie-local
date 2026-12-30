@@ -25,8 +25,8 @@ describe("what the view shows", () => {
     assert.deepEqual(viewOf(null, true, "empty"), { kind: "general" });
     assert.deepEqual(viewOf(null, false, "general"), { kind: "general" });
     assert.deepEqual(viewOf(null, false, "empty"), { kind: "empty" });
-    assert.equal(NOTHING_PICKED, "general", "the closest to before, until the owner says otherwise");
-    assert.deepEqual(viewOf(null, false), { kind: "general" });
+    assert.equal(NOTHING_PICKED, "empty");
+    assert.deepEqual(viewOf(null, false), { kind: "empty" });
   });
 });
 

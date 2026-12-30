@@ -29,13 +29,26 @@ export function codexChiefArgs(model: string, fullAccess: boolean) {
 export function codexComposer(screen: string, x: number, y: number, draft?: string) {
   const lines = screen.split("\n");
   const footer = lines.slice(y + 1).filter(line => line.trim());
-  if (!lines[y] || footer.length > 3 || y < lines.length - 8) return "codex-input";
+  if (lines[y] === undefined || footer.length > 3 || y < lines.length - 8) return "codex-input";
+  // tmux trims the two spaces before the cursor on a blank final composer row.
+  // Only accept that row while verifying our own paste, directly above the divider.
+  const blank = !lines[y].trim();
+  if (blank && (!draft || x !== 2 || !lines[y - 1]?.trim() || !/^─+$/u.test(lines[y + 1]?.trim() ?? ""))) {
+    return "codex-input";
+  }
   const recent = lines.slice(Math.max(0, y - 5)).join("\n");
   if (/esc to interrupt/i.test(recent)) return "codex-working";
   if (draft !== undefined) {
     const start = lines.slice(0, y + 1).findLastIndex(line => /^› /.test(line));
-    const text = start < 0 ? "" : lines.slice(start, y + 1).join("").slice(2);
-    return text.replace(/\s/g, "") === draft.replace(/\s/g, "") ? "draft" : "codex-input";
+    if (start < 0 || !draft) return "codex-input";
+    // A soft wrap can consume a space or split a word. Keep spaces inside each row intact.
+    let rest = draft;
+    for (const row of lines.slice(start, blank ? y : y + 1)) {
+      const part = row.trim().replace(/^› /, "");
+      if (!part || !rest.startsWith(part)) return "codex-input";
+      rest = rest.slice(part.length).trimStart();
+    }
+    return rest ? "codex-input" : "draft";
   }
   if (x !== 2 || !/^›(?: Ask Codex to do anything| )?$/.test(lines[y]) || !footer.some(s => /for shortcuts|·|context left/i.test(s))) return "codex-input";
   return "codex-idle";

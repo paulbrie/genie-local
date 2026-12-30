@@ -1,6 +1,8 @@
 "use client";
 
-import { ArrowLeft, ChevronDown, ChevronRight, MessagesSquare, Orbit, Pin, Search, UserRound, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, MessagesSquare, Orbit, Search, UserRound, X } from "lucide-react";
+import { Dialog } from "@base-ui/react/dialog";
+import { Z_DIALOGS } from "@/lib/z-layers";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -48,11 +50,12 @@ export type ChatViewProps = {
   problem: string | null;
   /** below lg: one pane at a time (the phone's Chat or Threads tab) */
   mobile: boolean;
+  generalOpen: boolean;
   phonePane: "chat" | "threads";
   threadId: number | null;
-  /** what the view beside the rail shows: General, the thread open, or nothing yet (layout-core.ts) */
+  /** what the view beside the rail shows: the thread open or nothing yet (layout-core.ts) */
   view: View;
-  /** open a rail row in the view: a thread, or General (null) */
+  /** open a thread or show the General dialog (null) */
   onThread: (id: number | null) => void;
   /** back to the list (a phone's Threads tab) */
   onList: () => void;
@@ -145,7 +148,7 @@ function panelWidth(g: HTMLElement): number {
 }
 
 /**
- * The rail, resizable on a desktop (pane-resize.tsx), remembered per person; the view beside it, General or a thread,
+ * The rail, resizable on a desktop (pane-resize.tsx), remembered per person; the thread beside it,
  * keeps MAIN_MIN, the project panel beside a thread its own width.
  */
 function railSpec(who: string): PaneSpec {
@@ -159,50 +162,17 @@ function railSpec(who: string): PaneSpec {
   };
 }
 
-/**
- * The Chief of Staff page's chat: the thread rail (search, General pinned first, the starred projects'
- * filter, the threads grouped Needs you / Working / Done with a dot for what changed since this person looked) and the
- * view beside it (layout-core.ts): General, the main chat as a thread is shown (paged, pointer cards into threads,
- * "Needs you" pinned at its foot), or the thread open (where it stands, its decisions, staff, timeline, its messages).
- * From 1024 px the rail and the view, and from 1280 px beside a thread its project's panel (project-panel.tsx), a third
- * column or its strip; below, one at a time (a phone's Chat and Threads tabs), the panel a sheet from the thread's
- * header. The panes are in the page in the order they're seen, so Tab and a screen reader follow the
- * eye; each keeps its scroll (scroll-keep.ts); opening or leaving a thread only adds or takes away its pane, General
- * hidden meanwhile, never remade.
- * Anyone signed in writes; only admins answer decisions and close threads (the routes check it too). A message is
- * kept; the chief is told by a fixed line in its terminal, never the words.
- */
+/** Thread list, selected conversation and project panel. */
 export function ChatView(p: ChatViewProps) {
   const { chat, threadId, view } = p;
   const thread = chat.thread && chat.thread.id === threadId ? chat.thread : null;
-  const pane = p.mobile ? (p.phonePane === "threads" ? "rail" : view.kind === "thread" ? "thread" : view.kind === "general" ? "main" : "empty") : undefined;
+  const pane = p.mobile ? (p.phonePane === "threads" ? "rail" : view.kind === "thread" ? "thread" : "empty") : undefined;
   const panelSpec = useMemo(() => projectSpec(chat.me.name), [chat.me.name]);
   const spec = useMemo(() => railSpec(chat.me.name), [chat.me.name]);
 
   // (stable, so a read re-renders only the messages that changed: MessageItem is memoised)
   const { onThread, reload } = p;
   const openThread = useCallback((id: number) => onThread(id), [onThread]);
-
-  const split = useCallback(
-    async (m: MessageView) => {
-      const title = await promptDialog("A title for the new thread (what it's about, on its own)", plainLine(m.body, 80), {
-        title: "Split into a thread",
-        confirmLabel: "Make the thread",
-        placeholder: "Map editor: undo loses the last stroke",
-      });
-      if (!title?.trim()) return;
-      const r = await call("/api/chief/threads", "POST", { title: title.trim(), fromMessage: m.id });
-      if (!r.ok) {
-        toast.error(errorOf(r));
-        return;
-      }
-      const t = r.json.thread as ThreadSummary;
-      toast.success(`Thread T-${t.id} made; the chief is told.`);
-      reload();
-      onThread(t.id);
-    },
-    [reload, onThread],
-  );
 
   // The project panel (step 2 of D-73) beside a thread: what it is about from the rail's row (known before the thread is
   // read, so the columns don't move when it comes), a column from 1280 px (or its strip, collapsed by this person), a
@@ -235,19 +205,16 @@ export function ChatView(p: ChatViewProps) {
       <ProjectPanel panel={panel} chat={chat} thread={thread} threadId={threadId} decisions={p.decisions} admin={p.admin} reload={reload} onThread={onThread} onFullCard={fullCard} control={control} team={p.team} chiefName={p.chiefName} onAgent={onAgent} />
     ) : null;
 
-  // The panes in the order they're seen (keyed: a thread opened is put in its place beside General, which is only
-  // hidden meanwhile, so it is never made again for it), then the project panel's column.
   const panes: Record<ReturnType<typeof columnsFor>[number], ReactNode[]> = {
     rail: [<Rail key="rail" {...p} handle={!p.mobile && <PaneHandle spec={spec} controls="chf-rail" />} />],
     view: [
-      <GeneralPane key="general" {...p} onOpenThread={openThread} onSplit={split} shown={view.kind === "general" && (!p.mobile || pane === "main")} />,
       threadId ? (
         <ThreadPanel
           key="thread"
           {...p}
           detail={thread}
           onOpenThread={openThread}
-          shown={!!thread && (!p.mobile || pane === "thread")}
+          shown={!p.generalOpen && !!thread && (!p.mobile || pane === "thread")}
           projectButton={mode === "sheet" ? <ProjectButton label={panelLabel} open={sheetOpen} onOpen={() => setSheetFor(threadId)} /> : null}
         />
       ) : null,
@@ -281,7 +248,7 @@ function EmptyView() {
   return (
     <section className="chf-empty-view" aria-label="Nothing open">
       <MessagesSquare aria-hidden />
-      <p>Open General or a thread from the list. To start a new thread, send a message in General and choose “Split into a thread”.</p>
+      <p>Pick a thread or use the floating chat button to open General. To start a new thread, send a message in General and choose “Split into a thread”.</p>
     </section>
   );
 }
@@ -295,7 +262,7 @@ const GROUPS = [
   { key: "done", label: "Done" },
 ] as const;
 
-function Rail({ chat, threadId, view, onThread, mobile, onFullCard, handle, project, onProject }: ChatViewProps & { handle?: ReactNode }) {
+function Rail({ chat, threadId, onThread, mobile, onFullCard, handle, project, onProject }: ChatViewProps & { handle?: ReactNode }) {
   const [q, setQ] = useState("");
   const [doneOpen, setDoneOpen] = useState(true);
   const [matchesOpen, setMatchesOpen] = useState(true);
@@ -344,21 +311,6 @@ function Rail({ chat, threadId, view, onThread, mobile, onFullCard, handle, proj
         </label>
       </div>
       <div className="chf-rail-scroll">
-        <button
-          type="button"
-          className="chf-rail-item chf-rail-general"
-          data-current={view.kind === "general" && !mobile ? "" : undefined}
-          aria-current={view.kind === "general" && !mobile ? "true" : undefined}
-          onClick={() => onThread(null)}
-          aria-label={`${GENERAL.name}, the main chat: ${GENERAL.line}${chat.main.unread ? ", new since you looked" : ""}`}
-        >
-          <span className="chf-dot" data-on={chat.main.unread ? "" : undefined} />
-          <span className="chf-rail-main">
-            <span className="chf-rail-title">{GENERAL.name} <ChiefModel chief={chat.chief} /></span>
-            <span className="chf-rail-line">{GENERAL.line}</span>
-          </span>
-          <Pin className="chf-rail-pin" aria-hidden />
-        </button>
         <ProjectFilter starred={chat.starred} value={project} onChange={onProject} />
         {groups.map((g) =>
           g.items.length ? (
@@ -516,61 +468,89 @@ function RailItem({ chief, t, now, current, onOpen }: { chief: Ready["chief"]; t
 
 // ─── General (the main chat) ────────────────────────────────────────────────
 
-/**
- * General: the main chat, shown as a thread is (the owner's D-73), in the view beside the rail, with a thread's header:
- * its name, its line and who reads it, the voice note; none of a thread's own parts (its state, number, project,
- * ticket, who opened it, Close, where it stands, its decisions, staff and timeline): it is everyone's quick questions
- * and what belongs to no project, never closed. Its messages may be split into threads; the decisions waiting pinned at
- * its foot ("Needs you"), as before. Hidden, never remade, while a thread is open.
- */
-function GeneralPane(p: ChatViewProps & { onOpenThread: (id: number) => void; onSplit: (m: MessageView) => void; shown: boolean }) {
-  const { chat } = p;
+type GeneralProps = Pick<ChatViewProps, "chat" | "decisions" | "admin" | "problem" | "reload" | "onThread" | "onFullCard" | "onAllDecisions" | "headNote"> & {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  composer: ReactNode;
+};
+
+export function GeneralChat(p: GeneralProps) {
+  const { chat, reload, onThread } = p;
+  const split = useCallback(
+    async (m: MessageView) => {
+      const title = await promptDialog("A title for the new thread (what it's about, on its own)", plainLine(m.body, 80), {
+        title: "Split into a thread",
+        confirmLabel: "Make the thread",
+        placeholder: "Map editor: undo loses the last stroke",
+      });
+      if (!title?.trim()) return;
+      const r = await call("/api/chief/threads", "POST", { title: title.trim(), fromMessage: m.id });
+      if (!r.ok) {
+        toast.error(errorOf(r));
+        return;
+      }
+      const t = r.json.thread as ThreadSummary;
+      toast.success(`Thread T-${t.id} made; the chief is told.`);
+      reload();
+      onThread(t.id);
+    },
+    [reload, onThread],
+  );
+
   const s = useStream("main", "main", chat.main.messages, chat.main.hasMore);
-  useSeen(null, s.messages.at(-1)?.id ?? null, p.shown);
+  useSeen(null, s.messages.at(-1)?.id ?? null, p.open);
   const waiting = (p.decisions ?? []).filter((d) => d.state === "open");
   const first = !chat.threads.length && !s.messages.length;
 
   return (
-    <section className="chf-main" id="chf-main" aria-label={`${GENERAL.name}, the main chat`}>
-      <header className="chf-thread-head">
-        <Button size="sm" variant="ghost" className="chf-thread-back" onClick={p.onList}>
-          <ArrowLeft /> Threads
-        </Button>
-        <div className="chf-thread-titles">
-          <h2 className="chf-thread-title">{GENERAL.name} <ChiefModel chief={p.chat.chief} /></h2>
-          <div className="chf-thread-meta">
-            <span className="chf-muted">{GENERAL.line}. Everyone on this server and the chief read and write here.</span>
-          </div>
-        </div>
-        {p.view.kind === "general" && p.headNote}
-      </header>
-      <MessageList
-        stream="main"
-        label={GENERAL.name}
-        messages={s.messages}
-        hasMore={s.hasMore}
-        onOlder={s.loadOlder}
-        chiefProblem={p.problem}
-        onOpenThread={p.onOpenThread}
-        onSplit={p.onSplit}
-        empty={
-          <div className="chf-empty">
-            <Wisp size={44} title="" />
-            <div>
-              <p className="chf-empty-title">{first ? "Talk to the Chief of Staff here." : "Nothing said here yet."}</p>
-              <p className="chf-section-note">
-                Ask it anything quick, or about no project, in plain words; it answers here.
-              </p>
+    <Dialog.Root open={p.open} onOpenChange={p.onOpenChange}>
+      <Dialog.Trigger className="chf-general-launch" aria-label={chat.main.unread ? "Open General, new messages" : "Open General"} title="General chat">
+        <MessagesSquare aria-hidden />
+        {chat.main.unread && <span />}
+      </Dialog.Trigger>
+      <Dialog.Portal keepMounted>
+        <Dialog.Backdrop className="fixed inset-0 bg-black/15" style={{ zIndex: Z_DIALOGS }} />
+        <Dialog.Popup className="chf-main" style={{ zIndex: Z_DIALOGS }} aria-label="General chat">
+          <header className="chf-thread-head">
+            <div className="chf-thread-titles">
+              <h2 className="chf-thread-title">{GENERAL.name} <ChiefModel chief={p.chat.chief} /></h2>
+              <div className="chf-thread-meta">
+                <span className="chf-muted">{GENERAL.line}. Everyone on this server and the chief read and write here.</span>
+              </div>
             </div>
-          </div>
-        }
-      />
-      {waiting.length > 0 && (
-        <div className="chf-foot">
-          <NeedsYou waiting={waiting} admin={p.admin} reload={p.reload} onFullCard={p.onFullCard} onAll={p.onAllDecisions} onOpenThread={p.onOpenThread} />
-        </div>
-      )}
-    </section>
+            {p.headNote}
+            <Dialog.Close className="chf-general-close" aria-label="Close General"><X aria-hidden /></Dialog.Close>
+          </header>
+          <MessageList
+            stream="main"
+            label={GENERAL.name}
+            messages={s.messages}
+            hasMore={s.hasMore}
+            onOlder={s.loadOlder}
+            chiefProblem={p.problem}
+            onOpenThread={onThread}
+            onSplit={split}
+            empty={
+              <div className="chf-empty">
+                <Wisp size={44} title="" />
+                <div>
+                  <p className="chf-empty-title">{first ? "Talk to the Chief of Staff here." : "Nothing said here yet."}</p>
+                  <p className="chf-section-note">
+                    Ask it anything quick, or about no project, in plain words; it answers here.
+                  </p>
+                </div>
+              </div>
+            }
+          />
+          {waiting.length > 0 && (
+            <div className="chf-foot">
+              <NeedsYou waiting={waiting} admin={p.admin} reload={p.reload} onFullCard={p.onFullCard} onAll={p.onAllDecisions} onOpenThread={onThread} />
+            </div>
+          )}
+          {p.composer}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 

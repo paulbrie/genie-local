@@ -72,9 +72,11 @@ export function useChatDictation(box: RefObject<HTMLTextAreaElement | null>, ena
     live.current = { press, speech };
   });
   useEffect(() => {
+    if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target instanceof Element ? e.target : null;
-      if (t?.closest(".xterm, dialog, [role='dialog'], [role='alertdialog']")) return;
+      const modal = "dialog, [role='dialog'], [role='alertdialog']";
+      if (t?.closest(".xterm") || t?.closest(modal) !== box.current?.closest(modal)) return;
       const { press, speech } = live.current;
       if (isDictateKey(e) && !e.repeat) {
         e.preventDefault();
@@ -85,7 +87,7 @@ export function useChatDictation(box: RefObject<HTMLTextAreaElement | null>, ena
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [box]);
+  }, [box, enabled]);
 
   return { speech, sel, track, press };
 }

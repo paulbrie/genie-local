@@ -617,7 +617,7 @@ export function ChatBar({ chat, target, chief, problem, onScreen, reload, onOpen
   const w = mine?.delivery ? deliveryWords(mine.delivery, problem) : null;
 
   return (
-    <div ref={bar} className="chf-bar" role="region" aria-label="Message the chief" {...draft.dropProps}>
+    <div ref={bar} className="chf-bar" hidden={!target} role="region" aria-label="Message the chief" {...draft.dropProps}>
       {strip && (
         <div className="chf-bar-strip" aria-live="polite">
           <p className="chf-bar-line">

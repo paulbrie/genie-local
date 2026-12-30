@@ -913,7 +913,8 @@ export async function notifyCodex(name: string, line: string) {
   if (!line || /[\u0000-\u001f\u007f]/u.test(line)) throw new Error("Invalid notification");
   await tmux(["send-keys", "-t", pane.id, "-l", "--", line]);
   for (let i = 0; i < 10; i++) {
-    await new Promise(resolve => setTimeout(resolve, 100));
+    // Give Codex time to finish processing the input burst before sending Enter.
+    await new Promise(resolve => setTimeout(resolve, i === 0 ? 300 : 100));
     const [command, x, y] = (await tmux(["display-message", "-p", "-t", pane.id,
       "#{pane_current_command}\t#{cursor_x}\t#{cursor_y}"])).trim().split("\t");
     if (command !== "codex") break;

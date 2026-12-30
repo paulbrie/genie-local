@@ -288,14 +288,12 @@
 }
 
 .chf-rail,
-.chf-main,
 .chf-thread,
 .chf-empty-view {
   @apply hidden min-h-0 flex-col;
 }
 
 .chf-chat[data-pane="rail"] .chf-rail,
-.chf-chat[data-pane="main"] .chf-main,
 .chf-chat[data-pane="thread"] .chf-thread,
 .chf-chat[data-pane="empty"] .chf-empty-view {
   @apply flex;
@@ -315,12 +313,39 @@
   --muted-foreground: oklch(0.708 0 0);
 }
 
-.chf-main {
-  @apply relative lg:flex;
+.chf-general-launch {
+  @apply fixed right-4 z-30 grid size-12 place-items-center rounded-full bg-foreground text-background shadow-lg hover:bg-foreground/85;
+  bottom: calc(var(--chf-bar-h, 0px) + 1rem + env(safe-area-inset-bottom));
 }
 
-.chf-chat:not([data-view="general"]) .chf-main {
-  @apply lg:hidden;
+.chf-general-launch span {
+  @apply absolute top-0 right-0 size-3 rounded-full bg-red-500 ring-2 ring-background;
+}
+
+.chf-main {
+  @apply fixed top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 resize flex-col overflow-hidden rounded-xl border bg-background shadow-2xl outline-none;
+  width: 38rem;
+  height: 42rem;
+  min-width: min(22rem, 96vw);
+  min-height: min(24rem, 96dvh);
+  max-width: 96vw;
+  max-height: 96dvh;
+}
+
+.chf-main > .chf-stream {
+  @apply min-h-0 flex-1 overflow-y-auto overscroll-contain;
+}
+
+.chf-main > .chf-foot {
+  @apply max-h-[20%] overflow-y-auto;
+}
+
+.chf-main > .chf-bar {
+  @apply static max-h-[45%] overflow-y-auto pb-4;
+}
+
+.chf-general-close {
+  @apply grid size-9 shrink-0 place-items-center rounded-md hover:bg-muted [&_svg]:size-4;
 }
 
 .chf-thread {
@@ -511,15 +536,6 @@
 
 .chf-ptag-link {
   @apply max-w-full hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none;
-}
-
-/* General, pinned first: a pin at its right where a thread's state pill is, its line (what it is for) whole */
-.chf-rail-pin {
-  @apply mt-1 size-3.5 shrink-0 text-muted-foreground;
-}
-
-.chf-rail-general .chf-rail-line {
-  @apply whitespace-normal;
 }
 
 /*
