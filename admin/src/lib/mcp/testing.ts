@@ -61,6 +61,7 @@ export class ChatMemory implements ConnectorChat {
       answeredDecisions: 0,
       liveWorkers: 0,
       runningWorkers: 0,
+      chiefActiveAt: at,
       startedLive: null,
       unanswered: 0,
       messages: 0,

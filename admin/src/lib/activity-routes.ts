@@ -73,6 +73,7 @@ export const API_ROUTES = [
   "/api/auth/genie/callback",
   "/api/auth/genie/start",
   "/api/authcheck",
+  "/api/authcheck/projects",
   "/api/boards",
   "/api/boards/[id]",
   "/api/boards/[id]/assets",
