@@ -499,6 +499,11 @@ export function GeneralChat(p: GeneralProps) {
 
   const s = useStream("main", "main", chat.main.messages, chat.main.hasMore);
   useSeen(null, s.messages.at(-1)?.id ?? null, p.open);
+  // (the "at work" blocks under its messages, asked while it is open; the terminal's window is under the dialog, so
+  // General closes before it opens)
+  const { onOpenChange } = p;
+  const chiefName = chat.chief.name;
+  const work = useMemo(() => ({ stream: "main" as const, shown: p.open, chief: chiefName, onTerminal: () => onOpenChange(false), reload }), [p.open, chiefName, onOpenChange, reload]);
   const waiting = (p.decisions ?? []).filter((d) => d.state === "open");
   const first = !chat.threads.length && !s.messages.length;
 
@@ -530,6 +535,7 @@ export function GeneralChat(p: GeneralProps) {
             chiefProblem={p.problem}
             onOpenThread={onThread}
             onSplit={split}
+            work={work}
             empty={
               <div className="chf-empty">
                 <Wisp size={44} title="" />
@@ -586,6 +592,9 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
   const { detail: t, threadId } = p;
   const s = useStream(`t${threadId}`, String(threadId), t?.messages ?? [], t?.hasMore ?? false);
   useSeen(threadId, s.messages.at(-1)?.id ?? null, p.shown && !!t);
+  // (the "at work" blocks under its messages, asked while it is shown)
+  const chiefName = p.chiefName ?? null;
+  const work = useMemo(() => (threadId ? { stream: threadId, shown: p.shown && !!t, chief: chiefName, reload: p.reload } : undefined), [threadId, p.shown, t, chiefName, p.reload]);
   // (its scrolling part: what it says first, then its messages)
   const keep = useScrollKeeper(":scope > :not(.chf-stream), .chf-stream > *");
 
@@ -695,6 +704,7 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
           onOlder={s.loadOlder}
           chiefProblem={p.problem}
           onOpenThread={p.onOpenThread}
+          work={work}
           empty={<p className="chf-muted chf-stream-none">Nothing said in it yet.</p>}
         />
       </div>

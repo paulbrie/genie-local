@@ -21,6 +21,7 @@ import {
   SESSION_ID_RE,
   terminalOf,
 } from "@/lib/agent-team-core";
+import { CLAUDE_HOME } from "@/lib/claude";
 import { readRegistry } from "@/lib/claude-comms";
 import { paneFor } from "@/lib/panes";
 
@@ -302,6 +303,34 @@ export async function agentFileOf(sessionId: string, agentId: string): Promise<s
   if (!SESSION_ID_RE.test(sessionId) || !AGENT_ID_RE.test(agentId)) return null;
   const dir = (await sessionDirs()).find((d) => d.row.id === sessionId);
   return dir?.files.find((f) => f.id === agentId)?.abs ?? null;
+}
+
+const sessionFiles = new Map<string, string>();
+
+/**
+ * A session's own transcript, `<CLAUDE_HOME>/projects/<project>/<session>.jsonl` (the project folder named after the
+ * session's working folder, looked for among them: a session that started no agent has no tasks link to say which), or
+ * null: for the "at work" blocks (chief/at-work-api.ts), which read the chief's from its tail. Found once per session,
+ * looked for again if it moved.
+ */
+export async function sessionFileOf(sessionId: string): Promise<string | null> {
+  if (!SESSION_ID_RE.test(sessionId)) return null;
+  const isFile = (abs: string) => fs.stat(abs).then((s) => s.isFile(), () => false);
+  const known = sessionFiles.get(sessionId);
+  if (known && (await isFile(known))) return known;
+  sessionFiles.delete(sessionId);
+  const root = path.join(CLAUDE_HOME, "projects");
+  const dirs = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
+  for (const d of dirs) {
+    if (!d.isDirectory()) continue;
+    const abs = path.join(root, d.name, `${sessionId}.jsonl`);
+    if (await isFile(abs)) {
+      if (sessionFiles.size > 64) sessionFiles.clear();
+      sessionFiles.set(sessionId, abs);
+      return abs;
+    }
+  }
+  return null;
 }
 
 // ── One session's team ───────────────────────────────────────────────────────

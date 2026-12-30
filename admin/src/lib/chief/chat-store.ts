@@ -335,6 +335,24 @@ export async function readStream(db: Db, threadId: number | null, limit = 30): P
   return ready(async () => (await readRows(db, inStream(threadId), sql`m.id desc`, limit)).reverse());
 }
 
+/**
+ * A stream's latest people's messages the chief was told of (or read), with when: the "at work" blocks under them
+ * (at-work-api.ts, at-work-core.ts workBlocks). Among the stream's last 60 messages (its index, so an ask never walks
+ * a long stream), those told in the last 3 days, the latest `limit`.
+ */
+export async function toldMessages(db: Db, threadId: number | null, limit = 20): Promise<{ id: number; threadId: number | null; toldAt: Date | null; readAt: Date | null; answeredAt: Date | null }[]> {
+  return ready(async () => {
+    const list = await rows<{ id: number; thread_id: number | null; told_at: unknown; read_at: unknown; answered_at: unknown }>(
+      db,
+      sql`select x.id, x.thread_id, x.told_at, x.read_at, x.answered_at
+          from (select m.id, m.thread_id, m.author, m.kind, m.told_at, m.read_at, m.answered_at from chief_messages m where ${inStream(threadId)} order by m.id desc limit 60) x
+          where x.author = 'user' and x.kind in ('text', 'split') and coalesce(x.told_at, x.read_at) > now() - interval '3 days'
+          order by x.id desc limit ${Math.max(1, Math.min(limit, 50))}`,
+    );
+    return list.map((r) => ({ id: Number(r.id), threadId: r.thread_id === null ? null : Number(r.thread_id), toldAt: date(r.told_at), readAt: date(r.read_at), answeredAt: date(r.answered_at) }));
+  });
+}
+
 /** The chief read them: read, and told (it knows of them), whatever the line did. */
 export async function markRead(db: Db, list: readonly number[]): Promise<number> {
   return ready(async () => {

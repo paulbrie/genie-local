@@ -15,6 +15,7 @@ import { BASE_PATH } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 
 import { postAnswers } from "./answers-client";
+import { useAtWork, workFor, type WorkFeed } from "./at-work";
 import { Attachments, useLightbox } from "./attachments";
 import { agoText, clock } from "./decision-card";
 import { LightText } from "./light-text";
@@ -298,6 +299,9 @@ type ItemProps = {
   follows?: boolean;
   /** open a picture of it in the stream's lightbox */
   onOpenPicture?: (id: string) => void;
+  /** its "at work" block (at-work.tsx), under it; `workLive`: at work, in place of its "read by the chief" pill */
+  work?: ReactNode;
+  workLive?: boolean;
 };
 
 /**
@@ -322,7 +326,7 @@ export function followsPrevious(prev: MessageView | undefined, m: MessageView): 
  * follow their message's side. Memoised: the page keeps a message that didn't change as the same object at each read
  * (chief-page.tsx steadyChat), and its handlers are stable, so a read re-renders only the messages that changed.
  */
-export const MessageItem = memo(function MessageItem({ m, chiefProblem, onOpenThread, onSplit, follows = false, onOpenPicture }: ItemProps) {
+export const MessageItem = memo(function MessageItem({ m, chiefProblem, onOpenThread, onSplit, follows = false, onOpenPicture, work, workLive = false }: ItemProps) {
   if (m.kind === "event") {
     return (
       <p className="chf-msg-event" data-testid="chat-event">
@@ -377,7 +381,7 @@ export const MessageItem = memo(function MessageItem({ m, chiefProblem, onOpenTh
             </span>
           )}
           {!follows && <time title={`M-${m.id} · ${formatDateTime(m.at)}`}>{clock(m.at)}</time>}
-          {m.delivery && <DeliveryTag d={m.delivery} chiefProblem={chiefProblem} />}
+          {m.delivery && !workLive && <DeliveryTag d={m.delivery} chiefProblem={chiefProblem} />}
         </div>
       )}
       {hasText && (
@@ -395,6 +399,7 @@ export const MessageItem = memo(function MessageItem({ m, chiefProblem, onOpenTh
         </div>
       )}
       {m.attachments.length > 0 && <Attachments list={m.attachments} onOpen={(id) => onOpenPicture?.(id)} />}
+      {work}
       {m.threads.length > 0 && (
         <div className="chf-msg-threads">
           {m.threads.map((t) => (
@@ -424,6 +429,8 @@ type ListProps = {
   /** a key of the stream: a new one scrolls to its end */
   stream: string;
   label: string;
+  /** the "at work" blocks under its people's messages (at-work.tsx): its stream, whether it is on screen, the chief */
+  work?: WorkFeed;
 };
 
 /**
@@ -432,7 +439,7 @@ type ListProps = {
  * pane changes width (useScrollKeeper, when it is the pane's scrolling part). One drawn hidden (General, kept in the
  * page behind a phone's list) opens at its end the first time it is shown.
  */
-export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenThread, onSplit, empty, stream, label }: ListProps) {
+export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenThread, onSplit, empty, stream, label, work }: ListProps) {
   const endRef = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const shownStream = useRef<string | null>(null);
@@ -467,6 +474,7 @@ export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenTh
   // the stream's pictures, in order, for the lightbox's arrows
   const pictures = useMemo(() => messages.flatMap((m) => m.attachments.filter((a) => a.kind === "image" && a.state === "ready")), [messages]);
   const lightbox = useLightbox(pictures);
+  const blocks = useAtWork(work, messages);
   useLayoutEffect(() => {
     const fresh = shownStream.current !== stream;
     const grew = last && last.id !== lastId.current;
@@ -475,6 +483,10 @@ export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenTh
     shownStream.current = stream;
     lastId.current = last?.id ?? null;
   }, [stream, last]);
+  // (a block at work grew or folded while the end was in sight: still at the end, its newest line seen)
+  useLayoutEffect(() => {
+    if (atEnd.current && blocks.held.size) endRef.current?.scrollIntoView({ block: "end" });
+  }, [blocks.held]);
 
   return (
     <div ref={keep} className="chf-stream" role="log" aria-label={label} aria-live="polite">
@@ -497,9 +509,10 @@ export function MessageList({ messages, hasMore, onOlder, chiefProblem, onOpenTh
         </Button>
       )}
       {!messages.length && empty}
-      {messages.map((m, i) => (
-        <MessageItem key={m.id} m={m} chiefProblem={chiefProblem} onOpenThread={onOpenThread} onSplit={onSplit} follows={followsPrevious(messages[i - 1], m)} onOpenPicture={lightbox.open} />
-      ))}
+      {messages.map((m, i) => {
+        const w = work ? workFor(blocks, m.id, work) : null;
+        return <MessageItem key={m.id} m={m} chiefProblem={chiefProblem} onOpenThread={onOpenThread} onSplit={onSplit} follows={followsPrevious(messages[i - 1], m)} onOpenPicture={lightbox.open} work={w?.node} workLive={w?.live} />;
+      })}
       <div ref={endRef} className="chf-stream-end" aria-hidden />
       {lightbox.node}
     </div>

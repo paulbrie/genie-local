@@ -2,8 +2,8 @@ import "server-only";
 
 import { chiefModel } from "@/lib/usage/store";
 import { db } from "@/db";
-import { agentFileOf, getTeam, sessionOfTerminal } from "@/lib/agent-team";
-import { termReader } from "@/lib/agent-term";
+import { agentFileOf, getTeam, sessionFileOf, sessionOfTerminal } from "@/lib/agent-team";
+import { tailReader, termReader } from "@/lib/agent-term";
 import { getRunningInfo } from "@/lib/app-run-status";
 import { chiefOf } from "@/lib/chief-of-staff";
 import { listRepos } from "@/lib/git-graph";
@@ -15,6 +15,9 @@ import { savedChiefPreference, tellChief } from "./model-server";
 import { chiefSessions, chiefPane } from "@/lib/terminals";
 
 import { chiefApi, type ChiefApi, type ChiefNow, type Viewer } from "./api";
+import { atWorkApi, keptBlocks, type AtWorkApi, type KeptBlocks } from "./at-work-api";
+import { chiefStateOf } from "./at-work-core";
+import { ingestWorkLine, newWorkParse, type WorkParse } from "./at-work-parse";
 import { attachApi, type AttachApi } from "./attach-api";
 import { ATTACH_LIMITS, partBytesOf, type AttachmentView } from "./attach-core";
 import { attachRootOf, ensureStore, freeBytes } from "./attach-disk";
@@ -68,6 +71,7 @@ const g = globalThis as unknown as {
   __chiefGit?: ReturnType<typeof gitCache>;
   __chiefDoing?: { refresher: DoingRefresher; timer: NodeJS.Timeout | null; started: boolean };
   __chiefStaffTerm?: ReturnType<typeof termReader>;
+  __chiefAtWork?: { reader: ReturnType<typeof tailReader<WorkParse>>; kept: KeptBlocks };
 };
 
 /** Every 10 s, a sweep when anything waits: never throws, never holds the process up. */
@@ -509,6 +513,31 @@ export function staffTermRoutes(): StaffTermApi {
     workers: () => chat.teamWorkers(db),
     team: chiefTeam,
     term: (session, agent, cursor) => reader.read(session, agent, cursor),
+  });
+}
+
+/**
+ * The handlers of /api/chief/at-work (src/app/api/chief/at-work): the "at work" blocks under a stream's people's
+ * messages, from the chief's own transcript (its Claude session's `<session>.jsonl`, sessionFileOf), read from its
+ * last 8 MB by the staff terminal's reader with its own parse (at-work-parse.ts), then only what was appended.
+ */
+export function atWorkRoutes(): AtWorkApi {
+  const s = (g.__chiefAtWork ??= {
+    reader: tailReader<WorkParse>(async (session) => sessionFileOf(session), { fresh: newWorkParse, line: ingestWorkLine }, { kept: 4, tail: 8 * 1024 * 1024 }),
+    kept: keptBlocks(),
+  });
+  return atWorkApi({
+    who: viewerOfRequest,
+    threadExists: async (id) => (await chat.getThread(db, id)) !== null,
+    messages: (threadId) => chat.toldMessages(db, threadId),
+    chief: async () => {
+      const [team, now] = await Promise.all([chiefTeam(), chiefNow()]);
+      if (now.status?.startsWith("codex-")) return { session: null, state: null, why: "The chief runs Codex now: its steps aren't in a transcript the admin reads." };
+      if (!team.known) return { session: null, state: null, why: team.why };
+      return { session: team.session ?? null, state: chiefStateOf(now.status), why: team.session ? null : "The chief's Claude session wasn't found." };
+    },
+    read: (session) => s.reader.get(session, "main"),
+    kept: s.kept,
   });
 }
 

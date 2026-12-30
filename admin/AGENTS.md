@@ -1699,8 +1699,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `clientKey` is the thread opened the first time, 200 `repeated`, else 201), `PATCH
   /api/chief/threads/[id] {action: close|reopen|project, project?}` (`project`: a folder name or null, admins only,
   the CLI's `thread project`), `GET /api/chief/project?slug=&ticket=` (the project panel's, below), `GET
-  /api/chief/staff-terminal?thread=&staff=&since=` (its staff terminal's, below), `GET /api/chief/team`, `GET
-  /api/chief/tickets`; anyone signed in
+  /api/chief/staff-terminal?thread=&staff=&since=` (its staff terminal's, below), `GET
+  /api/chief/at-work?stream=&since=&open=` (the "at work" blocks under a person's message, below), `GET
+  /api/chief/team`, `GET /api/chief/tickets`; anyone signed in
   except where said (`chat-api.ts`, injected deps, tested). `GET /api/chief/chat` also says `starred` (the rail's
   filter), each pointer card's live fields, and the thread open's `timeline`, and, to the Claude connector's owner's
   own session only, `voiceFocus` (the thread Claude last showed them: "The Claude connector", the voice focus; each
@@ -1720,7 +1721,9 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `title-badge.test.ts`, the project panel's `layout-core.test.ts`, `panel-core.test.ts`, `panel-api.test.ts` and
   `git-glance.test.ts` (throwaway repositories in a temporary folder), the staff terminal's `staff-term-core.test.ts`,
   `staff-term-api.test.ts`, `../agent-term-core.test.ts` (fake keys built at run time from pieces, never one whole in
-  the repository) and `../agent-term.test.ts` (transcripts in a temporary folder, a 5 MB one); `panel.test.ts` needs
+  the repository) and `../agent-term.test.ts` (transcripts in a temporary folder, a 5 MB one), the "at work" blocks'
+  `at-work-core.test.ts`, `at-work-parse.test.ts` (fake keys built at run time; a 12 MB transcript in a temporary
+  folder) and `at-work-api.test.ts`; `panel.test.ts` needs
   `CHIEF_PANEL_TEST_DATABASE_URL` (migrated);
   `chat-store.test.ts` needs `CHIEF_CHAT_TEST_DATABASE_URL` (migrated; it also runs `scripts/cos.mts thread staff` on
   it), `CHIEF_TEST_PRE47_DATABASE_URL` (migrated to 0044) and `CHIEF_TEST_PRE54_DATABASE_URL` (migrated to 0053). Not built yet: notifications, a page to answer the chief's
@@ -1977,6 +1980,54 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   a staffer with an agent runs, else every 15 s, at once on a pick or the tab's return; an ask is one SQL read
   (`teamWorkers`), the chief's team (kept 10 s), a stat and the bytes appended. Measured on fixtures (next dev): p95
   16 ms with a cursor, a cold 5 MB transcript 94 ms at most. No migration.
+- **"At work" under a message** (#978; the owner, 2026-12-30: "What if we were showing the terminal stream under my
+  question when it is working so that I don't have to open it in a separate window … I'm blind while the cos is
+  working and I miss UX feedback"; agreed instead of the raw terminal; `at-work.tsx`, its look `.chf-aw-*` in
+  chief-chat.css; pure parts `at-work-core.ts`, client-safe (the scope, the words, the pace), the parse
+  `at-work-parse.ts`, the route `at-work-api.ts`; all tested). Under a person's message in General or a thread, while
+  the chief works on it, in place of its "read by the chief" pill: a card, "Working · 3 min · running a command" (or
+  reading, editing, looking on the web, waiting on staff, calling a tool, thinking; "waiting for an answer in its
+  terminal" when its prompt waits), and the last 6 of its lines, newest at the bottom: the first line of its own
+  words between calls, each command's description (none: `$` and the command's first line), the files it edits with
+  +/− counts, its other calls as the Agents overlay's one-line steps, "Agent: <description>" for a sub-agent started
+  (never its prompt), "in the background", a blinking mark on its latest call not answered yet, "failed" (never the
+  error), and marks (interrupted, an API error). "Show all N" (the latest 150 a block keeps), "Open terminal" (the
+  terminal window the page has; from General, General closes first: the dialog is above the windows). Never: a
+  command's output, its thinking, what a read, a search or a fetch returned, an edit's text, any prompt's words (the
+  admin's deliveries quote nothing, but the owner's own typing in its terminal could), a sub-agent's transcript
+  (`isSidechain` lines skipped; the staff terminal shows staff). Masking as the staff terminal's (`sayText`,
+  `commandText`, `stepText`: `cleanLine`, then `maskSecrets` on the whole text before a cut). Told but not taken up:
+  "Waiting · the chief is busy with something else: running a command" (its terminal at work), or "Told · the chief
+  hasn't taken it up yet"; no lines. Its reply posted (`answered_at`): one line, "worked 6 min · 23 commands", that
+  opens again (its lines asked then); its turn ended with no reply: "… · no reply yet" (a reply in a later turn makes
+  it done, its work that turn's). **Scope** (`workBlocks`): from the prompt in the chief's transcript that delivered
+  the message (the admin's line "Chat: N new message(s) from … on the Chief of Staff page (main chat, thread T-4 …)",
+  typed into its terminal or put into a running turn by Claude Code; `chatDelivery` reads only the parenthesis), the
+  messages told in one delivery (the same `told_at`) and the prompts naming their stream matched in order, so a later
+  message never takes an earlier one's prompt; no such prompt read (the transcript read from its tail, a delivery not
+  written as one): from `read_at` less 10 s (`cos chat unread` printed it), said partial ("2+ commands"); to its reply
+  (a second's slack for the reply's own command) or its turn's end (Claude Code's turn mark, the last words with a
+  stop reason, an interruption, a new prompt after its last words, its terminal idle for 5 s or 45 s with nothing
+  written), whichever is first. Two messages in one turn (the second put into it after a call's answer): each its own
+  block from its own prompt, the steps after the second's in both (counted in both folds), only the latest at work
+  open, the earlier one a line "… · also on a later message" until its reply folds it, so the same lines never show
+  twice on screen. Not built: the same block under a decision's card (answers are delivered as prompts too,
+  `Decision D-n answered …`; the scope rule would be the same, the card's layout isn't). A Codex chief: no block (its
+  steps are in no transcript the admin reads), the pills as before. **Data**: `GET
+  /api/chief/at-work?stream=main|<n>&since=<cursor>&open=<ids>` (`atWorkRoutes` in index.ts): anyone signed in (else
+  401), 400 for a bad stream, 404 for a thread that doesn't exist; the stream's latest 20 people's messages told in
+  the last 3 days (`toldMessages`, one SQL read of its last 60 messages; none told: nothing else read), the chief's
+  session from its team (`chiefTeam`, kept 10 s) and its terminal's state (`chiefNow`, kept 3 s), its own transcript
+  (`sessionFileOf` in agent-team.ts: `<CLAUDE_HOME>/projects/*/<session>.jsonl`) through the staff terminal's reader
+  made generic (`tailReader` in agent-term.ts: its last 8 MB once, then only what was appended; 4 kept), each block
+  at work with its steps since the cursor (`<epoch>.<rev>`, all on `reset`), a folded one's only when opened (`full`);
+  `no-store`. A block whose reply posted is kept in the admin's memory as it was (the latest 300), so it stays when
+  the transcript's tail moves on or the chief's session changes; after a restart it is made again from the transcript
+  while its steps are in the last 8 MB, else the pill as before. Asked after the page's load, only while the stream
+  is shown (General open, or the thread) and the tab visible, and only when one of its messages was told: every 2.5 s
+  while a block is at work or a message told has none yet, at once when what was told changes or a fold is opened,
+  else not; the chief's steps unreadable, every 15 s while a message waits. A reply posted while watched reads the
+  chat again at once. No migration, no stored data changed.
 - Data: migration 0048 (additive): `chief_attachments` (public id, message (set null when it goes), position, origin
   chief or user, who sent it and whether an admin, label, kind, type, extension, size, SHA-256, width, height,
   duration, state uploading/ready/removed and why, the parts received); not declared in schema.ts. A build live before

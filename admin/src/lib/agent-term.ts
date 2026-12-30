@@ -8,14 +8,15 @@ import { ingestTermLine, newTermParse, termSince, type TermDelta, type TermParse
  * read at all; one grown by more than TERM_TAIL_BYTES since, replaced or cut is read again from its tail (a new parse:
  * its cursors start over). Kept for the latest `kept` transcripts asked, whoever asks; two asks at once share one read.
  * Read-only. `resolve` finds an agent's transcript (index.ts: agent-team.ts agentFileOf, the tasks folder's link);
- * tested on files of its own (agent-term.test.ts).
+ * tested on files of its own (agent-term.test.ts). The same reader, with a parse of its own (`tailReader`), reads the
+ * chief's own transcript for the "at work" blocks under people's messages (chief/at-work-parse.ts).
  */
 
 export const TERM_TAIL_BYTES = 1024 * 1024;
 
 export type TermRead = { partial: boolean; delta: TermDelta };
 
-type Tracked = {
+type Tracked<P> = {
   abs: string;
   ino: number;
   /** where the next read starts: just past the last whole line */
@@ -23,9 +24,12 @@ type Tracked = {
   mtimeMs: number;
   /** read from its tail: what came before isn't in the parse */
   partial: boolean;
-  parse: TermParse;
+  parse: P;
   used: number;
 };
+
+/** What a reader makes of a transcript: a parse, fresh (`fromStart`: from the file's first byte), and a line into it. */
+export type TailParser<P> = { fresh(fromStart: boolean): P; line(parse: P, line: string): void };
 
 /** The whole lines between `from` and `to` (at most TERM_TAIL_BYTES), from the first newline when `skip` (a cut
  *  line); where the next read starts (a partial last line is read again next time). */
@@ -51,13 +55,17 @@ async function readTail(abs: string, from: number, to: number, skip: boolean, fe
   }
 }
 
-export function termReader(resolve: (sessionId: string, agentId: string) => Promise<string | null>, opts: { kept?: number; tail?: number } = {}) {
+/**
+ * The reader itself, for any parse of a transcript (the staff terminal's below; the chief's own for the "at work"
+ * blocks, chief/at-work-parse.ts): a transcript's parse kept up to date, read as said above.
+ */
+export function tailReader<P>(resolve: (sessionId: string, agentId: string) => Promise<string | null>, parser: TailParser<P>, opts: { kept?: number; tail?: number } = {}) {
   const kept = opts.kept ?? 32;
   const tail = opts.tail ?? TERM_TAIL_BYTES;
-  const tracked = new Map<string, Tracked>();
-  const inflight = new Map<string, Promise<Tracked | null>>();
+  const tracked = new Map<string, Tracked<P>>();
+  const inflight = new Map<string, Promise<Tracked<P> | null>>();
 
-  async function refresh(key: string, sessionId: string, agentId: string): Promise<Tracked | null> {
+  async function refresh(key: string, sessionId: string, agentId: string): Promise<Tracked<P> | null> {
     let t = tracked.get(key);
     let abs = t?.abs ?? (await resolve(sessionId, agentId));
     let st = abs ? await fs.stat(abs).catch(() => null) : null;
@@ -72,12 +80,13 @@ export function termReader(resolve: (sessionId: string, agentId: string) => Prom
     }
     if (!t || t.abs !== abs || t.ino !== st.ino || st.size < t.offset || st.size - t.offset > tail) {
       const from = Math.max(0, st.size - tail);
-      t = { abs, ino: st.ino, offset: from, mtimeMs: -1, partial: from > 0, parse: newTermParse(from === 0), used: 0 };
-      tracked.set(key, t);
-      t.offset = await readTail(abs, from, st.size, from > 0, (line) => ingestTermLine(t!.parse, line));
+      const tr: Tracked<P> = { abs, ino: st.ino, offset: from, mtimeMs: -1, partial: from > 0, parse: parser.fresh(from === 0), used: 0 };
+      t = tr;
+      tracked.set(key, tr);
+      tr.offset = await readTail(abs, from, st.size, from > 0, (line) => parser.line(tr.parse, line));
     } else if (st.size !== t.offset || st.mtimeMs !== t.mtimeMs) {
       const tr = t;
-      tr.offset = await readTail(abs, tr.offset, st.size, false, (line) => ingestTermLine(tr.parse, line));
+      tr.offset = await readTail(abs, tr.offset, st.size, false, (line) => parser.line(tr.parse, line));
     }
     t.mtimeMs = st.mtimeMs;
     t.used = Date.now();
@@ -89,12 +98,9 @@ export function termReader(resolve: (sessionId: string, agentId: string) => Prom
   }
 
   return {
-    /**
-     * One of a session's agents as its terminal shows it: the steps new or changed since `cursor` (all those kept,
-     * `reset`, for none or another parse's), and whether its start was before the tail read. Null when its transcript
-     * isn't there.
-     */
-    async read(sessionId: string, agentId: string, cursor: string | null): Promise<TermRead | null> {
+    /** A transcript's parse as of now (two asks at once share one read), and whether its start was before the tail
+     *  read; null when it isn't there. */
+    async get(sessionId: string, agentId: string): Promise<{ partial: boolean; parse: P } | null> {
       const key = `${sessionId}/${agentId}`;
       let p = inflight.get(key);
       if (!p) {
@@ -102,9 +108,26 @@ export function termReader(resolve: (sessionId: string, agentId: string) => Prom
         inflight.set(key, p);
       }
       const t = await p;
-      return t ? { partial: t.partial, delta: termSince(t.parse, cursor) } : null;
+      return t ? { partial: t.partial, parse: t.parse } : null;
     },
     /** how many transcripts are kept (for the tests) */
     size: () => tracked.size,
+  };
+}
+
+export function termReader(resolve: (sessionId: string, agentId: string) => Promise<string | null>, opts: { kept?: number; tail?: number } = {}) {
+  const reader = tailReader<TermParse>(resolve, { fresh: newTermParse, line: ingestTermLine }, opts);
+  return {
+    /**
+     * One of a session's agents as its terminal shows it: the steps new or changed since `cursor` (all those kept,
+     * `reset`, for none or another parse's), and whether its start was before the tail read. Null when its transcript
+     * isn't there.
+     */
+    async read(sessionId: string, agentId: string, cursor: string | null): Promise<TermRead | null> {
+      const t = await reader.get(sessionId, agentId);
+      return t ? { partial: t.partial, delta: termSince(t.parse, cursor) } : null;
+    },
+    /** how many transcripts are kept (for the tests) */
+    size: reader.size,
   };
 }

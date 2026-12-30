@@ -2569,3 +2569,145 @@ a.chf-pp-title {
     @apply size-11;
   }
 }
+
+/*
+ * The "at work" block under a person's message (at-work.tsx; the owner, 2026-12-30: "I'm blind while the cos is
+ * working"): while the chief works on it, in place of the "read by the chief" pill, a quiet card on the page's own
+ * ground (not the staff terminal's dark one: it reads as the message's state, and stays light under a phone's thumb),
+ * as wide as a message may be (30 rem at most), on the message's side; its header the amber of "working" pills, its
+ * lines in the ink with a symbol each ($ a command, ✎ an edit, · a call, ↳ staff, › its words), colours as the staff
+ * terminal's (edits amber, staff violet, its words sky, + green, − red) at the light theme's 700–800 and the dark
+ * one's 300–400, every text at least 4.5:1 on either ground. Folded: one quiet line that opens it again. Long lines
+ * wrap anywhere: never a sideways scroll on a phone.
+ */
+.chf-aw {
+  @apply mt-0.5 flex w-[30rem] max-w-full min-w-0 flex-col gap-1.5 rounded-xl border bg-background px-3 py-2 text-xs leading-5;
+}
+
+.chf-aw-head {
+  @apply flex min-w-0 items-center gap-1.5 text-foreground/75 dark:text-muted-foreground;
+}
+
+.chf-aw-head > .chf-spin,
+.chf-aw-fold > .chf-spin {
+  @apply mx-0.5 text-amber-700 dark:text-amber-300;
+}
+
+.chf-aw-title {
+  @apply min-w-0 flex-1 [overflow-wrap:anywhere];
+}
+
+.chf-aw-title strong {
+  @apply font-semibold text-amber-800 dark:text-amber-300;
+}
+
+.chf-aw-toggle {
+  @apply -ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-foreground/70 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground [&>svg]:size-3.5;
+}
+
+.chf-aw-lines {
+  @apply flex min-w-0 flex-col gap-0.5;
+}
+
+.chf-aw-line {
+  @apply flex min-w-0 items-baseline gap-1.5 text-foreground;
+}
+
+.chf-aw-sym {
+  @apply w-3 shrink-0 text-center font-mono text-foreground/65 dark:text-muted-foreground;
+}
+
+.chf-aw-text {
+  @apply min-w-0 [overflow-wrap:anywhere];
+}
+
+.chf-aw-text code {
+  @apply font-mono text-[11px];
+}
+
+.chf-aw-line[data-kind="say"] .chf-aw-text {
+  @apply text-sky-800 dark:text-sky-300;
+}
+
+.chf-aw-line[data-kind="edit"] .chf-aw-text,
+.chf-aw-line[data-kind="edit"] .chf-aw-sym {
+  @apply text-amber-800 dark:text-amber-300;
+}
+
+.chf-aw-line[data-kind="agent"] .chf-aw-text,
+.chf-aw-line[data-kind="agent"] .chf-aw-sym {
+  @apply text-violet-700 dark:text-violet-300;
+}
+
+.chf-aw-line[data-kind="mark"] .chf-aw-text {
+  @apply text-foreground/70 italic dark:text-muted-foreground;
+}
+
+.chf-aw-diff {
+  @apply shrink-0 whitespace-nowrap;
+}
+
+.chf-aw-diff [data-sign="plus"] {
+  @apply text-emerald-700 dark:text-emerald-400;
+}
+
+.chf-aw-diff [data-sign="minus"] {
+  @apply text-red-700 dark:text-red-400;
+}
+
+.chf-aw-tag {
+  @apply shrink-0 text-foreground/70 italic dark:text-muted-foreground;
+}
+
+.chf-aw-failed {
+  @apply shrink-0 rounded-sm bg-red-100 px-1 text-red-800 dark:bg-red-500/15 dark:text-red-300;
+}
+
+/* its latest call at work: a small block cursor that blinks (still when motion is reduced) */
+.chf-aw-run {
+  @apply inline-block h-2.5 w-1.5 shrink-0 translate-y-px bg-foreground/70;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chf-aw-run {
+    animation: chf-st-blink 1.1s steps(1, end) infinite;
+  }
+}
+
+.chf-aw-quiet {
+  @apply text-foreground/70 italic dark:text-muted-foreground;
+}
+
+.chf-aw-foot {
+  @apply flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden;
+}
+
+.chf-aw-act {
+  @apply inline-flex min-h-6 items-center gap-1 rounded-md text-xs font-medium text-foreground/80 underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring [&>svg]:size-3.5;
+}
+
+.chf-aw-fold {
+  @apply mt-0.5 inline-flex max-w-full min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-left text-xs text-foreground/70 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0;
+}
+
+.chf-aw-fold-words {
+  @apply min-w-0 [overflow-wrap:anywhere];
+}
+
+@media (forced-colors: active) {
+  .chf-aw-run {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}
+
+@media (pointer: coarse) {
+  .chf-aw-act,
+  .chf-aw-fold {
+    @apply min-h-11;
+  }
+
+  .chf-aw-toggle {
+    @apply size-11;
+  }
+}

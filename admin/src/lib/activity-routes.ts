@@ -94,6 +94,7 @@ export const API_ROUTES = [
   "/api/browsers/pair-code",
   "/api/chief",
   "/api/chief/answers",
+  "/api/chief/at-work",
   "/api/chief/attachments",
   "/api/chief/attachments/[id]",
   "/api/chief/attachments/[id]/complete",
