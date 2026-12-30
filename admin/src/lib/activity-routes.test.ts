@@ -108,7 +108,7 @@ describe("apiActionProps", () => {
     assert.equal(apiActionProps("GET", "/api/boards/12"), null);
     assert.equal(apiActionProps("HEAD", "/api/stats"), null);
     assert.equal(apiActionProps("POST", "/api/nope"), null);
-    for (const p of ["/api/login", "/api/logout", "/api/activity", "/api/narrate", "/api/tts", "/api/diagrams/validate"]) {
+    for (const p of ["/api/login", "/api/logout", "/api/activity", "/api/narrate", "/api/diagrams/validate"]) {
       assert.equal(apiActionProps("POST", p), null, p);
     }
   });

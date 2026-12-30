@@ -403,23 +403,11 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `src/lib/command-search.ts`): pages, projects and their tabs, terminals, a few actions. Code editors
   keep their own ⌘K / Ctrl+K, and a terminal its Ctrl+K.
 - **Voice / TTS pipeline.** Spoken output (alerts, Jarvis narration, Q&A answers)
-  goes through **one** entry point: `say(text, cfg, opts)` in `src/lib/tts.ts`.
-  Two engines, chosen in settings (`src/store/voice.ts` — `engine: 'kokoro' |
-  'browser'`, persisted to localStorage):
-  · **kokoro** (default) — POST `/api/tts` (`src/app/api/tts/route.ts`) proxies to
-    the **on-box Kokoro-FastAPI** container (Docker, `127.0.0.1:8880`, OpenAI-compat
-    `/v1/audio/speech`; override with `KOKORO_URL`). No API key, no per-use cost,
-    terminal text never leaves the box. The client decodes the MP3 and plays it
-    through a shared Web Audio graph (source → **AnalyserNode** → destination);
-    that analyser is handed to the orb's `reactor.setSpeakingSource()` so the
-    Jarvis cloud reacts to a **real** spectrum while speaking (not the synthetic
-    fallback in `jarvis-audio.ts`). A FIFO serializes utterances; `interrupt`
-    clears it. If the service is down the route returns 503 and `say()` falls back
-    to the browser voice — voice never hard-fails.
-  · **browser** — the OS Web Speech synthesizer (`src/lib/speech.ts`).
-  The Kokoro container is provisioned by `deploy/install.sh` (§11b, `INSTALL_TTS`,
-  Docker `--restart unless-stopped` — no systemd unit). Curated voice list +
-  picker: `KOKORO_VOICES` in `src/store/voice.ts`, `terminal-voice-controls.tsx`.
+  goes through **one** entry point: `say(text, cfg, opts)` in `src/lib/tts.ts`, which
+  speaks with the browser's own Web Speech synthesizer (`src/lib/speech.ts`); rate and
+  voice come from `src/store/voice.ts` (localStorage), the picker is
+  `terminal-voice-controls.tsx`. Kokoro, the on-box voice, was removed on 2026-12-30
+  (ticket #979); the code is in git history, so the feature can be revisited.
 - **sp and the cockpit** (`tools/sp`, its README). `sp` is the box from a terminal (on PATH, with the admin down
   too): who's using it by terminal / service / project / container, processes, agents, services, Docker, logs, and
   the Home widgets' twins (Load, Memory, Disk), with nice / pause / stop, restarts and `admin-ctl deploy`. A terminal

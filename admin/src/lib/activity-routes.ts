@@ -251,7 +251,6 @@ export const API_ROUTES = [
   "/api/terminals/[name]/cockpit",
   "/api/terminals/[name]/image",
   "/api/terminals/pastes/[file]",
-  "/api/tts",
   "/api/voice/call",
   "/api/voice/call/[id]/end",
   "/api/voice/tool",
@@ -280,7 +279,6 @@ const NOT_ACTIONS = new Set([
   "/api/login",
   "/api/logout",
   "/api/narrate",
-  "/api/tts",
   "/api/diagrams/validate",
   "/api/voice/tool",
 ]);

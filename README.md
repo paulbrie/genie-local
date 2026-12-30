@@ -100,12 +100,6 @@ for the hot-reload instance) and requires a login.
 - **Hold-to-talk Q&A.** Browser speech recognition captures your question and
   sends it to `POST /api/ask`. The server snapshots all terminals, Claude
   answers, and the answer is spoken aloud. An animated orb reacts to the audio.
-- **TTS engines.** The default is **Kokoro** (`POST /api/tts` proxies to a local
-  Kokoro-FastAPI container at `KOKORO_URL`, default `http://127.0.0.1:8880`,
-  OpenAI-compatible `/v1/audio/speech`). The alternative is the browser's Web
-  Speech voice. If Kokoro is unreachable, the route returns 503 and the client
-  falls back to the browser voice. **The Kokoro container is not provisioned by
-  this repo.** See [Known gaps](#known-gaps-and-doc-drift).
 
 ### VS Code
 - The sidebar has a **VS Code** link to `/vscode/` (outside the base path), and
@@ -231,7 +225,6 @@ flowchart TB
   Cron["cron (every minute)<br/>scripts/stats-history.mjs<br/>→ .stats-history/history.jsonl"]
   Tmux["tmux sessions admin-*"]
   Claude["claude CLI<br/>(agent runs, narrate/ask)"]
-  Kokoro["Kokoro-FastAPI :8880<br/>(optional, Docker)"]
   Host["systemd · docker · /proc · git"]
   Ctl["/usr/local/bin/admin-ctl<br/>/usr/local/bin/ft-nginx-reload<br/>/usr/local/bin/ft-logs-trim<br/>(root, scoped sudoers)"]
   MCP["tools/local-genie-mcp<br/>(stdio MCP, spawned by Claude Code)"]
@@ -246,7 +239,6 @@ flowchart TB
   Prod --> Cron
   Prod --> Tmux
   Prod --> Claude
-  Prod --> Kokoro
   Prod --> Host
   Prod -- "sudo -n" --> Ctl
   Prod --> Railway
@@ -299,7 +291,6 @@ All three are granted through `/etc/sudoers.d/admin-supervisor`.
 | 3002 | `admin.service` | Admin, production (`/admin`) |
 | 3003 | `admin-dev.service` | Admin, dev / hot reload (`/admin-dev`), on demand |
 | 5432 | PostgreSQL | Dashboard DB (localhost) |
-| 8880 | Kokoro-FastAPI (optional) | Local neural TTS |
 | per app | supervised apps | Whatever port you assign in the UI (routed under `/projects/…`) |
 
 > The admin instances bind to `127.0.0.1` (installer units use `-H 127.0.0.1`,
@@ -361,9 +352,8 @@ All three are granted through `/etc/sudoers.d/admin-supervisor`.
 | `agent-browser` | latest (`npm i -g agent-browser`) | Chrome live view, browser-using agents |
 | Playwright Chromium | matching `tools/package.json` | UI verification scripts in `tools/` |
 | *optional* code-server | latest | VS Code link |
-| *optional* Docker | any | Docker page, Kokoro TTS |
+| *optional* Docker | any | Docker page |
 | *optional* `@playwright/test` (global) | any | Chrome page screenshots |
-| *optional* Kokoro-FastAPI | any (Docker, `:8880`) | neural TTS (browser voice otherwise) |
 
 Hardware: the installer and prod build run comfortably on a small VM. Budget
 memory for the supervised apps and headless Chrome instances, which are about
@@ -723,8 +713,6 @@ journalctl -u admin.service -f
   `/admin/api/authcheck`, so it sits behind the dashboard login).
 - **Docker**: install Docker and add `genie` to the `docker` group for the
   Docker page.
-- **Kokoro TTS**: run a Kokoro-FastAPI container listening on
-  `127.0.0.1:8880`, or point `KOKORO_URL` at one.
 - **Chrome screenshots**: `sudo npm install -g @playwright/test`.
 
 Then open `https://admin.example.com/admin` in a real browser and log in. Add a
@@ -776,7 +764,6 @@ Where values come from:
 | `SERVICES_CURATED_PREFIXES` | unset | Comma-separated systemd unit prefixes shown in the Services page's curated view, in addition to the built-in `genie`, `admin` and `vps-`. |
 | `CLAUDE_HOME` | `~/.claude` of the service user | Source for the Claude page. |
 | `HOME` | `/home/genie` if unset | Passed to the `claude` CLI for narrate/ask. |
-| `KOKORO_URL` | `http://127.0.0.1:8880` | Kokoro-FastAPI (OpenAI-compatible) base URL for `/api/tts`. |
 | `RAILWAY_API_TOKEN` | unset (Railway page shows "not configured") | Account-scoped Railway API token. |
 | `RAILWAY_API_URL` | `https://backboard.railway.com/graphql/v2` | Railway GraphQL endpoint. |
 | `DIAGRAMS_API_KEY` | unset (disabled) | When set, `/api/diagrams*` also accepts `x-api-key: <value>` without a session. |
@@ -1037,7 +1024,7 @@ when the `x-api-key` matches. Unauthenticated `/api/*` calls get
 | Docker | `GET /api/docker` · `POST /api/docker/action` · `GET /api/docker/logs` |
 | Chrome | `GET /api/chrome` · `GET /api/chrome/pages?dir=` · `GET /api/chrome/screenshot?dir=&url=` · `POST /api/chrome/kill` |
 | Terminals | `GET/POST/DELETE /api/terminals` · `GET/POST/PATCH /api/terminals/[name]` · `POST /api/terminals/[name]/image` · WebSocket `<basePath>/pty` |
-| Voice | `POST /api/tts` `{text, voice?, speed?}` · `POST /api/narrate` · `POST /api/ask` `{question}` |
+| Voice | `POST /api/narrate` · `POST /api/ask` `{question}` |
 | Logs | `GET /api/logs` · `GET /api/logs/tail` |
 | Claude | `GET /api/claude/sessions` · `…/sessions/transcript` · `…/logs` · `…/logs/tail` · `…/memories` · `…/memories/read` |
 | DB explorer | `GET/POST /api/db/connections` · `PUT/DELETE /api/db/connections/[id]` · `GET /api/db/[id]/{databases,tables,test}` · `GET/POST/PATCH/DELETE /api/db/[id]/rows` · `POST /api/db/[id]/query` · `GET/POST /api/db/[id]/queries` · `DELETE /api/db/queries/[qid]` |
@@ -1316,9 +1303,7 @@ operators don't get surprised.
 - **Prod build command differs.** `install.sh` runs `npm run build`
   (`next build`, default bundler). `admin-ctl deploy` runs
   `next build --webpack` because of a Turbopack prerender failure.
-- **Not provisioned by any script here:** the Kokoro TTS container (contrary to
-  a note in `admin/AGENTS.md`), Docker, the global `@playwright/test` used for
-  Chrome screenshots.
+
 - **Re-running `install.sh`** generates a new DB password and `ALTER ROLE`s it,
   but keeps the existing `.env.local`. This desyncs Postgres auth. Upgrade with
   the in-place procedure above instead.
@@ -1377,10 +1362,6 @@ Run it from `admin/`, where `.env.local` lives, or export `DATABASE_URL`.
 **Spawned app dies with "Multiple bundler flags set: TURBOPACK=1, --webpack".**
 The runner strips `TURBOPACK`/`__NEXT*`/`NEXT_RUNTIME` from child envs. If you
 start apps another way from inside the admin's environment, strip them too.
-
-**Voice is robotic.**
-Kokoro isn't reachable, so `/api/tts` returns 503 and the client falls back to
-the browser voice. Run Kokoro-FastAPI on `:8880` or set `KOKORO_URL`.
 
 **Agent runs fail immediately.**
 Check that `claude` is on `PATH` for `genie` (or set `CLAUDE_BIN`) and is logged

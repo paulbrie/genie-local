@@ -7,43 +7,29 @@ import { useSubject } from "subjecto/react";
 import { Button } from "@/components/ui/button";
 import { loadVoices, speechSupported } from "@/lib/speech";
 import { say } from "@/lib/tts";
-import { hydrateVoice, KOKORO_VOICES, setVoice, voice } from "@/store/voice";
+import { hydrateVoice, setVoice, voice } from "@/store/voice";
 
 /**
- * Settings for the spoken terminal alerts: master toggle, which voice to use (the
- * on-box neural "Jarvis" voices or the OS browser voices), how fast, and a Test
- * button. The actual announcing is done app-wide by <TerminalVoiceMonitor> /
+ * Settings for the spoken terminal alerts: master toggle, which browser voice to
+ * use, how fast, and a Test button. The actual announcing is done app-wide by <TerminalVoiceMonitor> /
  * <TerminalNarrator>; this only edits the shared `voice` settings.
- *
- * The voice dropdown encodes the engine in its value (`kokoro:<id>` /
- * `browser:<uri>`) so a single control picks both engine and voice.
  */
 export function TerminalVoiceControls() {
   const [cfg] = useSubject(voice);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [hasBrowserVoices, setHasBrowserVoices] = useState(false);
   const [supported, setSupported] = useState(true);
 
   useEffect(() => {
     hydrateVoice();
-    const webAudio =
-      typeof window !== "undefined" &&
-      !!(
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext
-      );
-    setHasBrowserVoices(speechSupported());
-    // Kokoro needs only Web Audio; the browser voices need speechSynthesis.
-    setSupported(webAudio || speechSupported());
+    setSupported(speechSupported());
     void loadVoices().then(setVoices);
   }, []);
 
   if (!supported) {
     return (
       <p className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">
-        This browser can’t play synthesized speech — voice needs Web Audio (any
-        modern browser) or a Chromium-based browser’s speech synthesizer.
+        This browser can’t play synthesized speech — voice needs a
+        browser with a speech synthesizer (Chromium-based browsers have one).
       </p>
     );
   }
@@ -66,20 +52,7 @@ export function TerminalVoiceControls() {
     if (next && cfg.enabled) say("Jarvis online", cfg, { interrupt: true });
   };
 
-  // Encode engine + voice in one select value; parse it back on change.
-  const selectValue =
-    cfg.engine === "kokoro"
-      ? `kokoro:${cfg.kokoroVoice}`
-      : `browser:${cfg.voiceURI ?? ""}`;
-
-  const onVoiceChange = (v: string) => {
-    if (v.startsWith("kokoro:")) {
-      setVoice({ engine: "kokoro", kokoroVoice: v.slice("kokoro:".length) });
-    } else {
-      const uri = v.slice("browser:".length);
-      setVoice({ engine: "browser", voiceURI: uri || null });
-    }
-  };
+  const onVoiceChange = (uri: string) => setVoice({ voiceURI: uri || null });
 
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-md border p-2">
@@ -111,28 +84,17 @@ export function TerminalVoiceControls() {
       <select
         aria-label="Alert voice"
         title="Voice used for terminal alerts"
-        value={selectValue}
+        value={cfg.voiceURI ?? ""}
         onChange={(e) => onVoiceChange(e.target.value)}
         disabled={!cfg.enabled}
         className="h-7 max-w-[14rem] rounded-md border bg-background px-1 text-xs text-foreground disabled:opacity-50"
       >
-        <optgroup label="Jarvis voice — on-box, natural">
-          {KOKORO_VOICES.map((v) => (
-            <option key={v.id} value={`kokoro:${v.id}`}>
-              {v.label}
-            </option>
-          ))}
-        </optgroup>
-        {hasBrowserVoices && (
-          <optgroup label="Browser voices — robotic">
-            <option value="browser:">Automatic voice</option>
-            {voices.map((v) => (
-              <option key={v.voiceURI} value={`browser:${v.voiceURI}`}>
-                {v.name} ({v.lang})
-              </option>
-            ))}
-          </optgroup>
-        )}
+        <option value="">Automatic voice</option>
+        {voices.map((v) => (
+          <option key={v.voiceURI} value={v.voiceURI}>
+            {v.name} ({v.lang})
+          </option>
+        ))}
       </select>
 
       <label className="flex items-center gap-1 text-xs text-muted-foreground">

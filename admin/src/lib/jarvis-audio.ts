@@ -5,8 +5,8 @@
  *
  * Three sources feed the same smoothed band array:
  *  - LISTENING: a real mic stream through a Web Audio AnalyserNode (true FFT).
- *  - SPEAKING:  a real FFT when the neural (Kokoro) voice is playing — its Web
- *    Audio graph hands us its AnalyserNode via `setSpeakingSource`. When that's
+ *  - SPEAKING:  a real FFT when a Web Audio source hands us its AnalyserNode via
+ *    `setSpeakingSource` (nothing does since Kokoro was removed). When that's
  *    absent (the browser Web Speech voice, whose output browsers WON'T route into
  *    an AnalyserNode), we fall back to a SYNTHETIC, formant-shaped spectrum so the
  *    cloud still comes alive.
@@ -33,7 +33,7 @@ export class AudioReactor {
   /**
    * Register (or clear) the AnalyserNode the neural voice plays through, so the
    * SPEAKING branch can read a real spectrum instead of the synthetic fallback.
-   * Called by src/lib/tts.ts when it builds its Web Audio graph.
+   * For a Web Audio speech source (none today).
    */
   setSpeakingSource(analyser: AnalyserNode | null) {
     this.speakAnalyser = analyser ?? undefined;

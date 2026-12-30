@@ -4,7 +4,6 @@ import { useEffect, useRef } from "react";
 import { useSubject } from "subjecto/react";
 
 import { reactor } from "@/lib/jarvis-audio";
-import { isSpeaking as ttsSpeaking } from "@/lib/tts";
 import { jarvis } from "@/store/jarvis";
 import { hydrateVoice, voice } from "@/store/voice";
 import { Z_GLOBAL_OVERLAY } from "@/lib/z-layers";
@@ -130,10 +129,9 @@ export function JarvisOrb() {
       const t = nowTs - start;
       const st = jarvis.getValue();
       const speaking =
-        ttsSpeaking() ||
-        (typeof window !== "undefined" && "speechSynthesis" in window
+        typeof window !== "undefined" && "speechSynthesis" in window
           ? window.speechSynthesis.speaking
-          : false);
+          : false;
 
       // Manage the mic exactly while listening (real spectrum).
       if (st.listening && !micOn && !micPending) {
