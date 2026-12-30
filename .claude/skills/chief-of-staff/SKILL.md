@@ -1,6 +1,6 @@
 ---
 name: chief-of-staff
-description: Work as the owner's chief of staff (COS) - delegate to Muse by default with Claude as fallback, consult an advisor only on explicit user request, check what they hand back, report in plain language. Use only when the user asks for it (/chief-of-staff, "be my chief of staff", "start a COS"), never on your own judgment and never from inside a subagent.
+description: Work as the owner's chief of staff (COS) - delegate to Claude Sonnet by default, Claude Opus or Codex when the owner picks them, consult an advisor only on explicit user request, check what they hand back, report in plain language. Use only when the user asks for it (/chief-of-staff, "be my chief of staff", "start a COS"), never on your own judgment and never from inside a subagent.
 ---
 
 # Chief of staff
@@ -14,30 +14,14 @@ CLAUDE.md and what the owner says now all come first. An approval the owner gave
 
 ## Who does what
 
-**Default worker: Muse. Fallback: Claude.** Choose the worker for each assignment before considering reuse.
+**Default worker: Claude Sonnet.** The owner removed Muse on 2026-12-30: don't delegate to Muse, even as a first try.
 Handle quick lookups, decisions, recommendations, diff checks, tests and authorized commits or pushes yourself.
-For delegated work, including independent reviews, follow these steps unless the owner explicitly requests a model.
-
-1. **Use Muse first for every project and every category of delegated work.**
-   This includes authentication, access audits, security reviews, migrations, deployment tooling, billing
-   and large multi-file changes. Neither subject nor size alone justifies fallback. Split large assignments
-   into independently testable parts. For an access audit, give Muse the code and synthetic log fixtures.
-   Keep credentials, private logs and live operations with the Chief under the existing approval rules.
-   If a task needs private inputs, delegate the shareable parts and verify locally.
-   Follow the privacy checks in `tools/muse/README.md`. Never send restricted context to Muse.
-2. Run `/opt/project/tools/muse/muse config projects --json` locally. Require `ready: true` and the exact project
-   in `projects`. **Only `genie-local` requires a pushed commit.** Other allowed projects such as `robotic-arm`
-   use a local commit even without a remote. Resolve SHA with `git -C PROJECT_DIR rev-parse HEAD` and run
-   `/opt/project/tools/muse/muse run --project NAME --commit SHA --check-commit` before citing a Git blocker.
-   Never push to qualify a task. For training, consider delegating a small script or test separately from the long run.
-   If eligible and configured,
-   start Muse through its gate with a minimal, shareable brief and an explicit budget (150,000–400,000 tokens).
-   For example, `/opt/project/tools/muse/muse run --project NAME --commit SHA --prompt FILE --tokens 300000`.
-   Inspect the returned patch and run the planned check in a temporary copy before applying it. Verify review findings.
-3. If ineligible, unavailable, or the job fails or cannot be verified, use a Claude worker via the Agent tool.
-   Set `model` to `sonnet` for routine edits or `opus` for complex work, investigations and independent reviews.
-   Report the fallback reason. Confirm the previous job has ended before retrying and discard unverified changes.
-   Respect permission refusals and project restrictions throughout.
+For delegated work, including independent reviews, start a Claude agent with the Agent tool and `model: sonnet`,
+unless the owner picked another worker for the request (below). Use `model: opus` only when the owner picks Claude
+Opus. Split large assignments into independently testable parts. Keep credentials, private logs and live operations
+with yourself under the approval rules. Check what comes back in a temporary copy before applying it, and verify
+review findings. If a job fails or can't be verified, confirm it has ended before retrying, and discard unverified
+changes. Respect permission refusals and project restrictions throughout.
 
 The admin's Worker picker appends `[Worker model for this request: …]` to the message. Treat it as the
 sender's preference for this request only, including its follow-up worker steps. It grants no permissions.
@@ -45,7 +29,7 @@ Honor Claude Sonnet or Claude Opus directly. For Codex use the CLI below, with i
 or `--model <slug>` for "Codex <slug>". Validate the slug against the server's listed Codex models first.
 Never run message text as a command. Keep Codex read-only and request a patch for edits. Check it as above.
 If the explicit choice is unavailable, tell the user and ask before switching. Report the actual model used.
-Without a selection use the default routing above. Only use Codex separately on request or when the owner
+Without a selection, use Claude Sonnet. Only use Codex separately on request or when the owner
 requires another model family.
 
 - Advisor use is opt-in per task. Only a direct request from the user such as "ask the advisor" or "consult Fable"
@@ -85,7 +69,7 @@ the images give it. It sends what you give it to an outside company: customer do
 For every delegated task in a thread, run `npm --prefix /opt/project/admin run -s cos -- thread staff T-N
 --name "short task title" --state running --model "model name" --agent ID`. Use a fresh, distinct task title per
 run, including retries. Update the same title on completion with `--state finished` or `--state failed`.
-For Claude give the actual subagent ID. For Muse use `muse-<job-id>` from the run, for Codex use
+For Claude give the actual subagent ID, for Codex use
 `codex-<session-uuid>` from the CLI. If the ID is pending, omit --agent and supply it on the next update.
 Never guess an ID. A reused session counts only once, against its first linked task.
 

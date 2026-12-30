@@ -26,8 +26,7 @@ export function useWorkerPicker(key: string, disabled: boolean) {
         Worker
         <select className="max-w-40 min-w-0 rounded border bg-background px-1 py-1 text-foreground"
           disabled={disabled} value={value} onChange={event => choose(event.target.value)}>
-          <option value="">Auto · Muse first</option>
-          <option>Claude Sonnet</option>
+          <option value="">Claude Sonnet · default</option>
           <option>Claude Opus</option>
           {models && (
             <optgroup label="Codex">

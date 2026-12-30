@@ -389,14 +389,10 @@ bubblewrap, in a capped scope; nothing touched the project itself.
 
 ### The Chief of Staff's routing rule
 
-**Use Muse first for every project** and every kind of delegated
-work unless the user chooses another model. This includes authentication,
-security and access audits, migration scripts, deployment tooling, billing
-and multi-file projects. Split larger jobs into verifiable parts. For example,
-Muse can build the access audit parser, UI and tests using synthetic log
-entries. The Chief checks the results locally against actual server behavior.
-Keep credentials and private logs out of prompts and fixtures. Production
-actions and spending still follow the owner's approval rules.
+The owner removed Muse from the Chief of Staff's routing on 2026-12-30: the
+Chief delegates to Claude Sonnet by default, and to Claude Opus or Codex when
+the owner picks them (`.claude/skills/chief-of-staff/SKILL.md`). The gate and
+this tool stay installed; the admin's "doing now" line still asks Muse.
 
 Check `muse config projects --json` for readiness and project permission.
 Use Claude as fallback if the gate excludes the project, Muse is unavailable,
