@@ -221,6 +221,7 @@ export const API_ROUTES = [
   "/api/project-memory",
   "/api/project-memory/history",
   "/api/projects",
+  "/api/projects/[slug]/rename",
   "/api/projects/[slug]/scripts",
   "/api/projects/[slug]/star",
   "/api/projects/[slug]/tasks",

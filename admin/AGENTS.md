@@ -2085,10 +2085,12 @@ ticket sheet), at the caret. The paths mentioned lately are kept in `localStorag
 `lib/mentions/recent.ts`) and sent as `recent` so the server ranks them first.
 - **What it lists** (`lib/mentions/files.ts`): with a project (a thread's known project, a ticket's), that project's
   paths as they are; with none (General), every project's under `PROJECTS_ROOT` as `<folder>/<path>` plus this server's own
-  checkout as `genie-local/…`; `cluj-twin/` narrows to one. The checkout's name (`GENIE_LOCAL_NAME`, default `genie-local`,
-  read once in `mentionBases`) **always means the checkout root** (`GENIE_LOCAL_ROOT`, else `PROJECTS_ROOT`'s parent, its
+  checkout as `spiridush-local/…`; `cluj-twin/` narrows to one. The checkout's name (`GENIE_LOCAL_NAME`, default
+  `spiridush-local` since 2026-12-31, read once in `mentionBases`) **always means the checkout root** (`GENIE_LOCAL_ROOT`, else `PROJECTS_ROOT`'s parent, its
   `projects/` left out), in listing, resolving and the MCP alike: a `projects/` folder of that name (an old clone) is never
-  used for mentions. General reads every project at once (8 at a time) within 2.5 s: what is ready answers (`truncated`), the
+  used for mentions. `genie-local`, its name until then, stays an **alias** (`genieAliases`, `isGenieName`) that means the
+  checkout too, so older messages and tickets still resolve; a name set with `GENIE_LOCAL_NAME` keeps the alias (unless it
+  is `genie-local` itself). General reads every project at once (8 at a time) within 2.5 s: what is ready answers (`truncated`), the
   rest finishes into the cache for the next keystroke. Per folder: `git ls-files -z --cached --others --exclude-standard` (execFile) when the folder is itself
   a repository's top, else a bounded breadth-first walk (links not followed; `.git`, `node_modules`, `.next*`, `dist`,
   `build`, `coverage`, `target`, `venv`, `.venv`, `__pycache__` skipped). Caps `MENTION_LIMITS`: 50,000 files a folder, 3 s,
@@ -2781,3 +2783,37 @@ ticket sheet), at the caret. The paths mentioned lately are kept in `localStorag
   taking every field as sent, the token's lifetime (undocumented), `require_origin_header` (set off for the server's
   token request), voice quality, French recognition of thread numbers and project names, Safari on an iPhone, a locked
   phone, real latency, the bill.
+
+
+## Renaming a project (T-147)
+
+The admin names a project after its folder, so a folder renamed by hand is a new, empty project to the next scan
+(`pruneVanishedProjects` archives the old one with its tickets). **Rename project…** (the project header's button and the
+sidebar's right-click; `components/rename-project-dialog.tsx`) moves the folder and the admin's records together:
+`GET /api/projects/<slug>/rename?to=<name>` previews (what changes, what stays, or the refusals), `POST {"to"}` does it
+(`lib/project-rename.ts`; admins only: the shared login or a user whose role is admin, 403 for a member; behind the
+session and origin checks). Pure rules and the lists in `lib/project-rename-core.ts`, the database part in
+`lib/project-rename-store.ts` (both tested; the store's test needs `RENAME_TEST_DATABASE_URL`, a migrated throwaway database).
+- **Refuses** (all reasons at once, in words): a name that isn't `^[a-z0-9][a-z0-9-]{0,62}$`; the name already a folder,
+  file or link in the projects folder, or a project row (archived ones too); anything of the project running (the runner's
+  slugs, assigned to the longest (project, app) prefix so `genie` doesn't claim `genie-local-…`); any tmux pane, in any session,
+  whose working folder is in the project's (`tmux list-panes -a`: it would keep the old path), named by terminal; a folder
+  that is the projects folder itself, not directly in it, not named like its slug, missing, a link or not a folder.
+- **Updates**, in ONE transaction with the folder's `fs.rename` (the rename is the transaction's last step: it failing
+  rolls the rows back, the commit failing puts the folder back, and says where it is if that fails too): `projects.slug`
+  and `path`, every `apps.path` under the folder, and the four text columns that hold a slug (the audit of 2026-12-31):
+  `chief_threads.project`, `chief_decisions.project`, `mcp_tasks.project`, `usage_daily.project`. Everything else is by
+  `project_id` and follows (tickets, notes, stars, git credentials, portal, Vercel, Railway, mail requests). Then, which may
+  fail without undoing the rename (a warning says what to do): the review settings keyed by repo path
+  (`moveReviewConfig`), `.machines/<slug>.json`, and the projects' nginx include (`applyNginx`).
+- **Never beside a scan** (`lib/scan-lock.ts`, tested): `scanAndPersist` and `rescanProject` read the folders first and persist
+  and prune after, so a rename committing in between made the scan add an empty project under the old name and archive the
+  renamed one (which `getArchivedSlugs` then hides from every scan). Scans take the lock (an in-process promise chain on
+  globalThis, and `pg_advisory_lock` on a dedicated pool connection, so the dev admin's scan counts too) and wait; the rename
+  takes it with `pg_try_advisory_lock` for its checks, rows and folder move, and **refuses** with "A scan of the projects is
+  running" when a scan has it. After the commit it looks for a row of the old name made meanwhile (an admin without the
+  lock) and warns.
+- **Leaves**: the runner's `/tmp/projects/<slug>-…` logs, pids and units; review results already written; `status_snapshots`
+  history and `mail_work.listed`; an app's own `basePath`; absolute paths written inside the project (venvs, builds, `.env`,
+  git worktrees), units and cron lines outside it; Claude Code's per-folder history (`~/.claude/projects/…`); a mail
+  address's old `+<slug>` tag; the old URLs (404).

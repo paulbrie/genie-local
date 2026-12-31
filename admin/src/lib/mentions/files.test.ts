@@ -46,10 +46,13 @@ before(async () => {
   await w(path.join(plain, "app/server.py"));
   await w(path.join(plain, "app/.env.local"));
   await w(path.join(plain, "app/creds/secrets.json"));
-  // genie-local's own checkout, with a projects/ folder that is not offered as its own
+  // spiridush-local's own checkout, with a projects/ folder that is not offered as its own
   await w(path.join(base, "checkout/admin/page.ts"));
   await w(path.join(base, "checkout/projects/dup/x.ts"));
   // an old clone under projects/ named like the checkout, with other files
+  await w(path.join(projects, "spiridush-local/admin/stale.ts"));
+  await w(path.join(projects, "spiridush-local/OLD.md"));
+  // and one under the checkout's older name, which is an alias of it
   await w(path.join(projects, "genie-local/admin/stale.ts"));
   await w(path.join(projects, "genie-local/OLD.md"));
   await fs.symlink(path.join(base, "checkout"), path.join(projects, "plain/link"));
@@ -121,18 +124,18 @@ describe("what an @ offers", () => {
     assert.equal(r.scope, "project");
     assert.deepEqual(r.items[0], { path: "src/main.ts", dir: false });
   });
-  it("no project: every project's, named first, and genie-local's own without its projects/", async () => {
+  it("no project: every project's, named first, and spiridush-local's own without its projects/", async () => {
     clearMentionCache();
     const r = await searchMentions(null, "page");
     assert.equal(r.scope, "all");
-    assert.deepEqual(r.items.map((i) => i.path), ["genie-local/admin/page.ts"]);
+    assert.deepEqual(r.items.map((i) => i.path), ["spiridush-local/admin/page.ts"]);
     assert.ok((await searchMentions(null, "main")).items.some((i) => i.path === "withgit/src/main.ts"));
     assert.equal((await searchMentions(null, "dup")).items.some((i) => i.path.includes("projects/dup")), false);
   });
   it("typing a project's name and a slash narrows to it", async () => {
     const r = await searchMentions(null, "plain/");
     assert.ok(r.items.length > 0 && r.items.every((i) => i.path.startsWith("plain/")));
-    assert.deepEqual((await searchMentions(null, "")).items.map((i) => i.path), ["genie-local/", "plain/", "withgit/"].sort((a, b) => a.localeCompare(b)));
+    assert.deepEqual((await searchMentions(null, "")).items.map((i) => i.path), ["spiridush-local/", "plain/", "withgit/"].sort((a, b) => a.localeCompare(b)));
   });
   it("never lists a secret, whatever is typed", async () => {
     for (const q of [".env", "env", "secret", "id_rsa", "ssh", "creds"]) {
@@ -159,27 +162,40 @@ describe("the checkout's name and a stale clone of it under projects/", () => {
   it("lists and finds the checkout, never the clone, in General and as a project", async () => {
     clearMentionCache();
     const roots = await mentionRoots(null);
-    assert.equal(roots.filter((r) => r.name === "genie-local").length, 1);
-    assert.equal(roots.find((r) => r.name === "genie-local")?.dir, path.join(base, "checkout"));
-    const all = (await searchMentions(null, "genie-local/")).items.map((i) => i.path);
-    assert.ok(all.includes("genie-local/admin/page.ts"));
+    assert.equal(roots.filter((r) => r.name === "spiridush-local").length, 1);
+    assert.equal(roots.find((r) => r.name === "spiridush-local")?.dir, path.join(base, "checkout"));
+    const all = (await searchMentions(null, "spiridush-local/")).items.map((i) => i.path);
+    assert.ok(all.includes("spiridush-local/admin/page.ts"));
     assert.ok(!all.some((p) => /stale|OLD/.test(p)));
-    const own = (await searchMentions("genie-local", "")).items.map((i) => i.path);
+    const own = (await searchMentions("spiridush-local", "")).items.map((i) => i.path);
     assert.ok(own.includes("admin/") && !own.includes("OLD.md"));
-    assert.ok(!(await searchMentions("genie-local", "stale")).items.some((i) => i.path.includes("stale")));
-    const c = await checkMentions(["genie-local/admin/page.ts", "genie-local/OLD.md", "admin/page.ts", "OLD.md"], "genie-local");
-    assert.equal(c["genie-local/admin/page.ts"]?.abs, path.join(base, "checkout/admin/page.ts"));
+    assert.ok(!(await searchMentions("spiridush-local", "stale")).items.some((i) => i.path.includes("stale")));
+    const c = await checkMentions(["spiridush-local/admin/page.ts", "spiridush-local/OLD.md", "admin/page.ts", "OLD.md"], "spiridush-local");
+    assert.equal(c["spiridush-local/admin/page.ts"]?.abs, path.join(base, "checkout/admin/page.ts"));
     assert.equal(c["admin/page.ts"]?.abs, path.join(base, "checkout/admin/page.ts"));
-    assert.equal(c["genie-local/OLD.md"], null);
+    assert.equal(c["spiridush-local/OLD.md"], null);
     assert.equal(c["OLD.md"], null);
   });
+  it("genie-local, its old name, still finds the checkout (older messages), never the clone under that name", async () => {
+    clearMentionCache();
+    assert.equal((await mentionRoots(null)).some((r) => r.name === "genie-local"), false, "not listed twice, nor as a project");
+    assert.equal((await mentionRoots("genie-local"))[0].dir, path.join(base, "checkout"));
+    const own = (await searchMentions("genie-local", "")).items.map((i) => i.path);
+    assert.ok(own.includes("admin/") && !own.includes("OLD.md"));
+    const c = await checkMentions(["genie-local/admin/page.ts", "genie-local/OLD.md", "admin/page.ts"], "genie-local");
+    assert.equal(c["genie-local/admin/page.ts"]?.abs, path.join(base, "checkout/admin/page.ts"));
+    assert.equal(c["genie-local/OLD.md"], null);
+    assert.equal(c["admin/page.ts"]?.abs, path.join(base, "checkout/admin/page.ts"));
+  });
   it("follows GENIE_LOCAL_NAME", async () => {
-    process.env.GENIE_LOCAL_NAME = "spiridush-local";
+    process.env.GENIE_LOCAL_NAME = "genie-local";
     try {
       clearMentionCache();
       const names = (await mentionRoots(null)).map((r) => r.name);
-      assert.ok(names.includes("spiridush-local") && names.includes("genie-local"), names.join());
-      assert.equal((await mentionRoots(null)).find((r) => r.name === "genie-local")?.dir, path.join(projects, "genie-local"));
+      assert.ok(names.includes("genie-local") && names.includes("spiridush-local"), names.join());
+      assert.equal((await mentionRoots(null)).find((r) => r.name === "genie-local")?.dir, path.join(base, "checkout"));
+      // (the name it set is the checkout's; the default name's folder is an ordinary project then)
+      assert.equal((await mentionRoots(null)).find((r) => r.name === "spiridush-local")?.dir, path.join(projects, "spiridush-local"));
     } finally {
       delete process.env.GENIE_LOCAL_NAME;
       clearMentionCache();

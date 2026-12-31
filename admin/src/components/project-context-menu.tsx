@@ -7,6 +7,7 @@ import {
   KanbanSquare,
   ListChecks,
   NotebookPen,
+  Pencil,
   Play,
   RotateCw,
   ExternalLink,
@@ -35,6 +36,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { useStarred } from "@/components/project-star";
+import { RenameProjectDialog } from "@/components/rename-project-dialog";
 import { StatusDot } from "@/components/ui/status-dot";
 import { BASE_PATH } from "@/lib/config";
 import type { RunStatus } from "@/lib/runner";
@@ -87,6 +89,7 @@ export function ProjectContextMenu({
   const starred = useStarred(slug, listed);
   const [apps, setApps] = useState<AppScripts[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const base = `/projects/${encodeURIComponent(slug)}`;
 
   const go = (href: string) => {
@@ -137,6 +140,7 @@ export function ProjectContextMenu({
   const scriptCount = apps?.reduce((n, a) => n + a.scripts.length, 0) ?? 0;
 
   return (
+    <>
     <ContextMenu onOpenChange={(open) => open && void load()}>
       <ContextMenuTrigger>{children}</ContextMenuTrigger>
       <ContextMenuContent className="w-52">
@@ -263,11 +267,18 @@ export function ProjectContextMenu({
           <Star className={starred ? "star-on" : undefined} />
           {starred ? "Unstar" : "Star"}
         </ContextMenuItem>
+        <ContextMenuItem onClick={() => setRenaming(true)}>
+          <Pencil />
+          Rename project…
+        </ContextMenuItem>
         <ContextMenuItem onClick={() => go("/projects")}>
           <FileCode2 />
           All projects
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+    {/* (beside the menu, not in it: the menu closes when an item is chosen, and the dialog stays) */}
+    {renaming && <RenameProjectDialog slug={slug} onClose={() => setRenaming(false)} />}
+    </>
   );
 }

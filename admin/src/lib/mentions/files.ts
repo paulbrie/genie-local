@@ -7,7 +7,7 @@ import path from "node:path";
 
 import { fileRoots, PathError, rootOf } from "@/lib/files/guard";
 
-import { isMentionable, isMentionSecret, mentionBases, resolveMention, rootOfName } from "./core.mjs";
+import { isGenieName, isMentionable, isMentionSecret, mentionBases, resolveMention, rootOfName } from "./core.mjs";
 import { rankPaths } from "./rank";
 
 export const MENTION_LIMITS = { files: 50_000, ms: 3_000, results: 50, cacheMs: 30_000, checks: 50, recent: 30, overallMs: 2_500, parallel: 8 } as const;
@@ -127,7 +127,7 @@ export type MentionRoot = { name: string; dir: string };
 
 /**
  * The folders a request can see: the one project named (checked against the explorer's roots), or, with none, every
- * project of the server and the genie-local checkout. A project that is not there is a PathError 404.
+ * project of the server and this server's own checkout (spiridush-local). A project that is not there is a PathError 404.
  */
 export async function mentionRoots(project: string | null): Promise<MentionRoot[]> {
   const bases = mentionBases();
@@ -147,7 +147,7 @@ export async function mentionRoots(project: string | null): Promise<MentionRoot[
   const list: MentionRoot[] = [];
   for (const d of names) {
     // (a projects/ folder with the checkout's name is an old clone: never offered)
-    if (!d.isDirectory() || d.name.startsWith(".") || d.name === bases.genieName) continue;
+    if (!d.isDirectory() || d.name.startsWith(".") || isGenieName(d.name, bases)) continue;
     const dir = path.join(bases.projectsRoot, d.name);
     if (await ok(dir)) list.push({ name: d.name, dir });
   }
@@ -156,7 +156,7 @@ export async function mentionRoots(project: string | null): Promise<MentionRoot[
   return list;
 }
 
-/** (genie-local's own listing leaves out projects/: each project is offered as itself) */
+/** (the checkout's own listing leaves out projects/: each project is offered as itself) */
 const isProjectsFolder = (p: string) => p === "projects" || p.startsWith("projects/");
 
 export type MentionHit = { path: string; dir: boolean };
@@ -164,12 +164,12 @@ export type MentionSearch = { items: MentionHit[]; truncated: boolean; scope: "p
 
 /**
  * What an `@` offers for `q`. With a project: its paths as they are (`src/app.ts`). Without: each project's, prefixed by
- * its folder name (`cluj-twin/src/main.js`), and genie-local's as `genie-local/…`; typing `cluj-twin/` narrows to it.
+ * its folder name (`cluj-twin/src/main.js`), and the checkout's as `spiridush-local/…`; typing `cluj-twin/` narrows to it.
  */
 export async function searchMentions(project: string | null, q: string, recent: readonly string[] = []): Promise<MentionSearch> {
   const roots = await mentionRoots(project);
-  const limit = MENTION_LIMITS.results, genie = mentionBases().genieName;
-  const extraOf = (r: MentionRoot) => (r.name === genie ? isProjectsFolder : () => false);
+  const limit = MENTION_LIMITS.results, bases = mentionBases();
+  const extraOf = (r: MentionRoot) => (isGenieName(r.name, bases) ? isProjectsFolder : () => false);
   if (project) {
     const l = await listingOf(roots[0].dir, extraOf(roots[0]));
     return { items: rankPaths(l.entries, q, { recent, limit }).map((r) => ({ path: r.path, dir: r.dir })), truncated: l.truncated, scope: "project" };

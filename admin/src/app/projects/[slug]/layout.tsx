@@ -5,6 +5,7 @@ import { DeleteProjectButton } from "@/components/delete-project-button";
 import { ProjectFrame } from "@/components/project-frame";
 import { ProjectStarButton } from "@/components/project-star";
 import { ProjectTabNav } from "@/components/project-tab-nav";
+import { RenameProjectButton } from "@/components/rename-project-dialog";
 import { RescanProjectButton } from "@/components/rescan-project-button";
 import { RestoreProjectButton } from "@/components/restore-project-button";
 import { getNotes, getProduction, getTasks } from "@/lib/data";
@@ -83,6 +84,7 @@ export default async function ProjectLayout({
         </div>
         <div className="ml-auto flex items-center gap-2">
           <RescanProjectButton slug={project.slug} />
+          {!project.archived && <RenameProjectButton slug={project.slug} />}
           {!project.archived && <DeleteProjectButton slug={project.slug} />}
         </div>
       </div>

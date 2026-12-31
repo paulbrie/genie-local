@@ -15,21 +15,34 @@ const within = (p, root) => {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 };
 
+export const DEFAULT_GENIE_NAME = "spiridush-local";
+/** Names the checkout had before (mentions already written with them still resolve). */
+export const LEGACY_GENIE_NAMES = ["genie-local"];
+
+/** Whether `name` is the checkout's: its name, or an alias of it. */
+export const isGenieName = (name, bases) => name === bases.genieName || (bases.genieAliases ?? []).includes(name);
+
 /**
  * The roots a mention can name: where the projects are, and this server's own checkout (genieRoot) under the name
- * `genieName` (GENIE_LOCAL_NAME, else "genie-local": the one place it is read). That name always means the checkout; a
- * folder of the same name under projects/ (an old clone) is never used for mentions.
+ * `genieName` (GENIE_LOCAL_NAME, else "spiridush-local": the one place it is read). That name always means the checkout; a
+ * folder of the same name under projects/ (an old clone) is never used for mentions. "genie-local", the name it had
+ * until 2026-12-31, stays an alias (`genieAliases`) that means the checkout too, so older messages still resolve.
  */
 export function mentionBases(env = process.env) {
   const projectsRoot = path.resolve(env.PROJECTS_ROOT ?? "/opt/project/projects");
-  const genieName = (env.GENIE_LOCAL_NAME ?? "").trim() || "genie-local";
-  return { projectsRoot, genieRoot: path.resolve(env.GENIE_LOCAL_ROOT ?? path.dirname(projectsRoot)), genieName };
+  const genieName = (env.GENIE_LOCAL_NAME ?? "").trim() || DEFAULT_GENIE_NAME;
+  return {
+    projectsRoot,
+    genieRoot: path.resolve(env.GENIE_LOCAL_ROOT ?? path.dirname(projectsRoot)),
+    genieName,
+    genieAliases: LEGACY_GENIE_NAMES.filter((n) => n !== genieName),
+  };
 }
 
 /** The folder of a project, or of the checkout by its name, or null: a real folder, not hidden. */
 export async function rootOfName(name, bases = mentionBases()) {
   if (!name || name.startsWith(".") || name.includes("/") || name.includes("\\") || name.includes("\0")) return null;
-  if (name === bases.genieName) return bases.genieRoot;
+  if (isGenieName(name, bases)) return bases.genieRoot;
   const own = path.join(bases.projectsRoot, name);
   const st = await fs.lstat(own).catch(() => null);
   return st?.isDirectory() ? own : null;

@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { unshielded } from "@/lib/oom-shield.mjs";
+import { moveReviewRepos, reviewReposIn, type ReviewConfig } from "@/lib/project-rename-core";
 import { getProjectDetail } from "@/lib/scan";
 
 import { pushBudgetMs, withDefaults, type Finding, type ReviewSettings } from "./core.mjs";
@@ -137,6 +138,21 @@ async function writeConfig(c: Config) {
   const tmp = `${CONFIG}.${process.pid}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(c, null, 1));
   await fs.rename(tmp, CONFIG);
+}
+
+/** How many repos of `dir` (a project's folder) have review settings: what the Rename action will move. */
+export async function reviewConfigCounts(dir: string): Promise<number> {
+  return reviewReposIn((await readConfig()) as ReviewConfig, dir);
+}
+
+/**
+ * A project was renamed (project-rename.ts): its repos' settings, keyed by path, move to the new folder, and their
+ * `project` to the new slug. Returns how many moved. (Results already written keep the old name.)
+ */
+export async function moveReviewConfig(from: string, to: string, oldSlug: string, newSlug: string): Promise<number> {
+  const { config, moved } = moveReviewRepos((await readConfig()) as ReviewConfig, from, to, oldSlug, newSlug);
+  if (moved > 0) await writeConfig(config as Config);
+  return moved;
 }
 
 /** The project's git repos: its apps that are one. */

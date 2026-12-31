@@ -52,7 +52,7 @@ describe("/api/files?op=mentions", () => {
     const j = await (await get(`op=mentions&q=util`)).json();
     assert.equal(j.scope, "all");
     assert.equal(j.items[0].path, "beta/lib/util.ts");
-    assert.ok((await (await get(`op=mentions&q=page`)).json()).items.some((i: { path: string }) => i.path === "genie-local/admin/page.ts"));
+    assert.ok((await (await get(`op=mentions&q=page`)).json()).items.some((i: { path: string }) => i.path === "spiridush-local/admin/page.ts"));
   });
   it("never lists a secret file", async () => {
     for (const q of ["env", "id_rsa", ""]) {

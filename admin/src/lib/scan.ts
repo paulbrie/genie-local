@@ -2,9 +2,10 @@ import "server-only";
 
 import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 
-import { db } from "@/db";
+import { db, pool } from "@/db";
 import { apps, notes, projects, statusSnapshots, tasks } from "@/db/schema";
 import { getArchivedSlugs } from "@/lib/data";
+import { withScanLock } from "@/lib/scan-lock";
 import {
   collectAllProjects,
   collectProject,
@@ -86,7 +87,12 @@ async function persistProject(sig: ProjectSignals): Promise<void> {
  * so they vanish from the dashboard even though their directory is still on disk.
  * Restoring one (see setProjectArchived) makes the next scan pick it up again.
  */
-export async function scanAndPersist(): Promise<ProjectSignals[]> {
+export function scanAndPersist(): Promise<ProjectSignals[]> {
+  // (under the scan lock, from reading the folders to the prune: a project rename never falls in between, scan-lock.ts)
+  return withScanLock(pool, scanAndPersistLocked);
+}
+
+async function scanAndPersistLocked(): Promise<ProjectSignals[]> {
   const [signals, archived] = await Promise.all([
     collectAllProjects(),
     getArchivedSlugs(),
@@ -132,10 +138,12 @@ async function pruneVanishedProjects(onDisk: string[]): Promise<void> {
 }
 
 /** Re-scan a single project by slug. */
-export async function rescanProject(slug: string): Promise<ProjectSignals> {
-  const sig = await collectProject(slug);
-  await persistProject(sig);
-  return sig;
+export function rescanProject(slug: string): Promise<ProjectSignals> {
+  return withScanLock(pool, async () => {
+    const sig = await collectProject(slug);
+    await persistProject(sig);
+    return sig;
+  });
 }
 
 export type ProjectRow = typeof projects.$inferSelect;

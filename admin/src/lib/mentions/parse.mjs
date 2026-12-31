@@ -5,7 +5,7 @@
 //
 // The syntax is Claude Code's: `@path/to/file`, ended by white space; a path with a space or a quote-like character is
 // written `@"path with space"`. Folders end in a slash (`@src/`). In General (no project) the first segment is a
-// project's folder name (`@cluj-twin/viewer/src/main.js`) or the checkout's name (`genie-local` unless GENIE_LOCAL_NAME says otherwise: this server's own checkout).
+// project's folder name (`@cluj-twin/viewer/src/main.js`) or the checkout's name (`spiridush-local` unless GENIE_LOCAL_NAME says otherwise: this server's own checkout; `genie-local`, its old name, still means it).
 
 /** an `@` starts a mention at the start of the text or after white space or one of these */
 const OPENERS = "([{<,;";

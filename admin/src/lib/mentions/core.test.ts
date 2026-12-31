@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 
-import { activeMention, formatMention, insertMention, isMentionable, isMentionSecret, mentionedPaths, mentionBases, parseMentions, resolveMention, rootOfName } from "./core.mjs";
+import { activeMention, formatMention, insertMention, isGenieName, isMentionable, isMentionSecret, mentionedPaths, mentionBases, parseMentions, resolveMention, rootOfName, type MentionBases } from "./core.mjs";
 
 describe("isMentionSecret: what is never offered or read", () => {
   it("hides environment files except .env.example", () => {
@@ -87,11 +87,11 @@ describe("the mention being typed", () => {
 });
 
 describe("resolveMention", () => {
-  let base: string, bases: { projectsRoot: string; genieRoot: string; genieName: string };
+  let base: string, bases: MentionBases;
   before(async () => {
     base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "mentions-core-")));
     const projects = path.join(base, "projects");
-    bases = { projectsRoot: projects, genieRoot: base, genieName: "genie-local" };
+    bases = mentionBases({ PROJECTS_ROOT: projects, GENIE_LOCAL_ROOT: base });
     await fs.mkdir(path.join(projects, "alpha/src"), { recursive: true });
     await fs.mkdir(path.join(projects, "beta"), { recursive: true });
     await fs.mkdir(path.join(projects, ".hidden"), { recursive: true });
@@ -101,11 +101,12 @@ describe("resolveMention", () => {
     await fs.writeFile(path.join(projects, "alpha/my file.md"), "x");
     await fs.writeFile(path.join(projects, "beta/b.ts"), "b");
     await fs.writeFile(path.join(base, "admin/g.ts"), "g");
-    // an old clone under projects/ with the checkout's name and other files: never the one a mention means
-    await fs.mkdir(path.join(projects, "genie-local/admin"), { recursive: true });
-    await fs.writeFile(path.join(projects, "genie-local/admin/stale.ts"), "old");
-    await fs.writeFile(path.join(projects, "genie-local/admin/g.ts"), "old g");
-    await fs.mkdir(path.join(projects, "spiridush-local"), { recursive: true });
+    // old clones under projects/ with the checkout's names (the one it has now, and the one it had): never the one a mention means
+    for (const clone of ["spiridush-local", "genie-local"]) {
+      await fs.mkdir(path.join(projects, clone, "admin"), { recursive: true });
+      await fs.writeFile(path.join(projects, clone, "admin/stale.ts"), "old");
+      await fs.writeFile(path.join(projects, clone, "admin/g.ts"), "old g");
+    }
     await fs.writeFile(path.join(projects, "spiridush-local/own.ts"), "p");
     await fs.writeFile(path.join(base, "outside.txt"), "o");
     await fs.symlink(path.join(base, "outside.txt"), path.join(projects, "alpha/link.txt"));
@@ -119,26 +120,41 @@ describe("resolveMention", () => {
     assert.equal((await resolveMention("beta/b.ts", { project: "alpha", bases }))?.kind, "file");
     assert.equal(await resolveMention("src/a.ts", { bases }), null, "General needs the project's name first");
   });
-  it("knows folders, and genie-local as the checkout", async () => {
+  it("knows folders, and spiridush-local as the checkout", async () => {
     assert.equal((await resolveMention("alpha/src/", { bases }))?.kind, "dir");
     assert.equal((await resolveMention("alpha", { bases }))?.kind, "dir");
+    assert.equal((await resolveMention("spiridush-local/admin/g.ts", { bases }))?.abs, path.join(base, "admin/g.ts"));
+    assert.equal((await resolveMention("admin/g.ts", { project: "spiridush-local", bases }))?.kind, "file");
+  });
+  it("genie-local, the checkout's old name, is an alias of it: older messages still resolve", async () => {
+    assert.equal(bases.genieName, "spiridush-local");
+    assert.deepEqual(bases.genieAliases, ["genie-local"]);
+    assert.ok(isGenieName("genie-local", bases) && isGenieName("spiridush-local", bases) && !isGenieName("alpha", bases));
     assert.equal((await resolveMention("genie-local/admin/g.ts", { bases }))?.abs, path.join(base, "admin/g.ts"));
-    assert.equal((await resolveMention("admin/g.ts", { project: "genie-local", bases }))?.kind, "file");
+    assert.equal((await resolveMention("admin/g.ts", { project: "genie-local", bases }))?.abs, path.join(base, "admin/g.ts"));
+    assert.equal(await rootOfName("genie-local", bases), base);
+    // (and a projects/ folder of that name, the old clone, is not what it means)
+    assert.equal(await resolveMention("genie-local/admin/stale.ts", { bases }), null);
   });
   it("the checkout's name always means the checkout, never a projects/ folder of that name", async () => {
-    assert.equal((await resolveMention("genie-local/admin/g.ts", { bases }))?.abs, path.join(base, "admin/g.ts"));
-    assert.equal(await resolveMention("genie-local/admin/stale.ts", { bases }), null);
-    assert.equal((await resolveMention("admin/g.ts", { project: "genie-local", bases }))?.abs, path.join(base, "admin/g.ts"));
-    assert.equal(await resolveMention("admin/stale.ts", { project: "genie-local", bases }), null);
-    assert.equal(await rootOfName("genie-local", bases), base);
+    assert.equal((await resolveMention("spiridush-local/admin/g.ts", { bases }))?.abs, path.join(base, "admin/g.ts"));
+    assert.equal(await resolveMention("spiridush-local/admin/stale.ts", { bases }), null);
+    assert.equal(await resolveMention("spiridush-local/own.ts", { bases }), null);
+    assert.equal((await resolveMention("admin/g.ts", { project: "spiridush-local", bases }))?.abs, path.join(base, "admin/g.ts"));
+    assert.equal(await resolveMention("admin/stale.ts", { project: "spiridush-local", bases }), null);
+    assert.equal(await rootOfName("spiridush-local", bases), base);
   });
-  it("the name can be set (GENIE_LOCAL_NAME): then a projects/ folder of the old name is an ordinary project", async () => {
-    const b = mentionBases({ PROJECTS_ROOT: bases.projectsRoot, GENIE_LOCAL_ROOT: base, GENIE_LOCAL_NAME: "spiridush-local" });
-    assert.equal(b.genieName, "spiridush-local");
-    assert.equal((await resolveMention("spiridush-local/admin/g.ts", { bases: b }))?.abs, path.join(base, "admin/g.ts"));
-    assert.equal((await resolveMention("genie-local/admin/stale.ts", { bases: b }))?.kind, "file");
-    assert.equal(mentionBases({}).genieName, "genie-local");
-    assert.equal(mentionBases({ GENIE_LOCAL_NAME: "  " }).genieName, "genie-local");
+  it("the name can be set (GENIE_LOCAL_NAME): then a projects/ folder of the default name is an ordinary project", async () => {
+    const b = mentionBases({ PROJECTS_ROOT: bases.projectsRoot, GENIE_LOCAL_ROOT: base, GENIE_LOCAL_NAME: "genie-local" });
+    assert.equal(b.genieName, "genie-local");
+    assert.deepEqual(b.genieAliases, [], "the name set is not its own alias");
+    assert.equal((await resolveMention("genie-local/admin/g.ts", { bases: b }))?.abs, path.join(base, "admin/g.ts"));
+    assert.equal((await resolveMention("spiridush-local/own.ts", { bases: b }))?.kind, "file");
+    const c = mentionBases({ PROJECTS_ROOT: bases.projectsRoot, GENIE_LOCAL_ROOT: base, GENIE_LOCAL_NAME: "other-local" });
+    assert.equal((await resolveMention("other-local/admin/g.ts", { bases: c }))?.abs, path.join(base, "admin/g.ts"));
+    assert.equal((await resolveMention("genie-local/admin/g.ts", { bases: c }))?.abs, path.join(base, "admin/g.ts"), "the alias stays");
+    assert.equal(mentionBases({}).genieName, "spiridush-local");
+    assert.equal(mentionBases({ GENIE_LOCAL_NAME: "  " }).genieName, "spiridush-local");
   });
   it("refuses a path with hidden or bidi characters, even one that names a real file", async () => {
     await fs.writeFile(path.join(bases.projectsRoot, "alpha/sneaky\u202efile.ts"), "x");
