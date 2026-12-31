@@ -19,6 +19,8 @@ const NAME_RULES = [
   /^id_(rsa|dsa|ecdsa|ed25519)(_sk)?(\..*)?$/i,
   /credential/i,
   /secret/i,
+  /^\.claude\.json(\..*)?$/i,
+  /^g?shadow-?$/i,
   /^\.(npmrc|netrc|pgpass|htpasswd|git-credentials|dockercfg|pypirc|s3cfg)$/i,
   /^(service[-_]?account.*|kubeconfig)(\.json|\.ya?ml)?$/i,
   /(^|[._-])tokens?(\.[a-z0-9]+)?$/i,

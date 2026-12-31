@@ -22,8 +22,11 @@ describe("isMentionSecret: what is never offered or read", () => {
   it("hides everything under a secret folder", () => {
     for (const p of [".ssh/config", "home/.aws/config", ".gnupg/pubring.kbx", ".git/config", "x/.kube/config"]) assert.equal(isMentionSecret(p), true, p);
   });
+  it("hides Claude's own login file, its backups and the shadow password files", () => {
+    for (const p of [".claude.json", "home/x/.claude.json", ".claude.json.backup", ".claude.json.backup.1700000000", "shadow", "gshadow", "shadow-", "gshadow-", "etc/shadow", "etc/gshadow-"]) assert.equal(isMentionSecret(p), true, p);
+  });
   it("leaves ordinary files alone", () => {
-    for (const p of ["src/main.ts", "README.md", "id_utils.ts", "tokenizer.ts", "package.json", "docs/keys.md", "src/lib/token-core.ts", "monkey.ts", ".gitignore", ".env.example"]) assert.equal(isMentionSecret(p), false, p);
+    for (const p of ["src/main.ts", "README.md", "id_utils.ts", "tokenizer.ts", "package.json", "docs/keys.md", "src/lib/token-core.ts", "monkey.ts", ".claude/skills/x/SKILL.md", ".claude", "claude.json.md", "shadows.md", "shadow.ts", ".gitignore", ".env.example"]) assert.equal(isMentionSecret(p), false, p);
   });
 });
 
@@ -163,8 +166,8 @@ describe("resolveMention", () => {
     assert.equal(isMentionable("a\u202eb"), false);
     assert.equal(isMentionable("a\u200bb"), false);
   });
-  it("never reaches a secret, a hidden folder, a link out, the parent or an absolute path", async () => {
-    for (const p of ["alpha/.env", "alpha/envlink", "alpha/link.txt", "alpha/../beta/b.ts", "../outside.txt", "/etc/passwd", "~/x", ".hidden/x", "alpha/missing.ts", "", "alpha/\0"]) {
+  it("never reaches a secret, a hidden folder, a link out, the parent", async () => {
+    for (const p of ["alpha/.env", "alpha/envlink", "alpha/link.txt", "alpha/../beta/b.ts", "../outside.txt", ".hidden/x", "alpha/missing.ts", "", "alpha/\0"]) {
       assert.equal(await resolveMention(p, { project: "alpha", bases }), null, p);
     }
   });

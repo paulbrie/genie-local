@@ -7,10 +7,11 @@ import path from "node:path";
 
 import { fileRoots, PathError, rootOf } from "@/lib/files/guard";
 
+import { absHasSecret, cleanAbs, isAbsMention, resolveAbsMention } from "./abs.mjs";
 import { isGenieName, isMentionable, isMentionSecret, mentionBases, resolveMention, rootOfName } from "./core.mjs";
 import { rankPaths } from "./rank";
 
-export const MENTION_LIMITS = { files: 50_000, ms: 3_000, results: 50, cacheMs: 30_000, checks: 50, recent: 30, overallMs: 2_500, parallel: 8 } as const;
+export const MENTION_LIMITS = { files: 50_000, ms: 3_000, results: 50, cacheMs: 30_000, checks: 50, recent: 30, overallMs: 2_500, parallel: 8, folderEntries: 5_000, others: 20 } as const;
 
 /** folders a walk (a project with no repository) never enters */
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", "coverage", "target", "venv", ".venv", "__pycache__"]);
@@ -160,24 +161,35 @@ export async function mentionRoots(project: string | null): Promise<MentionRoot[
 const isProjectsFolder = (p: string) => p === "projects" || p.startsWith("projects/");
 
 export type MentionHit = { path: string; dir: boolean };
-export type MentionSearch = { items: MentionHit[]; truncated: boolean; scope: "project" | "all" };
+export type MentionSearch = { items: MentionHit[]; truncated: boolean; scope: "project" | "all" | "others" | "path" };
 
 /**
- * What an `@` offers for `q`. With a project: its paths as they are (`src/app.ts`). Without: each project's, prefixed by
- * its folder name (`cluj-twin/src/main.js`), and the checkout's as `spiridush-local/…`; typing `cluj-twin/` narrows to it.
+ * What an `@` offers for `q`. A query that starts with `/` or `~/` is a path of the server (listAbsFolder). With a
+ * project: its paths as they are (`src/app.ts`); `part: "others"` is the rest, for the same box a moment later: the
+ * other projects' and the checkout's, prefixed by their folder name (as in General), a few of them, only once something
+ * is typed. Without a project: each project's, prefixed by its folder name (`cluj-twin/src/main.js`), and the checkout's
+ * as `spiridush-local/…`; typing `cluj-twin/` narrows to it.
  */
-export async function searchMentions(project: string | null, q: string, recent: readonly string[] = []): Promise<MentionSearch> {
-  const roots = await mentionRoots(project);
-  const limit = MENTION_LIMITS.results, bases = mentionBases();
+export async function searchMentions(project: string | null, q: string, recent: readonly string[] = [], part: "own" | "others" = "own"): Promise<MentionSearch> {
+  if (isAbsMention(q)) return listAbsFolder(q, recent);
+  const bases = mentionBases();
+  const limit = MENTION_LIMITS.results;
   const extraOf = (r: MentionRoot) => (isGenieName(r.name, bases) ? isProjectsFolder : () => false);
-  if (project) {
+  if (project && part === "own") {
+    const roots = await mentionRoots(project);
     const l = await listingOf(roots[0].dir, extraOf(roots[0]));
     return { items: rankPaths(l.entries, q, { recent, limit }).map((r) => ({ path: r.path, dir: r.dir })), truncated: l.truncated, scope: "project" };
   }
-  // (a query that starts with a project's name and a slash narrows to that one project)
+  if (project && !q.trim()) return { items: [], truncated: false, scope: "others" };
+  // (the others: every folder but the thread's own; a query that starts with a project's name and a slash narrows to it)
+  const roots = (await mentionRoots(null)).filter((r) => r.name !== project && !(project && isGenieName(project, bases) && isGenieName(r.name, bases)));
   const slash = q.indexOf("/");
-  const named = slash > 0 ? roots.find((r) => r.name.toLowerCase() === q.slice(0, slash).toLowerCase()) : undefined;
+  const first = slash > 0 ? q.slice(0, slash).toLowerCase() : "";
+  // (the checkout's old name narrows to it too)
+  const named = first ? roots.find((r) => r.name.toLowerCase() === first || (isGenieName(r.name, bases) && isGenieName(first, bases))) : undefined;
   const use = named ? [named] : roots;
+  // (the old name typed: the query goes on under the checkout's present one, which is what the listing is named by)
+  if (named && first !== named.name.toLowerCase()) q = `${named.name}${q.slice(slash)}`;
   // every folder at once, within one budget: what is ready answers, the rest goes on into the cache for the next keystroke
   const ready = await readyWithin(use.map((r) => listingOf(r.dir, extraOf(r))), MENTION_LIMITS.overallMs);
   let truncated = false;
@@ -192,7 +204,63 @@ export async function searchMentions(project: string | null, q: string, recent: 
     all.push(`${r.name}/`);
     for (const e of l.entries) all.push(`${r.name}/${e}`);
   });
-  return { items: rankPaths(all, q, { recent, limit }).map((r) => ({ path: r.path, dir: r.dir })), truncated, scope: "all" };
+  const cap = project ? MENTION_LIMITS.others : limit;
+  return { items: rankPaths(all, q, { recent, limit: cap }).map((r) => ({ path: r.path, dir: r.dir })), truncated, scope: project ? "others" : "all" };
+}
+
+/**
+ * One folder of the server, for `@/etc/ng` or `@~/doc`: the entries of the folder typed so far (everything up to the last
+ * `/`) that match the rest, ranked as everywhere else; folders end in `/`. One readdir, never a walk; at most 5,000 names
+ * read and 50 shown (`truncated` when there were more). A folder that can't be read, isn't one, is outside the roots or
+ * is a secret (or under one) gives no entries. The same secrets rule on every entry, and a link is offered only when it
+ * stays inside the roots and isn't a secret itself.
+ */
+export async function listAbsFolder(q: string, recent: readonly string[] = []): Promise<MentionSearch> {
+  const none: MentionSearch = { items: [], truncated: false, scope: "path" };
+  const cut = q.lastIndexOf("/");
+  // (`~` alone is not a folder being typed yet: `~/` is)
+  if (cut < 0) return none;
+  const typedDir = q.slice(0, cut + 1), tail = q.slice(cut + 1);
+  const dir = cleanAbs(typedDir);
+  if (!dir || absHasSecret(dir) || !isMentionable(typedDir)) return none;
+  const r = await resolveAbsMention(typedDir);
+  if (!r || r.kind !== "dir") return none;
+  const roots = await Promise.all(fileRoots().map((x) => fs.realpath(x).catch(() => x)));
+  const names: string[] = [];
+  let truncated = false;
+  let handle: Awaited<ReturnType<typeof fs.opendir>> | null = null;
+  try {
+    handle = await fs.opendir(dir);
+    for await (const d of handle) {
+      if (names.length >= MENTION_LIMITS.folderEntries) {
+        truncated = true;
+        break;
+      }
+      if (!isMentionable(d.name) || d.name.includes("/") || isMentionSecret(d.name) || absHasSecret(path.join(dir, d.name))) continue;
+      // (hidden ones only when asked for with a dot)
+      if (d.name.startsWith(".") && !tail.startsWith(".")) continue;
+      let isDir = d.isDirectory();
+      if (d.isSymbolicLink()) {
+        const real = await fs.realpath(path.join(dir, d.name)).catch(() => null);
+        if (!real || !rootOf(real, roots) || absHasSecret(real)) continue;
+        const st = await fs.stat(real).catch(() => null);
+        if (!st || !(st.isFile() || st.isDirectory())) continue;
+        isDir = st.isDirectory();
+      } else if (!d.isFile() && !d.isDirectory()) continue;
+      names.push(isDir ? `${d.name}/` : d.name);
+    }
+  } catch {
+    return none;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+  const mine = recent.filter((p) => p.startsWith(typedDir) && !p.slice(typedDir.length).replace(/\/$/, "").includes("/")).map((p) => p.slice(typedDir.length));
+  const ranked = rankPaths(names, tail, { recent: mine, limit: MENTION_LIMITS.results + 1 });
+  return {
+    items: ranked.slice(0, MENTION_LIMITS.results).map((x) => ({ path: typedDir + x.path, dir: x.dir })),
+    truncated: truncated || ranked.length > MENTION_LIMITS.results,
+    scope: "path",
+  };
 }
 
 /** The values of `promises` that are settled within `ms` (a failure or a late one is undefined); the late ones are left running. */

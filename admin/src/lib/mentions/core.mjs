@@ -5,6 +5,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
+import { isAbsMention, resolveAbsMention } from "./abs.mjs";
 import { isMentionable, isMentionSecret } from "./parse.mjs";
 
 export * from "./parse.mjs";
@@ -55,6 +56,8 @@ export async function rootOfName(name, bases = mentionBases()) {
  */
 export async function resolveMention(mention, { project = null, bases = mentionBases() } = {}) {
   const p = String(mention ?? "");
+  // (a path of the whole server, `/…` or `~/…`: abs.mjs)
+  if (isAbsMention(p)) return resolveAbsMention(p);
   if (!p || !isMentionable(p) || p.startsWith("/") || p.startsWith("~") || p.split("/").some((s) => s === "..")) return null;
   const clean = p.replace(/^(\.\/)+/, "");
   const tries = [];

@@ -7,12 +7,12 @@ import { createPortal } from "react-dom";
 import { BASE_PATH } from "@/lib/config";
 import { Z_MENUS } from "@/lib/z-layers";
 import { activeMention, insertMention, type MentionToken } from "@/lib/mentions/parse.mjs";
+import { isQuietKey, mergeHits, nextIndexAfterRefresh, type Hit } from "@/lib/mentions/list-state";
 import { loadRecent, saveRecent } from "@/lib/mentions/recent";
 
 import "./mentions.css";
 
-type Hit = { path: string; dir: boolean };
-type Open = { tok: MentionToken; items: Hit[]; index: number; x: number; y: number; above: boolean; w: number; truncated: boolean };
+type Open = { tok: MentionToken; items: Hit[]; index: number; x: number; y: number; above: boolean; w: number; truncated: boolean; abs: boolean };
 
 /** What the box mentions files in: the project it is about (its folder name), or none (General: every project's, with its name first). */
 export type MentionScope = string | null | undefined;
@@ -80,7 +80,8 @@ function MentionList({ open, id, onChoose, onHover }: { open: Open; id: string; 
       </ul>
       <div className="mn-foot">
         <span className="mn-hint">↑↓ choose · Tab or Enter insert · Esc closes</span>
-        {open.truncated && <span className="mn-more">a big project: the list is partial</span>}
+        <span className="mn-hint">/ or ~/ for any file on the server</span>
+        {open.truncated && <span className="mn-more">{open.abs ? "more here: type to narrow" : "a big project: the list is partial"}</span>}
       </div>
     </div>,
     document.body,
@@ -130,18 +131,35 @@ export function useMentions(project: MentionScope): { attach: (el: HTMLTextAreaE
     const fetchItems = (tok: MentionToken) => {
       clearTimeout(timer.current);
       const mine = ++seq.current;
+      const isAbs = tok.query.startsWith("/") || tok.query.startsWith("~/");
       timer.current = setTimeout(async () => {
-        try {
+        const ask = async (more: boolean) => {
           const q = new URLSearchParams({ op: "mentions", q: tok.query, recent: loadRecent(scope).join("\n") });
           if (scope) q.set("project", scope);
+          if (more) q.set("part", "others");
           const res = await fetch(`${BASE_PATH}/api/files?${q}`, { cache: "no-store" });
           const json = (await res.json()) as { items?: Hit[]; truncated?: boolean };
-          if (mine !== seq.current || !res.ok) return;
-          const items = Array.isArray(json.items) ? json.items : [];
-          // (the box may have moved on while this was out)
+          if (!res.ok) throw new Error("no list");
+          return { items: Array.isArray(json.items) ? json.items : [], truncated: !!json.truncated };
+        };
+        // (shown: the highlighted item stays when it is still in the list of the same query; else the first)
+        const show = (items: Hit[], truncated: boolean) => {
           const now = activeMention(el.value, el.selectionStart);
           if (!now || now.start !== tok.start || !items.length) return set(null);
-          set({ tok: now, items, index: 0, truncated: !!json.truncated, ...where(now) });
+          const prev = live.current;
+          const index = prev && prev.tok.start === now.start && prev.tok.query === now.query ? nextIndexAfterRefresh(prev.items, prev.index, items) : 0;
+          set({ tok: now, items, index, truncated, abs: isAbs, ...where(now) });
+        };
+        try {
+          // (in a project's thread: its own files first, the rest of the server's as soon as it is ready)
+          const own = await ask(false);
+          if (mine !== seq.current) return;
+          const more = scope && !isAbs && tok.query.trim();
+          if (own.items.length || !more) show(own.items, own.truncated);
+          if (!more) return;
+          const rest = await ask(true).catch(() => null);
+          if (mine !== seq.current || (!rest && !own.items.length)) return;
+          show(mergeHits(own.items, rest?.items ?? []), own.truncated || !!rest?.truncated);
         } catch {
           // (no list: the box is just a box)
         }
@@ -185,8 +203,14 @@ export function useMentions(project: MentionScope): { attach: (el: HTMLTextAreaE
       setBoxValue(el, next.text, next.caret);
     };
     chooser.current = choose;
-    const move = () => {
-      if (live.current) refresh();
+    // (the caret moved or a click: only a different token or query is fetched again; the open list's own keys and the
+    // modifiers change nothing, so they never refetch)
+    const move = (e: Event) => {
+      const o = live.current;
+      if (!o || (e instanceof KeyboardEvent && isQuietKey(e.key))) return;
+      const tok = el.selectionStart === el.selectionEnd ? activeMention(el.value, el.selectionStart) : null;
+      if (tok && tok.start === o.tok.start && tok.query === o.tok.query) return;
+      refresh();
     };
     el.addEventListener("input", refresh);
     el.addEventListener("keydown", keydown);

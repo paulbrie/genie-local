@@ -33,7 +33,7 @@
 }
 
 .mn-foot {
-  @apply flex items-center justify-between gap-2 border-t px-2 py-1 text-[11px] text-muted-foreground;
+  @apply flex shrink-0 items-center justify-between gap-2 border-t px-2 py-1 text-[11px] text-muted-foreground;
 }
 
 .mn-hint {

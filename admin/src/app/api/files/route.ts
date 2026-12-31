@@ -22,12 +22,12 @@ export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams, op = q.get("op") ?? "list";
   try {
     // The @-mentions of the message boxes (T-983): `mentions` (what an @ offers: q, project or every project, recent =
-    // lines of the paths mentioned lately) and `mention-check` (paths = lines: which are there, with where). Their own
+    // lines of the paths mentioned lately; `part=others` with a project: the rest of the server's projects; a q that starts with / or ~/ lists that one folder) and `mention-check` (paths = lines: which are there, with where). Their own
     // scope (lib/mentions/files: a project's folder, or every project and genie-local), each folder checked against the roots.
     if (op === "mentions" || op === "mention-check") {
       const project = q.get("project")?.trim() || null;
       const lines = (k: string, max: number) => (q.get(k) ?? "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, max);
-      if (op === "mentions") return NextResponse.json(await searchMentions(project, (q.get("q") ?? "").slice(0, 200), lines("recent", MENTION_LIMITS.recent)));
+      if (op === "mentions") return NextResponse.json(await searchMentions(project, (q.get("q") ?? "").slice(0, 200), lines("recent", MENTION_LIMITS.recent), q.get("part") === "others" ? "others" : "own"));
       return NextResponse.json({ found: await checkMentions(lines("paths", MENTION_LIMITS.checks), project) });
     }
     const roots = scopeRoots(q.get("project"));

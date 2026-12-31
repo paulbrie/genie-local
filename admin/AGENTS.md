@@ -2095,10 +2095,23 @@ ticket sheet), at the caret. The paths mentioned lately are kept in `localStorag
   a repository's top, else a bounded breadth-first walk (links not followed; `.git`, `node_modules`, `.next*`, `dist`,
   `build`, `coverage`, `target`, `venv`, `.venv`, `__pycache__` skipped). Caps `MENTION_LIMITS`: 50,000 files a folder, 3 s,
   50 results, listing kept 30 s, 50 paths a check. Folders are derived from the files (a trailing `/`).
+- **Any file of the server**: a token that starts with `/` or `~/` (`~` = the admin process's HOME) is a path, in every box,
+  with or without a project: the list shows the entries of the folder typed so far (`@/etc/ng` → /etc's entries matching "ng"),
+  ranked as above; a folder is chosen with a trailing `/` and the list goes one level down. `listAbsFolder` (`files.ts`): one
+  `opendir`, never a walk, at most 5,000 names read and 50 shown (`truncated`), hidden names only after a typed `.`; a folder
+  that can't be read, isn't one, is outside `fileRoots()` or is/under a secret gives an empty list; links are offered only
+  when they stay inside the roots and don't point at a secret. `abs.mjs` (plain JS, `resolveAbsMention`, called by
+  `resolveMention`, so mention-check, `cos chat read` and the MCP all take absolute paths): the secrets rule on every folder of
+  the path and of its real path. Never a file's content.
+- **In a thread with a project**: its own files first (`op=mentions`), then — a second request, `part=others`, so the first is
+  never slowed — matches from the other projects and the checkout, `<folder>/…` as in General (at most 20, only once something is
+  typed; `<folder>/` narrows). A `<folder>/…` path resolves from the thread (project first, then the folder name).
+- **The list's state** (`list-state.ts`, pure): a refetch for the same token and query keeps the highlighted item by path
+  (`nextIndexAfterRefresh`); the open list's own keys and modifiers never refetch on keyup (`isQuietKey`).
 - **Never listed or resolved** (`isMentionSecret`, `lib/mentions/parse.mjs`, one pure tested function): `.env*` except
   `.env.example`, `*.pem`, `*.key`, `*.p12/.pfx/.jks/.keystore/.kdbx/.ppk/.gpg/.asc/.token`, `id_rsa/dsa/ecdsa/ed25519*`, names with
   `credential` or `secret`, `.npmrc`, `.netrc`, `.pgpass`, `.htpasswd`, `.git-credentials`, service-account and kubeconfig files,
-  names ending in `token(s)`, and anything under `.ssh`, `.gnupg`, `.aws`, `.kube`, `.git`. Names with a `"` or a control
+  names ending in `token(s)`, `.claude.json` (and its `.backup*`), `shadow`/`gshadow` (and `-`), and anything under `.ssh`, `.gnupg`, `.aws`, `.kube`, `.git`; for absolute paths also the HOME's own `.claude/` (`abs.mjs`, never listed or descended into; a project's `.claude/` stays mentionable). Names with a `"` or a control
   character are not offered (they can't be written back).
 - **Route** (`GET /api/files`, admin session like the rest: `proxy.ts`): `op=mentions&project=<folder>&q=<text>&recent=<paths, one a
   line>` → `{ items: [{ path, dir }], truncated, scope: "project" | "all" }`; `op=mention-check&project=<folder>&paths=<one a line>`
@@ -2110,7 +2123,7 @@ ticket sheet), at the caret. The paths mentioned lately are kept in `localStorag
   starts one at the start, after white space or an opening bracket (not in an e-mail address). `parseMentions`,
   `activeMention`, `insertMention`, `formatMention` (`parse.mjs`, no Node, so the browser and the MCP share them);
   `resolveMention` (`core.mjs`) turns one into a file: inside the thread's/ticket's project first, then `<folder>/…`; never
-  `..`, an absolute path, a link out, a secret, or a path with control, hidden or bidi characters (`isMentionable`).
+  `..`, a link out, a secret, or a path with control, hidden or bidi characters (`isMentionable`).
 - **On the page**: `light-text.ts` makes a `mention` inline (text as typed); `light-text.tsx` asks `mention-check` once per message
   (`mentions/mention-chips.tsx`, `MentionProject` context set by a thread's view) and draws a chip linking to
   `/files?dir=<folder>&file=<file>` for each that exists (the explorer opens that file's window: `?file=` in

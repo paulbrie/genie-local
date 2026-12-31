@@ -96,3 +96,33 @@ describe("/api/files?op=mention-check", () => {
     assert.equal(Object.keys(j.found).length, 50);
   });
 });
+
+describe("/api/files?op=mentions: any file of the server", () => {
+  it("lists one folder for a q that starts with /, with no project needed, and not a secret", async () => {
+    const j = await (await get(`op=mentions&q=${enc(`${projects}/alpha/`)}`)).json();
+    assert.equal(j.scope, "path");
+    assert.deepEqual(j.items.map((i: { path: string }) => i.path).sort(), [`${projects}/alpha/README.md`, `${projects}/alpha/src/`]);
+    const k = await (await get(`op=mentions&project=alpha&q=${enc(`${projects}/beta/`)}`)).json();
+    assert.ok(k.items.some((i: { path: string }) => i.path === `${projects}/beta/lib/`));
+    assert.ok(!k.items.some((i: { path: string }) => /id_rsa/.test(i.path)));
+  });
+  it("an unknown or outside folder is an empty list, not an error", async () => {
+    for (const q of ["/nonexistent/x", "/etc/ho", "~/../"]) {
+      const r = await get(`op=mentions&q=${enc(q)}`);
+      assert.equal(r.status, 200);
+      assert.deepEqual((await r.json()).items, [], q);
+    }
+  });
+  it("part=others gives the rest of the projects after a thread's own", async () => {
+    const j = await (await get(`op=mentions&project=alpha&part=others&q=util`)).json();
+    assert.equal(j.scope, "others");
+    assert.deepEqual(j.items.map((i: { path: string }) => i.path), ["beta/lib/util.ts"]);
+  });
+  it("mention-check accepts an absolute path inside the roots, not a secret or one outside", async () => {
+    const j = await (await get(`op=mention-check&project=alpha&paths=${enc(`${projects}/beta/lib/util.ts\n${projects}/beta/id_rsa\n/etc/passwd\nbeta/lib/util.ts`)}`)).json();
+    assert.equal(j.found[`${projects}/beta/lib/util.ts`].kind, "file");
+    assert.equal(j.found[`${projects}/beta/id_rsa`], null);
+    assert.equal(j.found["/etc/passwd"], null);
+    assert.equal(j.found["beta/lib/util.ts"].kind, "file");
+  });
+});
