@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { it } from "node:test";
-import { chiefPreference, codexChiefArgs, codexComposer, validChiefModel } from "./model-core";
+import { chiefModelLabel, chiefPreference, claudeChiefArgs, codexChiefArgs, codexComposer, validChiefModel } from "./model-core";
 
 it("remembers explicit Codex permission separately from the model", () => {
   assert.equal(chiefPreference("codex:gpt-6.3-astra").defaultCodexAccess, false);
@@ -51,4 +51,26 @@ it("recognizes the Chief notification with the cursor on a blank continuation ro
   assert.equal(codexComposer(screen.replace("chat unread", "chat unread edited"), 2, 4, draft), "codex-input");
   assert.equal(codexComposer(screen.replace("chat unread", "chat unread\n  1. Yes, proceed"), 2, 5, draft), "codex-input");
   assert.equal(codexComposer(screen.replace("chat unread", "chat unread\n"), 2, 5, draft), "codex-input");
+});
+
+it("offers specific Claude versions from one list, never free text", async () => {
+  const { CLAUDE_VERSIONS, aliasOptionLabel } = await import("./claude-versions");
+  assert.equal(CLAUDE_VERSIONS[0].id, "claude-opus-5-6");
+  assert.ok(validChiefModel("claude-opus-5-6", null));
+  assert.ok(validChiefModel("claude-sonnet-5-6", null));
+  for (const v of ["claude-opus-5-6 --help", "claude-opus-9", "claude-opus-5-6\n", "claude-"]) assert.equal(validChiefModel(v, null), false);
+  assert.equal(chiefModelLabel("claude-opus-5-6"), "Claude Opus 5.6");
+  assert.equal(chiefModelLabel("opus"), "Claude Opus");
+  assert.equal(aliasOptionLabel("opus", "Opus"), "Claude Opus (Claude Code's default, 5.5 here)");
+  assert.equal(aliasOptionLabel("sonnet", "Sonnet"), "Claude Sonnet (Claude Code's default)");
+});
+
+it("round-trips a stored full id and drops an unknown one", () => {
+  assert.deepEqual(chiefPreference("claude-opus-5-6"), { defaultModel: "claude-opus-5-6", defaultCodexAccess: false });
+  assert.deepEqual(chiefPreference("claude-opus-5-6\ncodex-full-access"), { defaultModel: "claude-opus-5-6", defaultCodexAccess: true });
+  assert.deepEqual(chiefPreference("claude-opus-4"), { defaultModel: null, defaultCodexAccess: false });
+});
+
+it("starts claude with the chosen model", () => {
+  assert.deepEqual(claudeChiefArgs("claude-opus-5-6", "Chief ab"), ["--model", "claude-opus-5-6", "-n", "Chief ab"]);
 });

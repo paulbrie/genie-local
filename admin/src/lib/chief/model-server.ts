@@ -5,11 +5,10 @@ import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { chiefOf } from "@/lib/chief-of-staff";
-import { isModel } from "@/lib/delegate-options";
 import { inTurn, setChiefOfStaff, typeBrief } from "@/lib/task-delegate";
 import { chiefPane, chiefSessions, createTerminalRunning, notifyCodex } from "@/lib/terminals";
 import { codexModels } from "./codex-models";
-import { chiefPreference, codexChiefArgs, validChiefModel } from "./model-core";
+import { chiefPreference, claudeChiefArgs, codexChiefArgs, isClaudeChoice, validChiefModel } from "./model-core";
 
 const directory = join(homedir(), ".local", "state", "spiridush");
 const preference = join(directory, "chief-model");
@@ -38,27 +37,27 @@ export function tellChief(line: string) {
 }
 
 export async function switchChiefModel(value: unknown, requestedAccess?: boolean) {
-  const codex = isModel(value) ? null : await codexModels();
+  const codex = isClaudeChoice(value) ? null : await codexModels();
   if (!validChiefModel(value, codex)) throw new Error("Choose an available Chief model. Reload to refresh the Codex list.");
-  if (requestedAccess && isModel(value)) throw new Error("Full access requires Codex.");
+  if (requestedAccess && isClaudeChoice(value)) throw new Error("Full access requires Codex.");
   return inTurn(lock, async () => {
     const current = chiefOf(await chiefSessions());
     const previous = current ? await chiefPane(current) : null;
     const saved = await savedChiefPreference();
     const remembered = saved.defaultCodexAccess || !!previous?.fullAccess;
-    const codexAccess = isModel(value) ? remembered : requestedAccess ?? remembered;
-    const fullAccess = !isModel(value) && codexAccess;
+    const codexAccess = isClaudeChoice(value) ? remembered : requestedAccess ?? remembered;
+    const fullAccess = !isClaudeChoice(value) && codexAccess;
     if (previous?.selected === value && !!previous.fullAccess === fullAccess && previous.status.includes("-")) {
       await save(value, codexAccess);
       return { renamed: [], chief: current };
     }
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const name = "Chief " + randomUUID().slice(0, 8);
-    const claude = isModel(value);
+    const claude = isClaudeChoice(value);
     const cli = claude ? "claude" : "codex";
     const local = join(homedir(), ".local", "bin", cli);
     const binary = await access(local).then(() => local, () => cli);
-    const command = claude ? [binary, "--model", value, "-n", name]
+    const command = claude ? [binary, ...claudeChiefArgs(value, name)]
       : [binary, ...codexChiefArgs(value, fullAccess)];
     await createTerminalRunning(name, target => [
       "new-session", "-d", "-s", target, "-x", "200", "-y", "50", "-c", repo, ...command,

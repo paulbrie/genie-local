@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import type { ChiefView } from "@/lib/chief/api";
 import { chiefModelLabel, validChiefModel } from "@/lib/chief/model-core";
-import { MODELS } from "@/lib/delegate-options";
+import { aliasOptionLabel, CLAUDE_VERSIONS, isClaudeVersion } from "@/lib/chief/claude-versions";
+import { MODEL_LABEL, MODELS } from "@/lib/delegate-options";
 import { call, errorOf } from "./chat-client";
 import { CodexModels } from "./worker-picker";
 
@@ -63,7 +64,7 @@ export function ChiefModelPicker({ chief, reload }: { chief: ChiefView; reload: 
           This setting applies to all threads and everyone on this server. Worker choices stay separate.
         </DialogDescription>
         <div className="text-sm">
-          <p>Active · {active}</p>
+          <p>Active · {active}{chief.selectedModel && isClaudeVersion(chief.selectedModel) ? ` (${chief.selectedModel})` : ""}</p>
           <p>Default · {saved ? chiefModelLabel(saved) : "No preference saved"}</p>
         </div>
         <label className="grid gap-1">
@@ -72,7 +73,8 @@ export function ChiefModelPicker({ chief, reload }: { chief: ChiefView; reload: 
             disabled={busy} value={choice} onChange={event => setChoice(event.target.value)}>
             <option value="" disabled>Choose a model</option>
             <optgroup label="Claude">
-              {MODELS.map(m => <option key={m} value={m}>{chiefModelLabel(m)}</option>)}
+              {CLAUDE_VERSIONS.map(m => <option key={m.id} value={m.id}>{m.label} ({m.id})</option>)}
+              {MODELS.map(m => <option key={m} value={m}>{aliasOptionLabel(m, MODEL_LABEL[m])}</option>)}
             </optgroup>
             {codex && <optgroup label="Codex">
               <option value="codex">Codex default</option>
