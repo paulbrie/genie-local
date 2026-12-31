@@ -349,7 +349,7 @@
 }
 
 .chf-thread {
-  @apply relative lg:flex;
+  @apply relative lg:flex lg:overflow-y-auto;
 }
 
 /* nothing picked (layout-core.ts NOTHING_PICKED "empty"): what to pick, quiet, in the view's middle */
@@ -1265,7 +1265,7 @@
 }
 
 .chf-thread-scroll {
-  @apply flex flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto;
+  @apply flex flex-col lg:min-h-44 lg:flex-1 lg:overflow-y-auto;
 }
 
 /* Reserve room for messages even with several decisions and a long history. */
@@ -1276,6 +1276,23 @@
 .chf-thread-decisions,
 .chf-thread-pins .chf-tl {
   @apply min-h-9 overflow-y-auto px-4;
+}
+
+/*
+ * A waiting decision is always drawn whole: with one open, the pins are neither capped nor sticky (the page, or from lg
+ * the thread column, scrolls instead), the decisions never shrink or scroll inside, and the timeline gives way, capped
+ * and scrolling within what it keeps.
+ */
+.chf-thread-pins:has(.chf-thread-decisions) {
+  @apply static max-h-none overflow-y-visible lg:max-h-none;
+}
+
+.chf-thread-pins .chf-thread-decisions {
+  @apply shrink-0 overflow-y-visible;
+}
+
+.chf-thread-pins:has(.chf-thread-decisions) .chf-tl {
+  @apply max-h-[20dvh] shrink-0;
 }
 
 .chf-thread-decisions > summary,

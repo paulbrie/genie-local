@@ -598,6 +598,35 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
   const work = useMemo(() => (threadId ? { stream: threadId, shown: p.shown && !!t, chief: chiefName, reload: p.reload } : undefined), [threadId, p.shown, t, chiefName, p.reload]);
   // (its scrolling part: what it says first, then its messages)
   const keep = useScrollKeeper(":scope > :not(.chf-stream), .chf-stream > *");
+  // (a thread with a decision waiting opens at its top: from lg the column scrolls as a whole when the decisions leave the
+  // messages little room, a phone's page scrolls, and the messages bring their end into view as they load. Once, as the
+  // thread opens; not again when a decision comes later, and not once the reader scrolls, drags or presses a key)
+  const loaded = !!t;
+  const waitingNow = useRef(false);
+  const waiting = t ? t.decisions.some((d) => d.state === "open" || d.state === "snoozed") : false;
+  useEffect(() => {
+    waitingNow.current = waiting;
+  }, [waiting]);
+  useEffect(() => {
+    const col = document.getElementById("chf-thread");
+    if (!col || !loaded || !waitingNow.current) return;
+    let touched = false;
+    const touch = () => (touched = true);
+    const wide = window.matchMedia("(min-width: 64rem)").matches;
+    const top = () => {
+      if (touched) return;
+      if (wide) col.scrollTop = 0;
+      else col.scrollIntoView({ block: "start" });
+    };
+    const evs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    evs.forEach((e) => window.addEventListener(e, touch, { passive: true, capture: true }));
+    top();
+    const timers = [150, 600, 1200, 2000].map((ms) => setTimeout(top, ms));
+    return () => {
+      timers.forEach(clearTimeout);
+      evs.forEach((e) => window.removeEventListener(e, touch, { capture: true }));
+    };
+  }, [threadId, loaded]);
 
   if (!t) {
     return (
@@ -678,7 +707,6 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
       </header>
 
       <div className="chf-thread-pins" key={t.id}>
-        <Stands t={t} atWork={atWork} now={p.chat.now} who={p.chat.me.name} team={p.team} chiefName={p.chiefName ?? null} />
         {decisionsOpen.length > 0 && (
           <details className="chf-thread-decisions" open key={decisionsOpen.map((d) => d.number).join(",")}>
             <summary className="chf-pin-toggle chf-h">
@@ -692,6 +720,7 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
             </div>
           </details>
         )}
+        <Stands t={t} atWork={atWork} now={p.chat.now} who={p.chat.me.name} team={p.team} chiefName={p.chiefName ?? null} />
         <Timeline t={t} who={p.chat.me.name} now={p.chat.now} problem={p.problem} onFullCard={p.onFullCard} />
       </div>
 
