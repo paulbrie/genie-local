@@ -1,15 +1,19 @@
 "use client";
 
 import { ChevronDown, Crown, MemoryStick } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { toast } from "sonner";
 
-import { openAgentTeam } from "@/components/agent-team-overlay";
 import { usePolled } from "@/components/desktop/widget-parts";
 import { fmtTokens, shortBytes, termLabel, TermDot } from "@/components/nav-status";
 import { TerminalContextMenu } from "@/components/terminal-context-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Team } from "@/lib/agent-team";
-import { distinctLabels, formatDuration } from "@/lib/agent-team-layout";
+import { distinctLabels, formatDuration } from "@/lib/agent-team-format";
+import { STAFF_OPEN_EVENT, leavePendingStaff, staffHref, staffOfAgent } from "@/lib/chief/staff-detail-core";
+import type { TeamData } from "@/lib/chief/chat-api";
+import { BASE_PATH } from "@/lib/config";
 import { CHIEF_TITLE, chiefState, chiefTeam, familyLabel, footerAgents } from "@/lib/chief-of-staff";
 import type { LiveTerminal } from "@/store/terminals";
 
@@ -93,11 +97,11 @@ function Tip({ text, children, describe = true }: { text: React.ReactNode; child
 
 /**
  * The Chief of Staff's row, first under the sidebar's Terminals whatever it's doing, a fine line under it: a little
- * larger than the others, a crown (the Agents overlay's) where their dot is, its name, tokens and memory as theirs,
+ * larger than the others, a crown where their dot is, its name, tokens and memory as theirs,
  * and under its name what it's doing and what it has running in the background (the pane's footer: the same poll as
  * the rest). A click opens it, a right-click is the terminals' menu, as on the other rows. Under it, joined by a thin
- * line, its agents at work (its subagents, the Agents overlay's: no terminal is recorded as its worker), each opening
- * the overlay on it; the group folds (remembered here). `listed`: the list is on screen (not the phone's closed
+ * line, its agents at work (its subagents: no terminal is recorded as its worker), each opening
+ * its staffer's details on the Chief of Staff page; the group folds (remembered here). `listed`: the list is on screen (not the phone's closed
  * drawer): only then are its agents asked for.
  */
 export function ChiefRow({
@@ -121,6 +125,29 @@ export function ChiefRow({
   const shown = useSyncExternalStore(subscribeShown, readShown, () => false);
   const atWork = footerAgents(t.background);
   const claude = t.status.startsWith("claude");
+  const router = useRouter();
+  const onChiefPage = usePathname() === "/chief";
+  // An agent opens its staffer's details on the Chief of Staff page: in the thread that recorded it (`--agent`, or joined
+  // to it by the start rule), else the page alone, with a word on why.
+  const openAgent = async (id: string) => {
+    onNavigate();
+    let found: { thread: number; name: string } | null = null;
+    try {
+      const r = await fetch(`${BASE_PATH}/api/chief/team`, { cache: "no-store" });
+      if (r.ok) found = staffOfAgent(((await r.json()) as TeamData).team.members, id);
+    } catch {
+      /* the page opens without it */
+    }
+    if (!found) {
+      toast.message("That agent isn't recorded in any thread, so there are no details to open: here is the Chief of Staff page.");
+      if (!onChiefPage) router.push("/chief");
+    } else if (onChiefPage) window.dispatchEvent(new CustomEvent(STAFF_OPEN_EVENT, { detail: found }));
+    else {
+      // (the page's first render in a client navigation still sees this page's address: it is told here as well)
+      leavePendingStaff(found);
+      router.push(staffHref(found.thread, found.name));
+    }
+  };
   const { data } = usePolled<TeamAnswer>(
     listed && shown && !folded && claude ? `/api/claude/team?terminal=${encodeURIComponent(t.name)}&strict=1&n=${atWork}` : null,
     TEAM_POLL_MS,
@@ -231,13 +258,13 @@ export function ChiefRow({
                         {model ? ` · ${model}` : ""} · {STATE_WORD[a.state] ?? a.state} ·{" "}
                         <Elapsed startedAt={a.startedAt} durationMs={a.durationMs} live={a.state === "running" || a.state === "quiet"} />
                       </span>
-                      <span className="cos-tip-meta">Opens it in the Agents overlay</span>
+                      <span className="cos-tip-meta">Opens its details on the Chief of Staff page</span>
                     </>
                   }
                 >
                   <button
                     type="button"
-                    onClick={() => openAgentTeam({ session: team.session.id, agent: a.id })}
+                    onClick={() => void openAgent(a.id)}
                     aria-label={`${kind} ${labels[i]}${model ? `, ${model}` : ""}, ${a.state}`}
                     className="cos-agent"
                     data-role={a.role}
@@ -251,10 +278,13 @@ export function ChiefRow({
               );
             })}
             {rest && (
-              <Tip text="All its agents, in the Agents overlay">
+              <Tip text="All its staff, on the Chief of Staff page">
                 <button
                   type="button"
-                  onClick={() => openAgentTeam({ session: team.session.id })}
+                  onClick={() => {
+                    onNavigate();
+                    router.push("/chief");
+                  }}
                   className="cos-agent cos-agent-rest"
                 >
                   {rest}

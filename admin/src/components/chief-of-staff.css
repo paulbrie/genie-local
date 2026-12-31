@@ -2,7 +2,7 @@
  * The Chief of Staff (chief-of-staff-row.tsx imports it, lib/chief-of-staff.ts): its row at the top of the sidebar's
  * Terminals, and the crown that marks it in the other lists. Its look is here, as named classes built with @apply, not
  * as utilities in globals.css's sheet: a deploy's build reuses the last build's webpack cache, which has handed back the
- * client stylesheet of the build before (see agent-team-overlay.css), so utilities seen for the first time can be
+ * client stylesheet of the build before (see AGENTS.md, "A staffer's details"), so utilities seen for the first time can be
  * missing on the live admin. A stylesheet of its own is compiled when it is new or changed.
  * @reference: the theme and variants of globals.css, none of its CSS emitted again here.
  */
@@ -108,7 +108,7 @@
 }
 
 /* Its agents at work, under it: joined to its crown by a thin line in a quiet tint of its colour, a row each, smaller
-   and quieter than a terminal's (they are no terminals: a click opens the Agents overlay on one). */
+   and quieter than a terminal's (they are no terminals: a click opens its staffer's details on the Chief of Staff page). */
 .cos-team {
   @apply mt-0.5 flex flex-col border-l border-indigo-300/70 pl-1.5 dark:border-indigo-500/40;
 }

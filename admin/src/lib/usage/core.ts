@@ -132,7 +132,7 @@ export function modelIdLabel(model: string): string {
   return at ? `${base} (requests over ${at.toLocaleString("en-US")} prompt tokens)` : `${base} (long requests)`;
 }
 
-/** The colour family a row is drawn with (the Agents overlay's FAMILY; Mythos with Fable, the rest grey or their own). */
+/** The colour family a row is drawn with (the model families' FAMILY, agent-team-family.ts; Mythos with Fable, the rest grey or their own). */
 export function rowColour(key: string): "fable" | "opus" | "sonnet" | "haiku" | "other" | "codex" | "box" | "muse" {
   if (key.startsWith("claude:")) {
     const f = key.slice(7);

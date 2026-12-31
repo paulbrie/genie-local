@@ -9,6 +9,7 @@ import type { ChatData } from "@/lib/chief/chat-api";
 import { steadyList } from "@/lib/chief/chat-core";
 import { PROJECT_RE } from "@/lib/chief/core";
 import { composerTarget, viewOf } from "@/lib/chief/layout-core";
+import { parsePendingStaff, parseStaffParam, STAFF_OPEN_EVENT, STAFF_PENDING_KEY } from "@/lib/chief/staff-detail-core";
 import { BASE_PATH } from "@/lib/config";
 import { useIsMobile } from "@/lib/use-is-mobile";
 import { CHIEF_WAITING_EVENT } from "@/lib/use-nav-badges";
@@ -49,9 +50,9 @@ function chiefPill(c: ReadyPage["chief"]): { tone: string; text: string } {
 
 /**
  * What the address says: ?tab=decide|threads|usage, ?thread=<n> (or `general`: General open without a selected thread), ?d=<n> (a decision's card), ?project=<folder name> (the rail's
- * filter), ?by=thread (the Usage tab by thread and project).
+ * filter), ?by=thread (the Usage tab by thread and project), ?staff=<name> (with ?thread: that staffer's details in the thread's right column).
  */
-function fromAddress(): { tab: Tab | null; thread: number | null; general: boolean; d: number | null; project: string | null; by: UsageBy } {
+function fromAddress(): { tab: Tab | null; thread: number | null; general: boolean; d: number | null; project: string | null; by: UsageBy; staff: string | null } {
   const q = new URLSearchParams(window.location.search);
   const n = (k: string) => (/^\d{1,9}$/.test(q.get(k) ?? "") ? Number(q.get(k)) : null);
   const tab = q.get("tab");
@@ -63,6 +64,7 @@ function fromAddress(): { tab: Tab | null; thread: number | null; general: boole
     d: n("d"),
     project: PROJECT_RE.test(project) ? project : null,
     by: q.get("by") === "thread" ? "thread" : "model",
+    staff: n("thread") ? parseStaffParam(q.get("staff")) : null,
   };
 }
 
@@ -88,10 +90,23 @@ export function ChiefPage() {
   const [chat, setChat] = useState<ChatData | null>(null);
   const [error, setError] = useState<string | null>(null);
   // what the address says at first (the page's first render is "Reading…" either way, so the server's null matches)
-  const [first] = useState(() => (typeof window === "undefined" ? { tab: null, thread: null, general: false, d: null, project: null, by: "model" as const } : fromAddress()));
+  const [first] = useState(() => {
+    if (typeof window === "undefined") return { tab: null, thread: null, general: false, d: null, project: null, by: "model" as const, staff: null };
+    const a = fromAddress();
+    // (the sidebar's agent, arriving from another page: the address isn't this page's yet at its first render)
+    let pending: { thread: number; name: string } | null = null;
+    try {
+      pending = parsePendingStaff(sessionStorage.getItem(STAFF_PENDING_KEY), Date.now());
+    } catch {
+      /* none */
+    }
+    return pending && !a.thread && !a.d ? { ...a, tab: null, thread: pending.thread, staff: pending.name } : a;
+  });
   const [tab, setTab] = useState<Tab | null>(first.d ? "decide" : first.tab);
   const [threadId, setThreadId] = useState<number | null>(first.thread);
   const [general, setGeneral] = useState(first.general && !first.d);
+  // the staffer whose details are open in the thread's right column, by name (of the thread open: another thread clears it)
+  const [staff, setStaff] = useState<string | null>(first.staff);
   const [card, setCard] = useState<number | null>(first.d);
   // the rail's project filter (its threads and the tickets block; never the main chat)
   const [project, setProject] = useState<string | null>(first.project);
@@ -109,12 +124,35 @@ export function ChiefPage() {
     if (tab && tab !== "chat") q.set("tab", tab);
     if (threadId && tab !== "decide" && tab !== "usage") q.set("thread", String(threadId));
     else if (general && tab !== "decide" && tab !== "usage") q.set("thread", "general");
+    if (staff && threadId && !general && tab !== "decide" && tab !== "usage") q.set("staff", staff);
     if (card && tab === "decide") q.set("d", String(card));
     if (tab === "usage" && usageBy === "thread") q.set("by", "thread");
     if (project) q.set("project", project);
     const next = `${window.location.pathname}${q.size ? `?${q}` : ""}`;
     if (next !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(window.history.state, "", next);
-  }, [tab, threadId, general, card, project, usageBy]);
+  }, [tab, threadId, general, card, project, usageBy, staff]);
+
+  // (read once, at the first render; taken away once the page is up)
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem(STAFF_PENDING_KEY);
+    } catch {
+      /* none */
+    }
+  }, []);
+  // (the sidebar's agents, with this page already open: that thread and its staffer's details)
+  useEffect(() => {
+    const open = (e: Event) => {
+      const d = (e as CustomEvent<{ thread: number; name: string }>).detail;
+      if (!d || !Number.isInteger(d.thread) || !parseStaffParam(d.name)) return;
+      setGeneral(false);
+      setThreadId(d.thread);
+      setStaff(d.name);
+      setTab("chat");
+    };
+    window.addEventListener(STAFF_OPEN_EVENT, open);
+    return () => window.removeEventListener(STAFF_OPEN_EVENT, open);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -172,9 +210,12 @@ export function ChiefPage() {
   // Voice can open General (null) without losing the selected thread.
   const onThread = useCallback((id: number | null) => {
     setGeneral(id === null);
-    if (id !== null) setThreadId(id);
+    if (id !== null) {
+      setThreadId(id);
+      setStaff((s) => (id === threadId ? s : null));
+    }
     setTab("chat");
-  }, []);
+  }, [threadId]);
   const onFullCard = useCallback((n: number) => {
     setGeneral(false);
     setCard(n);
@@ -294,6 +335,8 @@ export function ChiefPage() {
           headNote={general ? null : voice.headNote}
           team={team?.team ?? null}
           chiefName={chiefName}
+          staff={general ? null : staff}
+          onStaff={setStaff}
         />
       ) : null}
       {chatReady && (

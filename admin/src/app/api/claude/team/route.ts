@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 const noStore = { headers: { "Cache-Control": "no-store" } };
 
 /**
- * A Claude session's agents, for the Agents overlay (agent-team-overlay.tsx; lib/agent-team.ts). Read-only, redacted,
+ * A Claude session's agents, for a staffer's details (lib/agent-team.ts). Read-only, redacted,
  * capped: never a raw transcript line.
  *
  * GET /api/claude/team[?session=<id> | ?terminal=<name>[&strict=1]]

@@ -475,18 +475,47 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `callGenieToolResult` with its `structuredContent` and a `kind` on failures, `unknown_tool` for an older manager;
   `genie-mcp-core.ts` tested), with the `genie-<service>` entries of `/opt/project/.mcp.json` as the only copy of
   that token; `GET /api/feedback` says whether the tracker is set up, and the dialog says so when it isn't.
-- **The Agents overlay** (a terminal window's Orbit button, "Its agents", beside the cockpit's, and in the phone's
-  full-screen terminal header; ⌘K "Agents of a Claude session"; `src/components/agent-team-overlay.tsx`, opened through
-  `agentTeam` in `src/store/ui.ts`, mounted once in `app/layout.tsx`, over the terminals at `Z_AGENT_TEAM`): a Claude
-  session's agents as a constellation. The session (the chief of staff) at the centre, its advisors on the inner ring as
-  hexagons, its workers further out as circles, each coloured by its model (Fable, Opus, Sonnet, Haiku); a running one
-  spins and pulses, its line to the centre flowing, the others settle with a badge (done, failed, quiet, stopped). Pause
-  stops the motion (remembered; with reduced motion asked for there is none). A click opens the story of its work, its
-  numbers (tool calls, context, output and cache tokens, how long), its latest commands (folded), its brief and its
-  report, all as text, never HTML. The
-  session picker lists every session that started agents, the latest first; from a terminal it opens on that terminal's
-  session. Data: `GET /api/claude/team` (`src/lib/agent-team.ts`; pure parts in `agent-team-core.ts` and
-  `agent-team-layout.ts`, tested): the agents' outputs Claude Code links as
+- **A staffer's details** (the thread's right column on the Chief of Staff page, in place of the project panel;
+  `src/components/chief/staff-details.tsx`, its look the `chf-sd-…` classes of `chief-chat.css`, light and dark; the
+  pure parts in `src/lib/chief/staff-detail-core.ts`, tested): what the full-screen **Agents overlay** showed of an
+  agent (a Claude session's agents as a constellation or a tree, a modal of its own, dark only, over every terminal)
+  now shows where the work is told, and the overlay is gone (the owner, 2026-12-31, M-1349: "I would like this data to
+  be displayed in the right column when inspecting a worker in a task; we should remove the full cos agents dark modal
+  after that"; ticket #984). Removed with it: `agent-team-overlay.tsx` and its stylesheet, the tree view and its layout
+  (`agent-team-tree.ts`), `agentTeam` in `store/ui.ts`, its mount in `layout.tsx`, `Z_AGENT_TEAM`, ⌘K "Agents of a
+  Claude session", the star layout (what stays of `agent-team-layout.ts`, now `agent-team-format.ts`: labels, durations,
+  token counts) and the model colours (now `lib/agent-team-family.ts`, the roll call's too). The data layer is as it
+  was.
+  **What opens it:** a staffer's name in "Staff at work" (any staffer, with or without an agent), a staff row of the
+  timeline (`TimelineItem.staff`, the name the thread has it under), the staff terminal's "details" link. They open it
+  through `StaffOpenContext` (`staff-open.ts`, given by `ChatView`): the page's `?staff=<name>` with `?thread=<n>` (a
+  staffer is one per thread by name; `parseStaffParam`), kept in the address, so a reload reopens it; another thread
+  closes it. In place of the project panel: the third column from 1280 px (even where this person collapsed the panel),
+  below that the panel's sheet, full screen on a phone, opened on it; **Back** returns to the project panel (column) or
+  to the thread (sheet), and Escape or the sheet's Close does the same.
+  **Which agent:** the chief's agent the thread recorded for it with `--agent`, else the one the team joined it to
+  (the start rule): `staffAgentId` (`agentTarget`), found in `GET /api/claude/team?terminal=<chief>&strict=1` (the chief's
+  own session alone, as the sidebar asks), then `?session=<id>&agent=<id>&story=1` for that one agent, with its story.
+  Asked every 5 s while it runs (quiet counts as running), 15 s otherwise, 2 s while its story is being written
+  (`detailPollMs`); only while the details are open (they are mounted then). **What it shows:** the title (the brief's
+  first line) with the badges for its kind (Advisor, Worker), its model and its state; "What it's doing" (or "What it
+  did"), the story with its Now line and the "Summary by Haiku" / "Haiku at …" note; the numbers as tiles (started,
+  running for or took, tool calls with failures, last wrote, context now, written, read from cache, fresh input);
+  "Its latest commands (N)", folded; the brief, folded after its first 6 lines ("Show more"); the report once done (its
+  last words while it runs, the error if it failed). A staffer recorded **without an agent** (a Codex or Muse run, a
+  model label alone: no `--agent`, no join) has no transcript: it shows what the thread recorded (name, state, model,
+  note, times) and says so (`noTranscriptWords`); one whose agent isn't among the chief's agents now says that.
+  Every text from a transcript is drawn as React text, never HTML (the server has masked it: `redactText`, below).
+  **The entry points that remain** (all to the Chief of Staff page): the sidebar's Chief of Staff row, its agents
+  under it: a click opens `/chief` on the thread that recorded that agent with its details open (`staffOfAgent` over
+  `GET /api/chief/team`'s members; from another page the staffer is also left in `sessionStorage`
+  `admin.chief.openStaff` for the page's first render, a client navigation still showing the old address then; on
+  `/chief` already, the `admin:chief-open-staff` event); an agent no thread records opens `/chief` with a toast saying
+  so; "All its staff" (the row's "N finished") opens `/chief`. The terminal window's Orbit button ("Its agents") and the
+  phone's full-screen terminal header's: only on the Chief of Staff's terminal, where it opens `/chief`; the other
+  terminals have none. ⌘K has no entry for it.
+  Data: `GET /api/claude/team` (`src/lib/agent-team.ts`; pure parts in `agent-team-core.ts` and
+  `agent-team-format.ts`, tested): the agents' outputs Claude Code links as
   `/tmp/claude-<uid>/<project-slug>/<session-id>/tasks/<agentId>.output` (to the transcripts in
   `~/.claude/projects/<slug>/<session-id>/subagents/agent-<id>.jsonl`; `CLAUDE_TASKS_ROOT` overrides the root; a
   background shell's `b….output` is left out), each read once and then only what was appended (one over 64 MB from its
@@ -507,25 +536,11 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   calling `SubagentHandback` with `{ message }`: that message is its report, its first line under the node) or ended
   its turn on words (a stop reason, else 45 s quiet); a later message to it (resumed) makes it running again until its
   next hand-back; failed on an API error; stopped when interrupted, or its session is gone while it was mid-task.
-  Its look is its own stylesheet, `agent-team-overlay.css` (`team-…` classes built with `@apply` over a `@reference`
-  to globals.css), not utilities in the global sheet: a deploy's build reuses `.next-prod/cache`, and on 2026-12-14
-  that cache gave back the previous build's client stylesheet (globals.css rebuilt for the server only), so the live
-  overlay had none of its own utilities and drew see-through. If a style change doesn't show after a deploy, look in
-  the live release's `.next-prod/static/css` (`~genie/admin-release/current/admin`; each release slot keeps its own
-  cache, so the first deploy into each builds from an empty one).
-  **Its tree view** (the header's Layout switch: Star, the default, Tree top down, Tree left to right; remembered per
-  browser as `agent-team-view`; `src/components/agent-team-tree-view.tsx`, its look in `agent-team-tree.css`, the
-  layout pure and tested in `src/lib/agent-team-tree.ts`): top down, the advisors above the chief of staff, its
-  workers below, each agent's helpers under it to any depth, rows wrapping to the stage's width; left to right, the
-  advisors left, workers right, helpers further right, a column per generation, a parent level with its first
-  helper. Narrower than 560 px, left to right is an indented list (a row per agent, its label beside it). Within a
-  parent the live ones come first (running, quiet, or holding a live helper or the agent picked). In a team of more
-  than 8, a parent's finished ones (2 or more with nothing live under them) fold into an "N finished" node that opens
-  them and then stays after them to fold them again; the agent picked never folds. Lines run in the gaps between
-  slots (`layoutTree` checks no node, label or line overlaps another): the shared stems, buses and lanes quiet, each
-  agent's own drop by its state, a running one's whole line from its parent flowing with its spark. The nodes, the
-  chief, the panel and its story are the star's (the overlay hands them in as `agentNode` / `chiefNode`); the canvas
-  scrolls (a mouse drag on its background pans), and a view change keeps the agent picked and brings it in sight.
+  Its look is the page's own stylesheet's (`chief-chat.css`; the overlay had one of its own, `agent-team-overlay.css`,
+  built with `@apply` over a `@reference`, because on 2026-12-14 a deploy's reused `.next-prod/cache` gave back the
+  previous build's client stylesheet, so the live overlay had none of its own utilities and drew see-through: if a
+  style change doesn't show after a deploy, look in the live release's `.next-prod/static/css`, `~genie/admin-release/
+  current/admin`; each release slot keeps its own cache, so the first deploy into each builds from an empty one).
   **Its story** (the panel's top; `src/lib/agent-story.ts`, pure parts and the prompt in `agent-story-core.ts`,
   tested): 3 to 7 plain sentences, oldest first, and "Now" while it runs. The base layer needs no model: its own words
   between tool calls and the `description`s its commands and helper agents were given, each run of calls folded into
@@ -533,7 +548,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   parse keeps (`StoryEvent`; empty or signature-only thinking is skipped). The condensed layer is Haiku through the
   box's own `claude` CLI and its login, as the admin's other small jobs (`runClaudeData` in claude-cli.ts: no tools,
   no MCP servers, no extended thinking, its own system prompt, the data on stdin, no session saved), asked only for the
-  agent whose panel is open (`?story=1` on the detail), at most once a minute while it runs and once when it ends,
+  agent whose details are open (`?story=1` on the detail), at most once a minute while it runs and once when it ends,
   kept per transcript and shared by whoever looks (`storyKeeper`): about 1.2k tokens in, 100 out, 2 to 3 s a call.
   Incremental (`storyMode`): the first call tells the log (capped at 9 KB); later ones get the story so far and only
   the events since, and add 1 to 3 lines after it, which stays as it was (rewritten whole each minute, Haiku dropped
@@ -542,10 +557,10 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   shows the base layer, saying so, and is tried again after 2 minutes. The transcript goes to it as data; the prompt
   says to state only what it shows, never turn a search into a finding, say when it is stuck, retrying or blocked and
   never soften a failure; credentials are masked going in and coming out (`maskSecrets`). Under a running node, its
-  own words (the current command's description, else what it said last; `ownNow`), or its story's Now while its panel
-  is open. `AGENT_STORY=off` leaves the base layer; `AGENT_STORY_MODEL` picks another Claude model.
+  own words (the current command's description, else what it said last; `ownNow`), or its story's Now while its details
+  are open. `AGENT_STORY=off` leaves the base layer; `AGENT_STORY_MODEL` picks another Claude model.
 - **Layers** (`src/lib/z-layers.ts`, the one place for them): page < file windows (1000+) < terminal windows (10 000+,
-  growing as they're raised) < ⌘K < the top bar's controls < the global overlay < the Agents overlay < dialogs, sheets
+  growing as they're raised) < ⌘K < the top bar's controls < the global overlay < dialogs, sheets
   and confirms (`Z_DIALOGS`) < menus, submenus, selects and popovers (`Z_MENUS`) < tooltips < toasts. So a menu is
   above every window and dialog, the one it was opened from too. Base UI portals them to `<body>`; the shared
   primitives in `components/ui/` set the layer (`atLayer` merges it into a style that may be Base UI's function). A
@@ -578,8 +593,8 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   extension's picker) keep it first (`chiefFirst`), with a crown (`ChiefMark`). The sidebar gives it a row of its
   own at the top of Terminals whatever it's doing (`chief-of-staff-row.tsx`, its look in `chief-of-staff.css`): its
   name, what it's doing and what runs in its background, and under it, joined by a line, its agents at work (its
-  subagents, as the Agents overlay reads them: running first, advisors first, at most 6, then "N more at work · N
-  finished"; a click opens the overlay on that agent). No terminal is recorded as its worker (a ticket's `assignee`
+  subagents, as a staffer's details read them: running first, advisors first, at most 6, then "N more at work · N
+  finished"; a click opens that agent's staffer's details on the Chief of Staff page). No terminal is recorded as its worker (a ticket's `assignee`
   says who got it, not who gave it), so none is grouped there. The group folds (`admin.sidebar.chiefTeam`, the count
   at work on the toggle); it asks `GET /api/claude/team?terminal=<name>&strict=1` (never `story=1`) only while the
   list is on screen, the tab visible and the group open, every 15 s while agents run, else 45 s. Its row, its fold
@@ -1468,8 +1483,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   thread never seen has no dot), and "N staff" with each one's state mark. Capped at 33% of the window's height (30%
   below lg, 26% under 700 px high): the text scrolls inside (3 lines at least, focusable), the staff list after it
   shrinks later. A staff line whose report carries an agent id (`--agent`), or that the team joined to one (the start
-  rule), links its name (an Orbit mark) to that agent in the Agents overlay, `openAgentTeam({terminal: chief, agent})`,
-  the same tab and the overlay's own per-agent panel (no new address was needed); its model (the agent's, else the
+  rule), opens its details in the thread's right column (`?staff=<name>`, "A staffer's details", below; any staffer's name does, an Orbit mark where it has an agent); its model (the agent's, else the
   one reported) and the agent's own line ("Run the tests") sit under it. A staffer with no agent (Codex, Muse, a job on
   a server) has no link, its model if reported. The team panel's rows with an agent have an "agent" link to the same.
   `WorkerView` carries `agentId` and `model`, `TeamMember` carries `agentId`; the page passes its `team` and
@@ -1510,7 +1524,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `chief-extras.tsx`): a roll call and "3 staff · 1 advisor" in the header (below; on a phone too), opening a panel:
   name, what it's doing, since when, its state, the ones ended in the last 30 minutes after. Sources: the agent-team
   reader the
-  sidebar's Chief of Staff group and the Agents overlay use (`getTeam` on the chief's session, `sessionOfTerminal`,
+  sidebar's Chief of Staff group and a staffer's details use (`getTeam` on the chief's session, `sessionOfTerminal`,
   kept 10 s, never a terminal's screen) and the threads' staff live or changed in the last hour (`teamWorkers`). One
   staffer is one row (the owner, 2026-12-20: "in this view, show the model for each staffer; replace running with the
   spinner only, finished with a check icon"): a thread's staffer reported with `--agent <id>` is that sub-agent's
@@ -1538,7 +1552,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   session not found: "team unknown", never 0.
 - **The header's button is a roll call** (the owner: "could we have some icons here? it's hard to 'proportionally'
   visualize what's happening on the server"; P1 of five on the team-icons prototype): one mark per active member,
-  staff circles and advisor hexagons filled with the model's colour exactly as the Agents overlay draws them (its
+  staff circles and advisor hexagons filled with the model's colour as a staffer's details draw them (its
   `FAMILY`, exported: `to` on light, `glow` on dark; its slate for a model not known, as a thread's staffer reported
   without `--agent` or a Claude `--model` is), then the counts in words with bold numbers ("3 staff · 0 advisors").
   Running: full, breathing (opacity and transform, 2.4 s, each a little apart); quiet: dimmed, a small amber clock at
@@ -1563,7 +1577,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   `--model` that the start rule can't join to its agent, how much work rather than how many (no tokens or tool calls per member), and an advisor run another way unless reported.
 - **A thread at work turns a small ring** (the owner: "could we have slightly animate icon showing working?", his pick
   of six, proposal 1): in its amber pill, before the words, a 10 px ring (a quarter arc in the pill's ink over a 25%
-  track) turning once in 1.6 s, the Agents overlay's spin, transform only, `aria-hidden` (the words, the rail's
+  track) turning once in 1.6 s, the staffer details' spin, transform only, `aria-hidden` (the words, the rail's
   "Working" heading, say the state); at the row's right, amber, a ring: never the blue "new" dot at its left. Wherever
   the page shows a thread: its rail row ("◌ 14 min"), the open thread's header ("◌ working"), pointer cards and a
   message's thread links in the chat. Only a thread really at work (`workingNow` in `chat-core.ts`, tested): working
@@ -1940,21 +1954,20 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   (`admin.chief.panel.term.<name>`). Several staff: tabs by name with their state marks (arrow keys, Home, End), at work
   first and the most recently active first, then those ended in the last 30 minutes, that order then held
   (`steadyOrder`) and the one picked kept, so nothing jumps. Its line: name, model, state, "for N min" (or "N min
-  ago"), and "agent", opening it in the Agents overlay as the pinned block does (from the sheet, the sheet closes
-  first: the overlay is under it). The terminal: a dark ground in both themes (the run consoles', `bg-zinc-950`),
+  ago"), and "details", opening the staffer's details as the pinned block does. The terminal: a dark ground in both themes (the run consoles', `bg-zinc-950`),
   monospace, newest at the bottom, following the end unless the reader scrolled up ("Jump to latest" then). What it
   shows of a staffer, from its sub-agent's transcript (`agent-term-core.ts`), its last 40 steps: its commands (the
   description as a `#` line, the command's first 4 lines, "in the background", a blinking cursor on its latest call
   not answered yet while it runs, "failed"), their output's tail (Bash and BashOutput only: the last 20 lines and
   2 KB of the output's last 16 KB, a `\r` redraw's last state, ANSI and control characters gone, "… N lines above"),
-  the files it edits (`Edit <path> +a −b`), its other calls as the Agents overlay's one-line steps (`stepText`), the
+  the files it edits (`Edit <path> +a −b`), its other calls as the details' one-line steps (`stepText`), the
   first 4 lines of its own words between them, the first 6 lines of a failed call's error, and marks (an API error,
   interrupted, "A new message from the chief", its hand-back's first line). Never: its brief or the words of any
   message to it, its thinking, what a read, a search or a fetch returned, an edit's text, the owner's messages or
   decisions, another thread's agents (only the agents joined to this thread's staff lines: `--agent`, or the team's
   start rule). A staffer with no agent of the chief's (Codex, Muse, a job on a server) is one line saying so, with the
   chief's note; with none that has one, the section is only that line's height. Masking: each line cleaned (ANSI,
-  controls), then a step's whole text through `maskSecrets` (the Agents overlay's: the Comms redaction, the prose
+  controls), then a step's whole text through `maskSecrets` (agent-team-core's: the Comms redaction, the prose
   rules, `SECRET_PATTERNS`) before anything is cut, so a cut never splits a key out of its rule; React text only.
   **Data**: `GET /api/chief/staff-terminal?thread=<n>&staff=<key>&since=<cursor>` (`staff-term-api.ts`, injected deps;
   `staffTermRoutes` in index.ts): anyone signed in (else 401), 400 for a bad thread, 404 for one that doesn't exist;
@@ -1977,7 +1990,7 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   reading, editing, looking on the web, waiting on staff, calling a tool, thinking; "waiting for an answer in its
   terminal" when its prompt waits), and the last 6 of its lines, newest at the bottom: the first line of its own
   words between calls, each command's description (none: `$` and the command's first line), the files it edits with
-  +/− counts, its other calls as the Agents overlay's one-line steps, "Agent: <description>" for a sub-agent started
+  +/− counts, its other calls as the details' one-line steps, "Agent: <description>" for a sub-agent started
   (never its prompt), "in the background", a blinking mark on its latest call not answered yet, "failed" (never the
   error), and marks (interrupted, an API error). "Show all N" (the latest 150 a block keeps), "Open terminal" (the
   terminal window the page has; from General, General closes first: the dialog is above the windows). Never: a

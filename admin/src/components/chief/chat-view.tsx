@@ -7,7 +7,6 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 
-import { openAgentTeam } from "@/components/agent-team-overlay";
 import { Wisp } from "@/components/brand/wisp";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -36,6 +35,8 @@ import { agoText, clock, DeliveryPill, KindChip, OutcomePill } from "./decision-
 import { DoingLine, doingWords } from "./doing-line";
 import { LightText } from "./light-text";
 import { MAIN_MIN, PaneHandle, type PaneSpec } from "./pane-resize";
+import { StaffDetails } from "./staff-details";
+import { StaffOpenContext, useOpenStaff } from "./staff-open";
 import { CollapseButton, PanelColumn, PanelSheet, ProjectButton, ProjectPanel } from "./project-panel";
 import { useScrollKeeper } from "./scroll-keep";
 import "./chief.css";
@@ -71,8 +72,11 @@ export type ChatViewProps = {
   headNote?: ReactNode;
   /** the chief's team (the page's own read), for a staff line's agent, model and line; null before it came */
   team?: TeamView | null;
-  /** the chief's terminal, which the Agents overlay is opened on for a staff line's agent */
+  /** the chief's terminal, whose agents a staffer's details are read from */
   chiefName?: string | null;
+  /** the staffer whose details are open in the project panel's place (`?staff=`, by name), or null */
+  staff?: string | null;
+  onStaff?: (name: string | null) => void;
 };
 
 // ─── A stream with its earlier pages ────────────────────────────────────────
@@ -191,19 +195,31 @@ export function ChatView(p: ChatViewProps) {
     },
     [who],
   );
-  const mode = panelMode(panel, wide, collapsed);
+  // (a staffer's details take the panel's place: a column even where this person collapsed the panel, the sheet opened on a
+  // phone; only once its thread is read, so a name in the address of another thread shows nothing)
+  const staff = p.staff && thread && panel ? p.staff : null;
+  const onStaff = p.onStaff;
+  const base = panelMode(panel, wide, collapsed);
+  const mode = staff && base === "strip" ? "column" : base;
   // (the sheet belongs to the thread it was opened on: another thread, the column or another tab closes it)
   const [sheetFor, setSheetFor] = useState<number | null>(null);
-  const sheetOpen = mode === "sheet" && sheetFor !== null && sheetFor === threadId;
+  const sheetOpen = mode === "sheet" && ((sheetFor !== null && sheetFor === threadId) || !!staff);
+  const openStaff = useMemo(() => (onStaff ? (name: string) => onStaff(name) : null), [onStaff]);
+  const closeStaff = useCallback(() => onStaff?.(null), [onStaff]);
   const panelLabel = panel ? (panel.kind === "unset" ? "No project" : panel.label) : "";
   // (a card opened from the sheet shows on the Decisions tab: the sheet goes; a thread opened from it closes it anyway)
   const fullCard = (n: number) => {
     setSheetFor(null);
     p.onFullCard(n);
   };
-  const panelBody = (control?: ReactNode, onAgent?: () => void) =>
-    panel && threadId ? (
-      <ProjectPanel panel={panel} chat={chat} thread={thread} threadId={threadId} decisions={p.decisions} admin={p.admin} reload={reload} onThread={onThread} onFullCard={fullCard} control={control} team={p.team} chiefName={p.chiefName} onAgent={onAgent} />
+  const panelBody = (control?: ReactNode) =>
+    staff && thread ? (
+      <StaffDetails thread={thread} name={staff} team={p.team} chiefName={p.chiefName ?? null} onBack={() => {
+          setSheetFor(null);
+          closeStaff();
+        }} />
+    ) : panel && threadId ? (
+      <ProjectPanel panel={panel} chat={chat} thread={thread} threadId={threadId} decisions={p.decisions} admin={p.admin} reload={reload} onThread={onThread} onFullCard={fullCard} control={control} team={p.team} chiefName={p.chiefName} />
     ) : null;
 
   const panes: Record<ReturnType<typeof columnsFor>[number], ReactNode[]> = {
@@ -233,14 +249,23 @@ export function ChatView(p: ChatViewProps) {
   };
 
   return (
-    <div className="chf-chat" data-pane-grid="" data-view={view.kind} data-pane={pane} data-panel={mode}>
-      {columnsFor(mode).flatMap((c) => panes[c])}
-      {mode === "sheet" && (
-        <PanelSheet open={sheetOpen} onOpenChange={(o) => setSheetFor(o ? threadId : null)} label={panelLabel}>
-          {sheetOpen && panelBody(undefined, () => setSheetFor(null))}
-        </PanelSheet>
-      )}
-    </div>
+    <StaffOpenContext.Provider value={openStaff}>
+      <div className="chf-chat" data-pane-grid="" data-view={view.kind} data-pane={pane} data-panel={mode}>
+        {columnsFor(mode).flatMap((c) => panes[c])}
+        {mode === "sheet" && (
+          <PanelSheet
+            open={sheetOpen}
+            onOpenChange={(o) => {
+              setSheetFor(o ? threadId : null);
+              if (!o) closeStaff();
+            }}
+            label={panelLabel}
+          >
+            {sheetOpen && panelBody()}
+          </PanelSheet>
+        )}
+      </div>
+    </StaffOpenContext.Provider>
   );
 }
 
@@ -833,20 +858,21 @@ function Stands({ t, atWork, now, who, team, chiefName }: { t: ThreadDetail; atW
 function WorkerRow({ w, now, member, chiefName }: { w: WorkerView; now: string; member: TeamMember | null; chiefName: string | null }) {
   const live = w.state === "running" || w.state === "waiting";
   const quietMin = Math.round((new Date(now).getTime() - new Date(w.updatedAt).getTime()) / 60_000);
-  const target = agentTarget(chiefName, w.agentId, member);
+  const hasAgent = !!agentTarget(chiefName, w.agentId, member);
+  const open = useOpenStaff();
   const model = member?.model ?? w.model ?? null;
   // (the agent's own line, what it really does now; a report alone has none)
   const doing = member?.doing ? plainLine(member.doing, 200) : null;
   return (
     <li className="chf-worker">
       <StaffState state={w.state} />
-      {target ? (
+      {open ? (
         <Tooltip>
-          <TooltipTrigger render={<button type="button" className="chf-worker-name chf-link chf-worker-agent" onClick={() => openAgentTeam(target)} aria-label={`${w.name}: open its agent in the Agents overlay`} />}>
+          <TooltipTrigger render={<button type="button" className="chf-worker-name chf-link chf-worker-agent" onClick={() => open(w.name)} aria-label={`${w.name}: open its details`} />}>
             <span className="truncate">{w.name}</span>
-            <Orbit aria-hidden />
+            {hasAgent && <Orbit aria-hidden />}
           </TooltipTrigger>
-          <TooltipContent side="top">Open this agent in the Agents overlay</TooltipContent>
+          <TooltipContent side="top">{hasAgent ? "Open this staffer's details: its story, numbers and report" : "Open what the thread recorded of this staffer"}</TooltipContent>
         </Tooltip>
       ) : (
         <span className="chf-worker-name">{w.name}</span>
@@ -922,6 +948,7 @@ function Timeline({ t, who, now, problem, onFullCard }: { t: ThreadDetail; who: 
 }
 
 function TimelineRow({ it, now, d, problem, onFullCard }: { it: TimelineItem; now: string; d: DecisionView | undefined; problem: string | null; onFullCard: (n: number) => void }) {
+  const openStaff = useOpenStaff();
   // (an answer the chief is carrying out: where it is with the chief, as the old Outcomes said)
   const delivery = it.kind === "answered" && d?.state === "answered" && d.answer?.at === it.at;
   return (
@@ -933,6 +960,10 @@ function TimelineRow({ it, now, d, problem, onFullCard }: { it: TimelineItem; no
             <TooltipTrigger render={<button type="button" className="chf-tl-text chf-tl-btn" onClick={() => onFullCard(it.decision!)} />}>{it.text}</TooltipTrigger>
             <TooltipContent side="top">{d ? `D-${d.number}: ${plainLine(d.title, 160)}. Open its card.` : `Open D-${it.decision}'s card.`}</TooltipContent>
           </Tooltip>
+        ) : it.staff && openStaff ? (
+          <button type="button" className="chf-tl-text chf-sd-open" onClick={() => openStaff(it.staff!)} aria-label={`${it.text}: open its details`}>
+            {it.text}
+          </button>
         ) : (
           <span className="chf-tl-text">{it.text}</span>
         )}

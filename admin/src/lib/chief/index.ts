@@ -274,7 +274,7 @@ export function chiefNow(): Promise<ChiefNow> {
 }
 
 /**
- * The chief's sub-agents, as the Agents overlay and the sidebar's Chief of Staff row read them (lib/agent-team.ts: its
+ * The chief's sub-agents, as a staffer's details and the sidebar's Chief of Staff row read them (lib/agent-team.ts: its
  * terminal's Claude session, then that session's agent transcripts), kept 10 s whoever looks (also the Claude
  * connector's). Never its screen.
  */

@@ -79,6 +79,8 @@ export type TimelineItem = {
   ref: string | null;
   /** put off until */
   until: string | null;
+  /** a staff row's staffer, by the name the thread has it under (its details open from the row); absent for any other row */
+  staff?: string;
 };
 
 export type TimelineInput = {
@@ -179,7 +181,7 @@ export function buildTimeline(input: TimelineInput): TimelineItem[] {
         if (!before || before === "finished" || before === "failed") lastStart.set(e.name, l.at);
       } else words = `${e.state}${took(lastStart.get(e.name), l.at)}`;
       lastState.set(e.name, e.state);
-      add({ key, at: l.at, seq: l.id, kind: "staff", tone: STAFF_TONE[e.state], text: `Staff ${name(e.name)} ${words}`, detail: text(e.note, 300) });
+      add({ key, at: l.at, seq: l.id, kind: "staff", tone: STAFF_TONE[e.state], text: `Staff ${name(e.name)} ${words}`, detail: text(e.note, 300), staff: e.name });
     }
     // (a decision asked: its own events say it, at the time it was asked)
   }
@@ -187,9 +189,9 @@ export function buildTimeline(input: TimelineInput): TimelineItem[] {
   // a staffer with no line of its own: its start and, once it stopped or waits, its last report
   for (const w of input.workers) {
     if (lastState.has(w.name)) continue;
-    add({ key: `w${w.name}:start`, at: w.startedAt, kind: "staff", tone: "work", text: `Staff ${name(w.name)} started`, detail: w.state === "running" ? text(w.note, 300) : null });
+    add({ key: `w${w.name}:start`, at: w.startedAt, kind: "staff", tone: "work", text: `Staff ${name(w.name)} started`, detail: w.state === "running" ? text(w.note, 300) : null, staff: w.name });
     if (w.state !== "running")
-      add({ key: `w${w.name}:${w.state}`, at: w.updatedAt, kind: "staff", tone: STAFF_TONE[w.state], text: `Staff ${name(w.name)} ${w.state === "waiting" ? "waiting" : `${w.state}${took(w.startedAt, w.updatedAt)}`}`, detail: text(w.note, 300) });
+      add({ key: `w${w.name}:${w.state}`, at: w.updatedAt, kind: "staff", tone: STAFF_TONE[w.state], text: `Staff ${name(w.name)} ${w.state === "waiting" ? "waiting" : `${w.state}${took(w.startedAt, w.updatedAt)}`}`, detail: text(w.note, 300), staff: w.name });
   }
 
   // its decisions

@@ -121,6 +121,9 @@ describe("a thread's timeline", () => {
     assert.deepEqual([out.detail, out.ref], ["3 commits to origin main", "a1b2c3d"]);
     assert.equal(items.find((x) => x.kind === "answered")!.detail, "go");
     assert.equal(items[1].detail, "starting");
+    // (a staff row names its staffer, as the thread has it, for its details to open; no other row does)
+    assert.deepEqual(items.filter((x) => x.staff).map((x) => [x.kind, x.staff]), [["staff", "battles-1"], ["staff", "battles-1"]]);
+    assert.equal(items.filter((x) => x.kind !== "staff").some((x) => "staff" in x), false);
     assert.equal(new Set(items.map((x) => x.key)).size, items.length, "keys are unique");
   });
 

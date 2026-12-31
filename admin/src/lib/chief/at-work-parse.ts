@@ -15,7 +15,7 @@ import type { WorkAct, WorkEnd, WorkPrompt, WorkStep, WorkTimeline } from "./at-
  * not even a tail), its thinking, what a read, search or fetch returned, an edit's text, the prompts it received (they
  * quote people: of the lines the admin types for the chat only where the messages are, "main chat", "thread T-4", is
  * kept, to find a message's start), anything a sub-agent wrote (`isSidechain` lines are skipped; a sub-agent's own
- * transcript is never read here). Each text through the Agents overlay's masking (`maskSecrets`, after the servers'
+ * transcript is never read here). Each text through the Agents masking of agent-team-core (`maskSecrets`, after the servers'
  * line cleaning in commandText/sayText) before it is cut. Where its turns ended is kept too, for a block's end.
  */
 

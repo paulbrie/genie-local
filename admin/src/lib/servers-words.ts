@@ -10,7 +10,7 @@ export function span(seconds: number): string {
   return `${Math.floor(s / 86400)} days`;
 }
 
-/** A model's family, as the Agents overlay colours them (Fable, Opus, Sonnet, Haiku), Codex, or null when unknown. */
+/** A model's family, as a staffer's details colour them (Fable, Opus, Sonnet, Haiku), Codex, or null when unknown. */
 export function modelMark(kind: string | null, model: string | null): { family: "fable" | "opus" | "sonnet" | "haiku" | "codex" | "other"; label: string } | null {
   const m = (model ?? "").toLowerCase();
   const named = (family: "fable" | "opus" | "sonnet" | "haiku", label: string) => ({ family, label });

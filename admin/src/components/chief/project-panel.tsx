@@ -52,8 +52,6 @@ export type ProjectPanelProps = {
   /** the chief's team (the page's own read) and its terminal, for the staff terminal; null or absent: none shown */
   team?: TeamView | null;
   chiefName?: string | null;
-  /** the sheet's: it closes before the Agents overlay opens (the overlay is under it) */
-  onAgent?: () => void;
 };
 
 /** A tooltip of the panel (the shared one, never the browser's `title`): its trigger is `children`'s own element. */
@@ -197,7 +195,7 @@ function KnownProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: 
           )}
         </div>
       </header>
-      <StaffTerminal threadId={threadId} team={p.team} chiefName={p.chiefName ?? null} who={chat.me.name} onAgent={p.onAgent} />
+      <StaffTerminal threadId={threadId} team={p.team} chiefName={p.chiefName ?? null} who={chat.me.name} />
       <div className="chf-pp-body">
         <PanelWork {...p} />
         {got?.error && !data && <p className="chf-pp-none chf-pp-error">{got.error}</p>}
@@ -521,7 +519,7 @@ function NoProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: "ta
         </p>
         {p.admin && <SetProject threadId={threadId} projects={chat.projects} current={panel.kind === "tag" ? panel.slug : null} reload={p.reload} />}
       </header>
-      <StaffTerminal threadId={threadId} team={p.team} chiefName={p.chiefName ?? null} who={chat.me.name} onAgent={p.onAgent} />
+      <StaffTerminal threadId={threadId} team={p.team} chiefName={p.chiefName ?? null} who={chat.me.name} />
       <div className="chf-pp-body">
         <PanelWork {...p} />
         <section className="chf-pp-sec" aria-labelledby="chf-pp-staff" aria-busy={!own}>

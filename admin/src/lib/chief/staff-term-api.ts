@@ -3,7 +3,7 @@
 // one asked for (else the first), the steps its agent took lately, read from its transcript's tail (agent-term.ts),
 // masked (agent-term-core.ts), only those new or changed since the page's cursor. Only an agent joined to one of this
 // thread's staff lines is ever read: the one asked for is looked up among them, never taken from the address. Anyone
-// signed in reads it, as the page and the Agents overlay; it changes nothing. Injected deps, tested in
+// signed in reads it, as the page and its details; it changes nothing. Injected deps, tested in
 // staff-term-api.test.ts; wired in index.ts.
 
 import { NextResponse } from "next/server";

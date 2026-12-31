@@ -6,7 +6,7 @@ import { readAgent } from "@/lib/agent-team";
 import { runClaudeData } from "@/lib/claude-cli";
 
 /**
- * The story of an agent's work for its open panel in the Agents overlay (pure parts and the rules in
+ * The story of an agent's work for its open details on the Chief of Staff page (pure parts and the rules in
  * agent-story-core.ts). The condensed layer is the box's own `claude` CLI on its own login, as the admin's other small
  * jobs (claude-cli.ts), with Haiku, no tools and our system prompt: nothing else is called, and no key is added.
  * `AGENT_STORY=off` leaves only the base layer; `AGENT_STORY_MODEL` picks another Claude model.

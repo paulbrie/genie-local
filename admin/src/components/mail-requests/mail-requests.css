@@ -2,7 +2,7 @@
  * Requests by email: Settings → Email (mail-panel.tsx), the "By email" controls of a project's Access tab and of
  * Settings → Users (mail-right.tsx). Its look is here, as named classes built with @apply, not utilities in
  * globals.css's sheet: a deploy's build reuses the last build's webpack cache, which has handed back the client
- * stylesheet of the build before (see agent-team-overlay.css). A stylesheet of its own is compiled when it is new or
+ * stylesheet of the build before (see AGENTS.md, "A staffer's details"). A stylesheet of its own is compiled when it is new or
  * changed. @reference: the theme and variants of globals.css, none of its CSS emitted again here.
  */
 @reference "../../app/globals.css";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   ALargeSmall,
@@ -23,7 +23,6 @@ import { useSubject } from "subjecto/react";
 
 import "@xterm/xterm/css/xterm.css";
 
-import { openAgentTeam } from "@/components/agent-team-overlay";
 import { ChiefMark } from "@/components/chief-mark";
 import { ClaudeGlyph, claudeGlyphState } from "@/components/claude-glyph";
 import { SpeechLangSelect } from "@/components/dictation";
@@ -498,6 +497,10 @@ function TerminalWindow({
   const [color, setColor] = useState<string | null>(null);
   const [fontSize, setFontSize] = useState<FontSizeCls>(DEFAULT_FONT);
   const [status, setStatus] = useState<TermStatus>("idle");
+  // The Chief of Staff's window has a button to its page, where its agents (its staff) and their details are.
+  const router = useRouter();
+  const [liveList] = useSubject(liveTerminals);
+  const isChief = liveList.some((t) => t.name === name && t.chief);
   // The cockpit pane beside it (`sp cockpit`, tools/sp), open or not; null until asked.
   const [cockpit, setCockpit] = useState<boolean | null>(null);
   const drag = useRef<{
@@ -778,15 +781,17 @@ function TerminalWindow({
         >
           <Gauge className="size-3.5" />
         </button>
-        <button
-          type="button"
-          onClick={() => openAgentTeam({ terminal: name })}
-          aria-label="Its agents"
-          title="Its agents: the advisors and workers its Claude session talks to"
-          className={iconBtn}
-        >
-          <Orbit className="size-3.5" />
-        </button>
+        {isChief && (
+          <button
+            type="button"
+            onClick={() => router.push("/chief")}
+            aria-label="Its agents"
+            title="Its agents: the Chief of Staff page, with its staff and their work"
+            className={iconBtn}
+          >
+            <Orbit className="size-3.5" />
+          </button>
+        )}
         <button
           type="button"
           onClick={cycleFontSize}
@@ -907,6 +912,7 @@ function MobileTerminalSheet({
   const [draft, setDraft] = useState(name);
   // The switcher's tabs: the Chief of Staff first (lib/chief-of-staff.ts), the rest in the order they were opened.
   const [live] = useSubject(liveTerminals);
+  const router = useRouter();
   const chiefName = live.find((t) => t.chief)?.name;
   const tabs = chiefFirst(openNames, (n) => n === chiefName);
   // Default one size up on mobile for legibility; honour an explicit saved pref.
@@ -980,13 +986,19 @@ function MobileTerminalSheet({
             {name}
           </span>
         )}
-        <button
-          onClick={() => openAgentTeam({ terminal: name })}
-          aria-label="Its agents"
-          className={iconBtn}
-        >
-          <Orbit className="size-5" />
-        </button>
+        {name === chiefName && (
+          <button
+            onClick={() => {
+              onClose();
+              router.push("/chief");
+            }}
+            aria-label="Its agents"
+            title="Its agents: the Chief of Staff page"
+            className={iconBtn}
+          >
+            <Orbit className="size-5" />
+          </button>
+        )}
         <button
           onClick={cycleFontSize}
           aria-label="Font size"

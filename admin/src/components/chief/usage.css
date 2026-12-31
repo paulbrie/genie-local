@@ -4,7 +4,7 @@
  * previous client stylesheet for utilities seen for the first time).
  *
  * The rows' colours are the dataviz reference palette's eight categorical hues, each stepped for light and for dark,
- * fixed by what the row is, never by its rank: Claude's families keep the admin's own (the Agents overlay's: Opus orange,
+ * fixed by what the row is, never by its rank: Claude's families keep the admin's own (a staffer's details': Opus orange,
  * Sonnet blue, Haiku green, Fable and Mythos violet), Codex aqua, Muse magenta, codex-box yellow, other Claude models
  * red. The chart stacks them in core.ts' STACK_ORDER, chosen with the palette's validator (its comment says how).
  */

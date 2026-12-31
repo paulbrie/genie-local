@@ -40,7 +40,7 @@ export function standsUpdated(folded: boolean, summaryAt: string | null, seenAt:
 }
 
 /**
- * Which agent a staff line opens in the Agents overlay: the id the chief reported with `--agent`, else the one the team
+ * Which agent a staff line's details are: the id the chief reported with `--agent`, else the one the team
  * joined it to (a start-rule join), and only with the chief's terminal to ask the overlay on. A Codex or Muse run, a job
  * on a server: no agent, no link.
  */

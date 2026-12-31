@@ -1,7 +1,7 @@
 import { redactText, type AgentState, type StoryEvent } from "@/lib/agent-team-core";
 
 /**
- * The story of an agent's work, for the Agents overlay's panel (agent-team-overlay.tsx): a few plain sentences a
+ * The story of an agent's work, for a staffer's details: a few plain sentences a
  * person who doesn't read code can follow, oldest first, and what it is doing now. Pure; lib/agent-story.ts keeps the
  * cache and makes the call.
  *

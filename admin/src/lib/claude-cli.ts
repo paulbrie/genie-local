@@ -99,7 +99,7 @@ export type ClaudeDataAnswer = {
 };
 
 /**
- * Run the same CLI on untrusted data (a transcript to summarise, for the Agents overlay's stories): no tools at all
+ * Run the same CLI on untrusted data (a transcript to summarise, for the stories of a staffer's details): no tools at all
  * (`--tools ""`), no MCP servers, no extended thinking, our own system prompt instead of Claude Code's, the data on
  * stdin (never in argv, where `ps` would show it), nothing kept on disk (`--no-session-persistence`). Its answer with
  * its tokens, its cost at list price and its time; with `schema`, held to that JSON shape (--json-schema), which

@@ -27,12 +27,10 @@ export const Z_GLOBAL_CONTROLS = 1_000_000;
 /** Full-screen terminal on phones, and Jarvis's speaking orb: on top of the windows and the controls. */
 export const Z_GLOBAL_OVERLAY = 1_000_010;
 
-/** The Agents overlay (agent-team-overlay.tsx): opened from a terminal, so over it, the phone's full-screen one too. */
-export const Z_AGENT_TEAM = 1_000_020;
 
 /**
  * Dialogs, alert dialogs and sheets, their backdrops too (and the confirm / prompt of ask-host.tsx): over every window
- * and overlay, the Agents overlay included, so one opened from a menu, a terminal or the overlay is in front of it. Two
+ * and overlay, the so one opened from a menu or a terminal is in front of it. Two
  * open at once: the later one's portal comes later in <body>, so it is the one on top.
  */
 export const Z_DIALOGS = 2_000_000;

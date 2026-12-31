@@ -1,7 +1,7 @@
 // The Chief of Staff page's "N staff · M advisors active" (pure, client-safe, tested). "Staff" are the agents the chief
 // delegates work to (the owner's word, as "worker" is the Frontier page's simulation workers; the code's identifiers
 // keep "worker"), advisors those asked only for advice. Two sources, never a terminal's
-// screen: the chief's sub-agents as the admin already reads them for the Agents overlay and the sidebar's Chief of Staff
+// screen: the chief's sub-agents as the admin already reads them for a staffer's details and the sidebar's Chief of Staff
 // row (lib/agent-team.ts: the transcripts Claude Code links for the chief's session), and the workers the chief reports
 // in its threads (`cos -- thread worker`, chief_thread_workers). Advisor or worker is agent-team's `roleOf`: a Fable
 // agent, or one whose brief opens by addressing it as an advisor; everything else, and everything reported in a thread,
@@ -72,7 +72,7 @@ export type TeamMember = {
   source: "agent" | "thread" | "both";
   /** how a report and an agent were found to be one (source "both"): the agent's id given with it, or the start rule */
   joined: "id" | "start" | null;
-  /** the chief's agent this row is (source "agent" or "both"): the id the Agents overlay opens it by; absent or null for a report alone */
+  /** the chief's agent this row is (source "agent" or "both"): the id its details open it by; absent or null for a report alone */
   agentId?: string | null;
 };
 

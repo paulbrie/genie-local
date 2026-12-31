@@ -3,11 +3,11 @@
 import { useWorkerPicker } from "./worker-picker";
 import { DelegatedWork } from "./delegated-work";
 
-import { ArrowRight, ChevronDown, ChevronRight, Crown, Orbit, Paperclip, Send, Star, TriangleAlert, Users } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, Crown, Paperclip, Send, Star, TriangleAlert, Users } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 
-import { FAMILY, openAgentTeam } from "@/components/agent-team-overlay";
+import { FAMILY } from "@/lib/agent-team-family";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { attachmentsLine } from "@/lib/chief/attach-core";
@@ -15,7 +15,6 @@ import type { ChatData, MessageView, TeamData, TicketsData } from "@/lib/chief/c
 import { elapsed, GENERAL } from "@/lib/chief/chat-core";
 import type { ComposerTarget } from "@/lib/chief/layout-core";
 import { plainLine } from "@/lib/chief/light-text";
-import { agentTarget } from "@/lib/chief/stands-core";
 import { JOIN_START_MS, markTip, teamLabel, teamLine, teamMarks, type MarkGroup, type TeamMark, type TeamMember, type TeamView } from "@/lib/chief/team-core";
 import { compactAge, countsLine, countsOf, emptyProjects, nothingOpen, ticketTotals, ticketWords, type TicketView } from "@/lib/chief/tickets-core";
 import { CHIEF_TITLE } from "@/lib/chief-of-staff";
@@ -72,7 +71,7 @@ export function useTeam() {
 
 /**
  * The team at a glance in the header, as a roll call (the owner's pick): one mark per member at work, staff circles and
- * advisor hexagons in the model's colour (the Agents overlay's), the counts beside them ("3 staff · 0 advisors"), the
+ * advisor hexagons in the model's colour , the counts beside them ("3 staff · 0 advisors"), the
  * ones failed in the last 30 min after a divider. Its name is the sentence (teamLabel); the marks are decorative, each
  * with the shared tooltip. On a phone (`compact`) the numbers stay and the words go. "team unknown" when the chief's
  * agents can't be read, never 0. Opens the panel.
@@ -233,7 +232,7 @@ function MemberName({ m }: { m: TeamMember }) {
  * row is one staffer (a report and its agent together): its name and the chief's note, the agent's own line, then its
  * model (or "model not reported"), how long, its thread; at its right the state, running and finished as icons.
  */
-export function TeamPanel({ team, now, chiefName, onOpenThread, onClose }: { team: TeamView | null; now: string; chiefName: string | null; onOpenThread: (id: number) => void; onClose: () => void }) {
+export function TeamPanel({ team, now, onOpenThread, onClose }: { team: TeamView | null; now: string; onOpenThread: (id: number) => void; onClose: () => void }) {
   const active = team?.members.filter((m) => m.active) ?? [];
   const ended = team?.members.filter((m) => !m.active) ?? [];
   const row = (m: TeamMember) => (
@@ -254,11 +253,6 @@ export function TeamPanel({ team, now, chiefName, onOpenThread, onClose }: { tea
             </button>
           )}
           {m.source === "thread" && <span>reported in its thread</span>}
-          {agentTarget(chiefName, null, m) && (
-            <button type="button" className="chf-link chf-member-agent" onClick={() => openAgentTeam(agentTarget(chiefName, null, m)!)} aria-label={`${m.name}: open its agent in the Agents overlay`}>
-              <Orbit aria-hidden /> agent
-            </button>
-          )}
         </span>
       </span>
       <StaffState state={m.state} />
@@ -269,11 +263,6 @@ export function TeamPanel({ team, now, chiefName, onOpenThread, onClose }: { tea
       <div className="chf-team-head">
         <h2 className="chf-h">The chief&apos;s team{team ? ` · ${teamLine(team)}` : ""}</h2>
         <span className="chf-team-actions">
-          {chiefName && (
-            <Button size="xs" variant="ghost" onClick={() => openAgentTeam({ terminal: chiefName })}>
-              Agents overlay
-            </Button>
-          )}
           <Button size="xs" variant="ghost" onClick={onClose}>
             Close
           </Button>
@@ -293,7 +282,7 @@ export function TeamPanel({ team, now, chiefName, onOpenThread, onClose }: { tea
             </>
           )}
           <p className="chf-team-note">
-            From the chief&apos;s own agents (as the Agents overlay reads them, never its screen) and the staff it reports in its threads. An advisor is a Fable agent or one briefed as an
+            From the chief&apos;s own agents (as the chief&apos;s session records them, never its screen) and the staff it reports in its threads. An advisor is a Fable agent or one briefed as an
             advisor, staff the agents it delegates work to; another vendor&apos;s CLI run from a shell isn&apos;t seen unless the chief reports it in a thread.
           </p>
         </>

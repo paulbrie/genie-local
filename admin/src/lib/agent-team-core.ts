@@ -3,7 +3,7 @@ import { redact } from "@/lib/claude-comms-parse";
 import { SECRET_PATTERNS } from "@/lib/repo-file-guard";
 
 /**
- * A Claude Code session's team, read from its agents' transcripts (the Agents overlay, agent-team-overlay.tsx). A
+ * A Claude Code session's team, read from its agents' transcripts (a staffer's details). A
  * session that uses the Agent tool writes each agent's transcript as JSONL, one entry per line, and links it as
  * /tmp/claude-<uid>/<project-slug>/<session-id>/tasks/<agentId>.output. Pure: lines go in one by one (`ingestLine`,
  * fed incrementally by lib/agent-team.ts), a summary or a detail comes out (`agentSummary`, `agentDetail`), every

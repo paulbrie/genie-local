@@ -2739,3 +2739,136 @@ a.chf-pp-title {
 .mn-chip > svg {
   @apply size-3 shrink-0 text-muted-foreground;
 }
+
+/*
+ * A staffer's details (staff-details.tsx): the thread's right column in place of the project panel, Back to return.
+ * The panel's own look (.chf-pp: quiet headings, tiles as its tickets' meta text), light and dark from the page's tokens.
+ */
+.chf-sd-head {
+  @apply flex shrink-0 flex-col gap-1.5 border-b px-4 py-2.5;
+}
+
+.chf-pp-sheet .chf-sd-head {
+  @apply pt-3 pr-12;
+}
+
+.chf-sd-back {
+  @apply -ml-1 inline-flex min-h-7 w-fit items-center gap-1 rounded-md px-1.5 text-xs text-foreground/70 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring dark:text-muted-foreground [&>svg]:size-3.5;
+}
+
+.chf-sd-title {
+  @apply line-clamp-3 text-sm leading-snug font-semibold [overflow-wrap:anywhere];
+}
+
+.chf-sd-badges {
+  @apply flex flex-wrap items-center gap-1.5;
+}
+
+.chf-sd-model {
+  @apply gap-1.5 bg-muted text-foreground;
+}
+
+.chf-sd-dot {
+  @apply size-2 rounded-full;
+  background: var(--fam-l);
+}
+
+.dark .chf-sd-dot {
+  background: var(--fam-d);
+}
+
+.chf-sd-body {
+  @apply flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-3 pb-6 text-xs;
+}
+
+.chf-sd-sec {
+  @apply flex flex-col gap-1.5;
+}
+
+.chf-sd-text {
+  @apply text-xs leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground/85 dark:text-foreground/80;
+}
+
+.chf-sd-fold[data-folded] {
+  @apply overflow-hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--sd-lines, 6);
+}
+
+.chf-sd-more {
+  @apply mt-1 rounded-sm text-xs text-foreground/70 outline-none hover:text-foreground hover:underline hover:underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground/60 dark:text-muted-foreground;
+}
+
+.chf-sd-cut {
+  @apply mt-1 block italic;
+}
+
+.chf-sd-tiles {
+  @apply grid grid-cols-2 gap-1.5;
+}
+
+.chf-sd-tile {
+  @apply min-w-0 rounded-md border px-2.5 py-1.5;
+}
+
+.chf-sd-tile dt {
+  @apply text-[10.5px] text-foreground/60 dark:text-muted-foreground;
+}
+
+.chf-sd-tile dd {
+  @apply truncate text-xs font-medium tabular-nums;
+}
+
+.chf-sd-story {
+  @apply list-decimal space-y-1 pl-4 text-xs leading-5 marker:text-foreground/40;
+}
+
+.chf-sd-now {
+  @apply flex items-start gap-2 rounded-md bg-muted/60 px-2 py-1.5 text-xs leading-5 [overflow-wrap:anywhere];
+}
+
+.chf-sd-now .chf-pill {
+  @apply mt-0.5;
+}
+
+.chf-sd-note {
+  @apply text-[11px] leading-4 text-foreground/60 dark:text-muted-foreground;
+}
+
+.chf-sd-note[data-failed] {
+  @apply text-amber-800 dark:text-amber-300;
+}
+
+.chf-sd-steps > summary {
+  @apply cursor-pointer rounded-sm py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.chf-sd-steps ol {
+  @apply mt-1 space-y-1;
+}
+
+.chf-sd-steps li {
+  @apply flex min-w-0 gap-2;
+}
+
+.chf-sd-step-at {
+  @apply w-16 shrink-0 text-foreground/60 tabular-nums dark:text-muted-foreground;
+}
+
+.chf-sd-step-text {
+  @apply min-w-0 truncate font-mono text-[11px];
+}
+
+.chf-sd-foot {
+  @apply text-[10px] break-all text-foreground/55 dark:text-muted-foreground;
+}
+
+.chf-sd-spin {
+  @apply inline-block size-3.5 animate-spin text-muted-foreground;
+}
+
+/* (a row that opens a staffer's details) */
+.chf-sd-open {
+  @apply cursor-pointer text-left outline-none hover:underline hover:underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground/60;
+}

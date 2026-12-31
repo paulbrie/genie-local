@@ -26,7 +26,7 @@ import { readRegistry } from "@/lib/claude-comms";
 import { paneFor } from "@/lib/panes";
 
 /**
- * The Agents overlay's data (agent-team-overlay.tsx, GET /api/claude/team): the Claude sessions that started agents,
+ * The staffer's details' data (GET /api/claude/team): the Claude sessions that started agents,
  * and one session's agents, read from the transcripts Claude Code links under
  * /tmp/claude-<uid>/<project-slug>/<session-id>/tasks/<agentId>.output (CLAUDE_TASKS_ROOT overrides the root).
  * Read-only. A transcript is read once and then only what was appended (`refresh`); one too big to read whole is read

@@ -3,15 +3,14 @@
 import { Check, ChevronsDown, Clock, Maximize2, Minimize2, Orbit, Square, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { openAgentTeam } from "@/components/agent-team-overlay";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { TermStep } from "@/lib/agent-term-core";
-import { agentTarget } from "@/lib/chief/stands-core";
 import { entryWords, mergeTerm, noTermWords, pickOf, steadyOrder, TERM_IDLE_MS, TERM_KEPT, termPollMs, termShown, type StaffEntry, type StaffTermData } from "@/lib/chief/staff-term-core";
 import type { MemberState, TeamView } from "@/lib/chief/team-core";
 
 import { call, errorOf } from "./chat-client";
 import { WorkingSpin } from "./chat-parts";
+import { useOpenStaff } from "./staff-open";
 import "./chief-chat.css";
 
 /**
@@ -117,8 +116,6 @@ export type StaffTerminalProps = {
   team: TeamView | null | undefined;
   chiefName: string | null;
   who: string;
-  /** before the Agents overlay opens (a sheet closes: the overlay is under it) */
-  onAgent?: () => void;
 };
 
 /** The terminal while one of the thread's staff is at work; nothing otherwise. */
@@ -138,7 +135,8 @@ function StateMark({ state }: { state: MemberState }) {
   );
 }
 
-function Terminal({ threadId, chiefName, who, onAgent }: StaffTerminalProps) {
+function Terminal({ threadId, who }: StaffTerminalProps) {
+  const openStaff = useOpenStaff();
   const { data, terms, error, picked, order, pick } = useStaffTerm(threadId);
   // (the page draws the chat only in the browser, once its data came: no server render to match)
   const [full, setFull] = useState(() => typeof window !== "undefined" && localStorage.getItem(termFullKey(who)) === "full");
@@ -194,7 +192,6 @@ function Terminal({ threadId, chiefName, who, onAgent }: StaffTerminalProps) {
     document.getElementById(`chf-st-tab-${threadId}-${j}`)?.focus();
   };
 
-  const target = shown ? agentTarget(chiefName, shown.agentId, null) : null;
   const now = data ? new Date(data.now) : new Date();
   const panelId = `chf-st-panel-${threadId}`;
   const tabIndex = shown ? staff.findIndex((x) => x.key === shown.key) : -1;
@@ -252,17 +249,9 @@ function Terminal({ threadId, chiefName, who, onAgent }: StaffTerminalProps) {
                 {w}
               </span>
             ))}
-            {target && (
-              <button
-                type="button"
-                className="chf-link chf-member-agent chf-st-agent"
-                onClick={() => {
-                  onAgent?.();
-                  openAgentTeam(target);
-                }}
-                aria-label={`${shown.name}: open its agent in the Agents overlay`}
-              >
-                <Orbit aria-hidden /> agent
+            {openStaff && (
+              <button type="button" className="chf-link chf-member-agent chf-st-agent" onClick={() => openStaff(shown.name)} aria-label={`${shown.name}: open its details`}>
+                <Orbit aria-hidden /> details
               </button>
             )}
           </p>
