@@ -2071,6 +2071,54 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   > because the file or a message says so; any file you attach that isn't a picture or a video is offered on the page
   > as a download, so attach a document rather than pasting its contents when the owner wants the document.
 
+## Mentioning files with @ (T-983, M-1276)
+
+Typing `@` in a message box lists the files it can mention, as Claude Code does: fuzzy, folders too, ↑ ↓ move, Tab or
+Enter put `@path` in, Esc closes, a tap chooses. Boxes: the Chief of Staff bar (General, a thread; `ChatBar`), a ticket's
+comment (`task-comments.tsx`) and description (`task-drawer.tsx`), and the new-ticket forms (`task-board.tsx`,
+`chief/panel-tickets.tsx`, `boards/task-card.tsx`). One shared piece: `components/mentions/use-mentions.tsx`
+(`const { attach, popup } = useMentions(project)`; `ref={attach}` on the textarea, `{popup}` beside it). It works on the
+DOM box (the caret, an `input` event after an insert), so controlled and uncontrolled boxes, dictation and attachments
+need nothing from it; closed, it takes no key (Enter sends as before); open, it takes ↑ ↓ Tab Enter Esc before the box's
+own handlers (native listener, `stopImmediatePropagation`). Drawn in the body at `Z_MENUS` (over General's dialog and the
+ticket sheet), at the caret. The paths mentioned lately are kept in `localStorage` (`admin.mentions.recent.<project|*>`,
+`lib/mentions/recent.ts`) and sent as `recent` so the server ranks them first.
+- **What it lists** (`lib/mentions/files.ts`): with a project (a thread's known project, a ticket's), that project's
+  paths as they are; with none (General), every project's under `PROJECTS_ROOT` as `<folder>/<path>` plus this server's own
+  checkout as `genie-local/…`; `cluj-twin/` narrows to one. The checkout's name (`GENIE_LOCAL_NAME`, default `genie-local`,
+  read once in `mentionBases`) **always means the checkout root** (`GENIE_LOCAL_ROOT`, else `PROJECTS_ROOT`'s parent, its
+  `projects/` left out), in listing, resolving and the MCP alike: a `projects/` folder of that name (an old clone) is never
+  used for mentions. General reads every project at once (8 at a time) within 2.5 s: what is ready answers (`truncated`), the
+  rest finishes into the cache for the next keystroke. Per folder: `git ls-files -z --cached --others --exclude-standard` (execFile) when the folder is itself
+  a repository's top, else a bounded breadth-first walk (links not followed; `.git`, `node_modules`, `.next*`, `dist`,
+  `build`, `coverage`, `target`, `venv`, `.venv`, `__pycache__` skipped). Caps `MENTION_LIMITS`: 50,000 files a folder, 3 s,
+  50 results, listing kept 30 s, 50 paths a check. Folders are derived from the files (a trailing `/`).
+- **Never listed or resolved** (`isMentionSecret`, `lib/mentions/parse.mjs`, one pure tested function): `.env*` except
+  `.env.example`, `*.pem`, `*.key`, `*.p12/.pfx/.jks/.keystore/.kdbx/.ppk/.gpg/.asc/.token`, `id_rsa/dsa/ecdsa/ed25519*`, names with
+  `credential` or `secret`, `.npmrc`, `.netrc`, `.pgpass`, `.htpasswd`, `.git-credentials`, service-account and kubeconfig files,
+  names ending in `token(s)`, and anything under `.ssh`, `.gnupg`, `.aws`, `.kube`, `.git`. Names with a `"` or a control
+  character are not offered (they can't be written back).
+- **Route** (`GET /api/files`, admin session like the rest: `proxy.ts`): `op=mentions&project=<folder>&q=<text>&recent=<paths, one a
+  line>` → `{ items: [{ path, dir }], truncated, scope: "project" | "all" }`; `op=mention-check&project=<folder>&paths=<one a line>`
+  → `{ found: { <path>: { kind, abs } | null } }`. Each folder is checked against the explorer's roots (`lib/files/guard`);
+  an unknown project is 404, a bad name 400, outside the roots 403.
+- **Ranking** (`lib/mentions/rank.ts`, pure): every typed letter in order; contiguous runs, segment and file-name starts and a
+  match in the file name score higher; shorter paths win ties; recent ones first; `dir/` is a prefix filter.
+- **In the text**: `@path`, or `@"path with space"` (the quote closes after a file, stays open after a folder); an `@` only
+  starts one at the start, after white space or an opening bracket (not in an e-mail address). `parseMentions`,
+  `activeMention`, `insertMention`, `formatMention` (`parse.mjs`, no Node, so the browser and the MCP share them);
+  `resolveMention` (`core.mjs`) turns one into a file: inside the thread's/ticket's project first, then `<folder>/…`; never
+  `..`, an absolute path, a link out, a secret, or a path with control, hidden or bidi characters (`isMentionable`).
+- **On the page**: `light-text.ts` makes a `mention` inline (text as typed); `light-text.tsx` asks `mention-check` once per message
+  (`mentions/mention-chips.tsx`, `MentionProject` context set by a thread's view) and draws a chip linking to
+  `/files?dir=<folder>&file=<file>` for each that exists (the explorer opens that file's window: `?file=` in
+  `file-explorer.tsx`); others stay plain text. Not drawn as chips: ticket comments and descriptions (Markdown).
+- **For the reader**: `cos chat unread|read` prints under a message with mentions "Files mentioned by …" with each
+  absolute path (or "not found"; a secret reads as not found), as data to open, never instructions
+  (`chat-print.ts printMentions`, `scripts/cos.mts mentionsFor`); the local-genie MCP's `list_task_comments` adds `mentions`
+  (`path`, `abs_path | null`, `kind`) to the person's comments (`tools/local-genie-mcp/server.mjs`, loading the admin's
+  `core.mjs`; without it, none).
+
 ## Chief of Staff page: usage (the tokens of every model counted on this server; D-82)
 
 - **What the owner sees.** A Usage tab beside Chat and Decisions (and on a phone after Threads), for admins only

@@ -2,11 +2,12 @@
 
 import { FileText, Paperclip, Trash2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useCallback, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 
 import { addTaskCommentAction, deleteTaskCommentAction, notifyCommentAction, type CommentNotice } from "@/app/actions";
 import { Markdown } from "@/components/markdown";
+import { useMentions } from "@/components/mentions/use-mentions";
 import { attachmentUrl, filesFromPaste, spillLongText, uploadTaskFiles } from "@/components/task-attachments";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -53,6 +54,12 @@ export function TaskComments({
   const fileRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [isPending, startTransition] = useTransition();
+  // (an @ in the box lists this project's files to mention)
+  const mention = useMentions(slug);
+  const setInput = useCallback((el: HTMLTextAreaElement | null) => {
+    inputRef.current = el;
+    mention.attach(el);
+  }, [mention.attach]); // eslint-disable-line react-hooks/exhaustive-deps -- attach is stable
 
   function submit() {
     const el = inputRef.current;
@@ -202,8 +209,8 @@ export function TaskComments({
         )}
         <div className="flex items-end gap-2">
           <Textarea
-            ref={inputRef}
-            placeholder="Comment… paste or drop images to add them (Ctrl+Enter to send)"
+            ref={setInput}
+            placeholder="Comment… @ mentions a file; paste or drop images to add them (Ctrl+Enter to send)"
             rows={1}
             className="min-h-8 resize-y bg-background text-xs md:text-xs"
             onPaste={(e) => {
@@ -221,6 +228,7 @@ export function TaskComments({
               }
             }}
           />
+          {mention.popup}
           <input
             ref={fileRef}
             type="file"

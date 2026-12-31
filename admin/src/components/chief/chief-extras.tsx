@@ -5,7 +5,7 @@ import { DelegatedWork } from "./delegated-work";
 
 import { ArrowRight, ChevronDown, ChevronRight, Crown, Orbit, Paperclip, Send, Star, TriangleAlert, Users } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 
 import { FAMILY, openAgentTeam } from "@/components/agent-team-overlay";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import { CHIEF_TITLE } from "@/lib/chief-of-staff";
 import { formatDateTime } from "@/lib/format";
 import { DICTATE_KEYS } from "@/lib/speech-input-core";
 
+import { useMentions } from "@/components/mentions/use-mentions";
 import { useAttachDraft } from "./attachments";
 import { deliveryWords, StaffState } from "./chat-parts";
 import { minimizeTerminal } from "@/store/terminals";
@@ -564,6 +565,14 @@ export function ChatBar({ chat, target, chief, problem, onScreen, reload, onOpen
   const box = useRef<HTMLTextAreaElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const draft = useAttachDraft(box, key);
+  // (an @ in the box lists files to mention: the thread's project's, else every project's; mentions.tsx)
+  const where0 = target?.thread ?? null;
+  const open0 = where0 !== null && chat?.thread?.id === where0 ? chat.thread : null;
+  const mention = useMentions(open0?.projectTag?.known ? open0.project : null);
+  const setBox = useCallback((el: HTMLTextAreaElement | null) => {
+    box.current = el;
+    mention.attach(el);
+  }, [mention.attach]); // eslint-disable-line react-hooks/exhaustive-deps -- attach is stable
   // (a voice call on: dictation waits, the two never listen at once)
   const callOn = useCallOn();
   const dict = useChatDictation(box, !!chat && !!target && !callOn);
@@ -643,7 +652,7 @@ export function ChatBar({ chat, target, chief, problem, onScreen, reload, onOpen
         {draft.pick}
         <div className="chf-bar-field" data-interim={speech.interim ? "" : undefined}>
           <textarea
-            ref={box}
+            ref={setBox}
             className="chf-bar-input"
             rows={Math.min(5, Math.max(1, text.split("\n").length))}
             value={text}
@@ -670,6 +679,7 @@ export function ChatBar({ chat, target, chief, problem, onScreen, reload, onOpen
             }}
           />
           {speech.interim && <InterimGhost box={box} text={text} sel={dict.sel} interim={speech.interim} />}
+          {mention.popup}
         </div>
         <DictateButton speech={speech} disabled={!chat || !target || callOn} why={callOn ? "Dictation waits while a voice call is on: end the call to dictate." : null} onPress={dict.press} />
         <Button className="chf-bar-send" disabled={busy || draft.busy || !(text.trim() || speech.interim || draft.ids.length) || !chat || !target} onClick={() => void send()} aria-label="Send">
@@ -691,7 +701,7 @@ export function ChatBar({ chat, target, chief, problem, onScreen, reload, onOpen
           </span>
         )}
         <span className="chf-bar-hint">
-          <Paperclip aria-hidden /> Enter sends, Shift+Enter a new line; paste, drop or attach files{speech.supported && !speech.unsupported ? `; ${DICTATE_KEYS} dictates` : ""}. {problem ? "Kept until the chief can be told." : "The chief is told a message waits, never its words."}
+          <Paperclip aria-hidden /> Enter sends, Shift+Enter a new line; @ mentions a file; paste, drop or attach files{speech.supported && !speech.unsupported ? `; ${DICTATE_KEYS} dictates` : ""}. {problem ? "Kept until the chief can be told." : "The chief is told a message waits, never its words."}
         </span>
       </p>
     </div>

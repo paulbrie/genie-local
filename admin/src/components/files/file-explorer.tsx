@@ -129,8 +129,11 @@ export function FileExplorer({ project }: { project?: string } = {}) {
 
   // (the address: outside a project's tab, `?dir=` is the folder showing)
   const pathname = usePathname();
-  const asked = useSearchParams().get("dir");
+  const params = useSearchParams();
+  const asked = params.get("dir");
   const ownUrl = !project && pathname === "/files";
+  // (and `?file=` is a file to open once its folder shows: a mention's chip in a message)
+  const pendingFile = useRef(ownUrl ? params.get("file") : null);
   const firstDir = useRef(ownUrl ? asked : null);
   useEffect(() => {
     api<{ roots: string[]; writeRoots: string[] }>(`${API}?op=roots${scope}`).then((r) => {
@@ -161,6 +164,16 @@ export function FileExplorer({ project }: { project?: string } = {}) {
       ? ws.map((w) => (w.entry.path === e.path ? { ...w, z: ++zTop.current, focus: w.focus + 1 } : w))
       : [...ws, { entry: e, index: opened.current++, z: ++zTop.current, focus: 1 }]));
   };
+  useEffect(() => {
+    const f = pendingFile.current;
+    if (!f || !listing || f.slice(0, f.lastIndexOf("/")) !== listing.path) return;
+    pendingFile.current = null;
+    const e = listing.entries.find((x) => x.path === f);
+    if (e) {
+      setSelected(e);
+      openFile(e);
+    }
+  }, [listing]);
   const raise = useCallback((p: string) => {
     setWins((ws) => (Math.max(...ws.map((w) => w.z)) === ws.find((w) => w.entry.path === p)?.z ? ws : ws.map((w) => (w.entry.path === p ? { ...w, z: ++zTop.current } : w))));
   }, []);

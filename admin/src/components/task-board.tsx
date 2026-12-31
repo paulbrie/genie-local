@@ -39,6 +39,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Textarea } from "@/components/ui/textarea";
+import { useMentions } from "@/components/mentions/use-mentions";
 import {
   TASK_STATUSES,
   type Task,
@@ -299,6 +300,8 @@ export function TaskBoard({
   // --- the open ticket
   const [openId, setOpenId] = useState<number | null>(openFirst ?? null);
   const openTask = openId == null ? null : tasks.find((t) => t.id === openId);
+  // (an @ in the new ticket's description lists this project's files to mention)
+  const { attach: attachMention, popup: mentionPopup } = useMentions(slug);
 
   return (
     <div className="space-y-4">
@@ -342,11 +345,13 @@ export function TaskBoard({
           </div>
         )}
         <Textarea
+          ref={attachMention}
           name="description"
-          placeholder="Description (optional)… paste or drop files to attach them"
+          placeholder="Description (optional)… @ mentions a file; paste or drop files to attach them"
           rows={2}
           className="resize-y text-sm"
         />
+        {mentionPopup}
         <div className="flex flex-wrap items-center gap-2">
           <input
             ref={fileInputRef}

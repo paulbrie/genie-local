@@ -105,3 +105,29 @@ describe("chief chat: proposed commands", () => {
     assert.equal(n("Edit `a.ts` then `npm test` please"), 0);
   });
 });
+
+describe("mentions of files (T-983)", () => {
+  it("picks out @path and @\"a path\" as marks, as typed", () => {
+    assert.deepEqual(inlines("read @src/a.ts, then @\"my docs/b c.md\" ok"), [
+      { t: "text", v: "read " },
+      { t: "mention", v: "@src/a.ts", path: "src/a.ts" },
+      { t: "text", v: ", then " },
+      { t: "mention", v: '@"my docs/b c.md"', path: "my docs/b c.md" },
+      { t: "text", v: " ok" },
+    ]);
+  });
+  it("is not one in an e-mail address or inside code", () => {
+    assert.deepEqual(inlines("mail me@x.com"), [{ t: "text", v: "mail me@x.com" }]);
+    assert.deepEqual(inlines("`@src/a.ts`"), [{ t: "code", v: "@src/a.ts" }]);
+    assert.equal(parseLight("```\n@a.ts\n```")[0].t, "pre");
+  });
+  it("draws as plain text where the page has not found the file: the same characters, never HTML", () => {
+    const html = renderToStaticMarkup(createElement(LightText, { text: "see @src/<b>x</b>.ts and @a.ts" }));
+    assert.match(html, /see @src\/&lt;b&gt;x&lt;\/b&gt;\.ts and @a\.ts/);
+    assert.doesNotMatch(html, /<a |mn-chip/);
+  });
+  it("keeps bold and mentions together, and plainLine as before", () => {
+    assert.deepEqual(inlines("**bold** @a.ts").map((x) => x.t), ["b", "text", "mention"]);
+    assert.equal(plainLine("see @a.ts now"), "see @a.ts now");
+  });
+});

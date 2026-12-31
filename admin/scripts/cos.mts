@@ -111,6 +111,7 @@ import {
   WORKER_STATES,
   elapsed,
 } from "../src/lib/chief/chat-core";
+import { mentionedPaths, resolveMention } from "../src/lib/mentions/core.mjs";
 import { chiefPostRefusal, neutralLine, printMessages, type PrintedMessage } from "../src/lib/chief/chat-print";
 import { museMaySee, pickDoing, whyNotMuse } from "../src/lib/chief/doing-core";
 import { dailyCap, doingOn, readMuseAccess } from "../src/lib/chief/doing-muse";
@@ -491,7 +492,7 @@ const tRef = (s: string | undefined, what = "a thread's number: T-4") => {
   return n;
 };
 
-const printed = (m: ReadMessage, files: PrintedMessage["attachments"] = []): PrintedMessage => ({
+const printed = (m: ReadMessage, files: PrintedMessage["attachments"] = [], mentions: PrintedMessage["mentions"] = []): PrintedMessage => ({
   id: m.id,
   threadId: m.threadId,
   threadTitle: m.threadTitle,
@@ -506,6 +507,7 @@ const printed = (m: ReadMessage, files: PrintedMessage["attachments"] = []): Pri
   ref: m.ref,
   refThreadId: m.refThreadId,
   attachments: files,
+  mentions,
 });
 
 /** The listed messages' attachments, with where the store keeps each (none on a database before migration 0048). */
@@ -539,10 +541,32 @@ async function attachmentsFor(db: Db, ids: number[]): Promise<Map<number, NonNul
   return out;
 }
 
+/** The files people's messages mention with @ (T-983), where each is on this server (inside the thread's project, else under its folder name; never a secret), by message id. */
+async function mentionsFor(db: Db, list: ReadMessage[]): Promise<Map<number, NonNullable<PrintedMessage["mentions"]>>> {
+  const out = new Map<number, NonNullable<PrintedMessage["mentions"]>>();
+  const projects = new Map<number, string | null>();
+  for (const m of list) {
+    if (m.author !== "user") continue;
+    const paths = mentionedPaths(m.body);
+    if (!paths.length) continue;
+    if (m.threadId !== null && !projects.has(m.threadId)) projects.set(m.threadId, (await getThread(db, m.threadId))?.project ?? null);
+    const project = m.threadId === null ? null : (projects.get(m.threadId) ?? null);
+    out.set(
+      m.id,
+      await Promise.all(paths.map(async (path) => {
+        const r = await resolveMention(path, { project });
+        return { path, abs: r?.abs ?? null, kind: r?.kind };
+      })),
+    );
+  }
+  return out;
+}
+
 /** Print messages and mark people's among them read (unless peeking). */
 async function show(db: Db, list: ReadMessage[], cli: string, peek: boolean, none?: string) {
   const files = await attachmentsFor(db, list.map((m) => m.id));
-  console.log(printMessages(list.map((m) => printed(m, files.get(m.id) ?? [])), cli, none));
+  const mentions = await mentionsFor(db, list);
+  console.log(printMessages(list.map((m) => printed(m, files.get(m.id) ?? [], mentions.get(m.id) ?? [])), cli, none));
   const people = list.filter((m) => m.author === "user" && !m.readAt).map((m) => m.id);
   if (!peek && people.length) await markRead(db, people);
 }

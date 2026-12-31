@@ -2,7 +2,11 @@
 // newline inside one is a line break, as in a chat), `-` / `*` and `1.` lists, **bold**, `inline code` and fenced code
 // blocks. Parsed into a tree of plain strings that React draws as elements (components/chief/light-text.tsx); nothing
 // is ever HTML, so `<script>` is the eight characters it looks like. Control, hidden and bidi characters are dropped
-// first. No links, no images, no headings, no tables: what isn't above stays as typed.
+// first. No links, no images, no headings, no tables: what isn't above stays as typed. One more mark: an `@path` a
+// person typed to mention a file (lib/mentions/parse.mjs) comes out as its own piece, `mention`, so the page can draw it
+// as a chip when the file is there; it is only ever text (the same characters as typed) until the page says otherwise.
+
+import { parseMentions } from "../mentions/parse.mjs";
 
 /** C0 and C1 controls (newline aside; a tab becomes spaces), soft hyphen, zero-width, bidi marks and isolates, BOM, tag characters. */
 const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]|[\u{e0000}-\u{e007f}]/gu;
@@ -13,7 +17,8 @@ export function cleanChatText(s: string, max = 20_000): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
-export type Inline = { t: "text"; v: string } | { t: "b"; v: string } | { t: "code"; v: string };
+/** `mention`: v is `@path` as typed (quotes and all), path the file's path inside it */
+export type Inline = { t: "text"; v: string } | { t: "b"; v: string } | { t: "code"; v: string } | { t: "mention"; v: string; path: string };
 /** A paragraph's lines (drawn with line breaks), a list's items, a code block's text. */
 export type Block =
   | { t: "p"; lines: Inline[][] }
@@ -37,14 +42,24 @@ export function inlines(s: string): Inline[] {
     if (x.t === "text" && last?.t === "text") last.v += x.v;
     else out.push(x);
   };
+  // (text with its mentions picked out: `@path`, `@"a path"`; an e-mail address is not one)
+  const words = (text: string) => {
+    let from = 0;
+    for (const m of parseMentions(text)) {
+      push({ t: "text", v: text.slice(from, m.start) });
+      push({ t: "mention", v: m.raw, path: m.path });
+      from = m.end;
+    }
+    push({ t: "text", v: text.slice(from) });
+  };
   const plain = (text: string) => {
     let at = 0;
     for (const m of text.matchAll(BOLD)) {
-      push({ t: "text", v: text.slice(at, m.index) });
+      words(text.slice(at, m.index));
       push({ t: "b", v: m[1] });
       at = m.index! + m[0].length;
     }
-    push({ t: "text", v: text.slice(at) });
+    words(text.slice(at));
   };
   let at = 0;
   for (const m of s.matchAll(/`([^`\n]+)`/g)) {

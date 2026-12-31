@@ -33,7 +33,7 @@ Reads `DATABASE_URL` from the environment, or falls back to
 | `release_task` | `project`, `id`, `as?` | give a claimed task back (in progress → open, nobody holds it) |
 | `delete_task` | `project`, `id` | remove a task |
 | `reorder_tasks` | `project`, `orderedIds` | set manual order (position) |
-| `list_task_comments` | `project`, `id?` | a task's comment thread (author `user`/`claude`), each comment with its `files` (abs paths); all threads without `id` |
+| `list_task_comments` | `project`, `id?` | a task's comment thread (author `user`/`claude`), each comment with its `files` (abs paths) and `mentions` (the files the person mentioned with `@`, with abs paths or null); all threads without `id` |
 | `add_task_comment` | `project`, `id`, `body` | reply on a task as Claude (shown in the admin's Tasks tab) |
 | `delete_task_comment` | `project`, `commentId` | remove a comment |
 | `list_task_attachments` | `project`, `id?` | files on a task (`comment_id` when a comment's), with `abs_path` to read them |

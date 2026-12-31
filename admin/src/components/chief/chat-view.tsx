@@ -29,6 +29,7 @@ import { postAnswers } from "./answers-client";
 import { call, errorOf } from "./chat-client";
 import { ChiefModel, WorkerMark, chiefLabel } from "./chief-model";
 import { ThreadTokens } from "./thread-usage";
+import { MentionProject } from "@/components/mentions/mention-chips";
 import { MessageList, ProjectTag, QuickDecision, StaffState, ThreadPill, WorkingSpin, useQuickAnswer } from "./chat-parts";
 import { TicketsBlock } from "./chief-extras";
 import { agoText, clock, DeliveryPill, KindChip, OutcomePill } from "./decision-card";
@@ -696,17 +697,19 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
 
       <div ref={keep} className="chf-thread-scroll">
         <h3 className="chf-h chf-thread-in">In this thread</h3>
-        <MessageList
-          stream={`t${t.id}`}
-          label={`Thread T-${t.id}`}
-          messages={said}
-          hasMore={s.hasMore}
-          onOlder={s.loadOlder}
-          chiefProblem={p.problem}
-          onOpenThread={p.onOpenThread}
-          work={work}
-          empty={<p className="chf-muted chf-stream-none">Nothing said in it yet.</p>}
-        />
+        <MentionProject.Provider value={t.projectTag?.known ? t.project : null}>
+          <MessageList
+            stream={`t${t.id}`}
+            label={`Thread T-${t.id}`}
+            messages={said}
+            hasMore={s.hasMore}
+            onOlder={s.loadOlder}
+            chiefProblem={p.problem}
+            onOpenThread={p.onOpenThread}
+            work={work}
+            empty={<p className="chf-muted chf-stream-none">Nothing said in it yet.</p>}
+          />
+        </MentionProject.Provider>
       </div>
     </section>
   );

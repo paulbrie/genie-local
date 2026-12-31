@@ -2711,3 +2711,14 @@ a.chf-pp-title {
     @apply size-11;
   }
 }
+
+/* ─── A file mentioned with @ (mention-chips.tsx, T-983) ───────────────── */
+
+/* a mentioned file in a message: a chip that opens the Files explorer there */
+.mn-chip {
+  @apply inline-flex max-w-full items-center gap-1 rounded-md border bg-muted/60 px-1.5 align-baseline font-mono text-[0.85em] leading-snug break-all text-foreground no-underline transition-colors hover:bg-accent;
+}
+
+.mn-chip > svg {
+  @apply size-3 shrink-0 text-muted-foreground;
+}

@@ -10,6 +10,7 @@ import { assertWritable, isPseudo, resolveExisting, rootOf, scopeRoots, writeRoo
 import { isSecretPath, listDir } from "@/lib/files/listing";
 import { audit, deletePath, makeFile, makeFolder, movePath, planDelete, renamePath } from "@/lib/files/ops";
 import { readPage } from "@/lib/files/preview";
+import { checkMentions, MENTION_LIMITS, searchMentions } from "@/lib/mentions/files";
 import { folderSizes } from "@/lib/files/sizes";
 import { emptyTrash, listTrash, purgeFromTrash, restoreFromTrash, trashDir } from "@/lib/files/trash";
 import { CHUNK_BYTES } from "@/lib/files/uploads";
@@ -20,6 +21,15 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams, op = q.get("op") ?? "list";
   try {
+    // The @-mentions of the message boxes (T-983): `mentions` (what an @ offers: q, project or every project, recent =
+    // lines of the paths mentioned lately) and `mention-check` (paths = lines: which are there, with where). Their own
+    // scope (lib/mentions/files: a project's folder, or every project and genie-local), each folder checked against the roots.
+    if (op === "mentions" || op === "mention-check") {
+      const project = q.get("project")?.trim() || null;
+      const lines = (k: string, max: number) => (q.get(k) ?? "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, max);
+      if (op === "mentions") return NextResponse.json(await searchMentions(project, (q.get("q") ?? "").slice(0, 200), lines("recent", MENTION_LIMITS.recent)));
+      return NextResponse.json({ found: await checkMentions(lines("paths", MENTION_LIMITS.checks), project) });
+    }
     const roots = scopeRoots(q.get("project"));
     if (op === "roots") return NextResponse.json({ roots, writeRoots: writeRoots(), trash: trashDir(), chunkBytes: CHUNK_BYTES });
     // (scoped: only what was deleted from inside the project)

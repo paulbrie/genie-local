@@ -1,0 +1,51 @@
+/*
+ * The @-mention popup (use-mentions.tsx, T-983): the list of files under a message box's caret. Named `mn-` classes built with @apply, as chief-chat.css.
+ */
+@reference "../../app/globals.css";
+
+/* (its z-index is Z_MENUS, set where it is drawn: over a dialog it is typed in, lib/z-layers.ts) */
+.mn-pop {
+  @apply fixed flex max-h-72 flex-col overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg;
+}
+
+.mn-list {
+  @apply m-0 min-h-0 flex-1 list-none overflow-y-auto p-1;
+}
+
+.mn-item {
+  @apply flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm;
+}
+
+.mn-item[aria-selected="true"] {
+  @apply bg-accent text-accent-foreground;
+}
+
+.mn-item > svg {
+  @apply size-4 shrink-0 text-muted-foreground;
+}
+
+.mn-name {
+  @apply shrink-0 font-medium;
+}
+
+.mn-dir {
+  @apply min-w-0 truncate text-xs text-muted-foreground;
+}
+
+.mn-foot {
+  @apply flex items-center justify-between gap-2 border-t px-2 py-1 text-[11px] text-muted-foreground;
+}
+
+.mn-hint {
+  @apply hidden sm:inline;
+}
+
+.mn-more {
+  @apply truncate;
+}
+
+@media (max-width: 639px) {
+  .mn-item {
+    @apply min-h-11;
+  }
+}

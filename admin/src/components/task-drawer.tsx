@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { updateTaskAction } from "@/app/actions";
 import { Markdown } from "@/components/markdown";
+import { useMentions } from "@/components/mentions/use-mentions";
 import { TaskAttachments, filesFromPaste, spillLongText, uploadTaskFiles } from "@/components/task-attachments";
 import { TaskComments } from "@/components/task-comments";
 import { TaskDelegate } from "@/components/task-delegate";
@@ -73,6 +74,8 @@ export function TaskDrawer({
   const [status, setStatus] = useState<TaskStatus>(task.status as TaskStatus);
   const [commitSha, setCommitSha] = useState(task.commitSha ?? "");
   const [isPending, startTransition] = useTransition();
+  // (an @ in the description lists this project's files to mention)
+  const { attach: attachMention, popup: mentionPopup } = useMentions(slug);
 
   const dirty =
     title !== task.title ||
@@ -162,15 +165,19 @@ export function TaskDrawer({
               aria-label="Title"
             />
             {editing ? (
+              <>
               <Textarea
+                ref={attachMention}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Description (optional)… markdown"
+                placeholder="Description (optional)… markdown; @ mentions a file"
                 aria-label="Description"
                 rows={Math.min(14, Math.max(4, description.split("\n").length + 1))}
                 autoFocus={!!task.description}
                 className="max-h-[60vh] resize-y font-mono text-xs md:text-xs"
               />
+              {mentionPopup}
+              </>
             ) : (
               <div className="group/desc relative rounded-md border">
                 <div

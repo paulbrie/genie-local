@@ -6,6 +6,7 @@ import type { TicketLine } from "@/components/boards/task-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useMentions } from "@/components/mentions/use-mentions";
 import { BASE_PATH } from "@/lib/config";
 import { call, errorOf } from "./chat-client";
 
@@ -18,6 +19,8 @@ export function NewTicket({ slug, cancel, created }: { slug: string; cancel: () 
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { input.current?.focus(); }, []);
+  // (an @ in the description lists this project's files to mention)
+  const { attach: attachMention, popup: mentionPopup } = useMentions(slug);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,7 +48,8 @@ export function NewTicket({ slug, cancel, created }: { slug: string; cancel: () 
     <form className="grid gap-2 rounded-lg border p-2" aria-label={`New ticket for ${slug}`} onSubmit={submit}>
       <Input ref={input} name="title" aria-label="Ticket title" placeholder="Ticket title" required maxLength={500}
         value={title} onChange={event => setTitle(event.target.value)} disabled={busy} />
-      <Textarea name="description" aria-label="Ticket description" placeholder="Description (optional)" maxLength={5000} disabled={busy} />
+      <Textarea ref={attachMention} name="description" aria-label="Ticket description" placeholder="Description (optional); @ mentions a file" maxLength={5000} disabled={busy} />
+      {mentionPopup}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={cancel}>Cancel</Button>

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useMentions } from "@/components/mentions/use-mentions";
 import { BASE_PATH } from "@/lib/config";
 import type { TaskObj } from "@/lib/boards/core.mjs";
 import { cn } from "@/lib/utils";
@@ -169,6 +170,8 @@ export function TaskPicker({
   const [project, setProject] = useState<string | null>(initial?.project ?? null);
   const [q, setQ] = useState("");
   const [creating, setCreating] = useState(false);
+  // (an @ in the new ticket's description lists the project's files to mention)
+  const { attach: attachMention, popup: mentionPopup } = useMentions(project);
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
   const [busy, setBusy] = useState(false);
@@ -294,7 +297,8 @@ export function TaskPicker({
             }}
           >
             <Input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder={`New ticket in ${project}`} maxLength={500} />
-            <Textarea value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Description (optional)" rows={4} maxLength={5000} />
+            <Textarea ref={attachMention} value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Description (optional); @ mentions a file" rows={4} maxLength={5000} />
+            {mentionPopup}
             {error && <div className="text-sm text-destructive">{error}</div>}
             <DialogFooter>
               <DictationControls scope={formRef} className="sm:mr-auto" />

@@ -1,8 +1,9 @@
 "use client";
 
 import { Check, Copy } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 
+import { MentionChecks, MentionProject, MentionText, useMentionChecks } from "@/components/mentions/mention-chips";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { commandOfLine, copyTextOf, parseLight, type Inline } from "@/lib/chief/light-text";
 
@@ -80,6 +81,8 @@ function Inlines({ list }: { list: Inline[] }) {
       <code key={i} className="chf-code">
         {x.v}
       </code>
+    ) : x.t === "mention" ? (
+      <MentionText key={i} raw={x.v} path={x.path} />
     ) : (
       <Fragment key={i}>{x.v}</Fragment>
     ),
@@ -92,49 +95,60 @@ function Inlines({ list }: { list: Inline[] }) {
  */
 export function LightText({ text, className }: { text: string; className?: string }) {
   const blocks = useMemo(() => parseLight(text), [text]);
+  // (the files it mentions that are there are chips: asked once, for the thread's project)
+  const project = useContext(MentionProject);
+  const paths = useMemo(() => {
+    const all = new Set<string>();
+    const each = (list: Inline[]) => list.forEach((x) => x.t === "mention" && all.add(x.path));
+    for (const b of blocks) if (b.t === "p") b.lines.forEach(each); else if (b.t !== "pre") b.items.forEach(each);
+    return [...all].slice(0, 50);
+  }, [blocks]);
+  const found = useMentionChecks(paths, project);
   return (
-    <div className={className ?? "chf-light"}>
-      {blocks.map((b, i) => {
-        if (b.t === "pre")
+    <MentionChecks value={found}>
+      <div className={className ?? "chf-light"}>
+        {blocks.map((b, i) => {
+          if (b.t === "pre")
+            return (
+              <div key={i} className="chf-prewrap">
+                <pre className="chf-pre" data-lang={b.lang ?? undefined}>
+                  <code>{b.text}</code>
+                </pre>
+                {copyTextOf(b.text) && <CopyCommand text={copyTextOf(b.text)} />}
+              </div>
+            );
+          if (b.t === "ul")
+            return (
+              <ul key={i} className="chf-ul">
+                {b.items.map((item, k) => (
+                  <li key={k}>
+                    <Line list={item} />
+                  </li>
+                ))}
+              </ul>
+            );
+          if (b.t === "ol")
+            return (
+              <ol key={i} className="chf-ol" start={b.start}>
+                {b.items.map((item, k) => (
+                  <li key={k}>
+                    <Line list={item} />
+                  </li>
+                ))}
+              </ol>
+            );
           return (
-            <div key={i} className="chf-prewrap">
-              <pre className="chf-pre" data-lang={b.lang ?? undefined}>
-                <code>{b.text}</code>
-              </pre>
-              {copyTextOf(b.text) && <CopyCommand text={copyTextOf(b.text)} />}
-            </div>
-          );
-        if (b.t === "ul")
-          return (
-            <ul key={i} className="chf-ul">
-              {b.items.map((item, k) => (
-                <li key={k}>
-                  <Line list={item} />
-                </li>
+            <p key={i}>
+              {b.lines.map((line, k) => (
+                <Fragment key={k}>
+                  {k > 0 && <br />}
+                  <Line list={line} />
+                </Fragment>
               ))}
-            </ul>
+            </p>
           );
-        if (b.t === "ol")
-          return (
-            <ol key={i} className="chf-ol" start={b.start}>
-              {b.items.map((item, k) => (
-                <li key={k}>
-                  <Line list={item} />
-                </li>
-              ))}
-            </ol>
-          );
-        return (
-          <p key={i}>
-            {b.lines.map((line, k) => (
-              <Fragment key={k}>
-                {k > 0 && <br />}
-                <Line list={line} />
-              </Fragment>
-            ))}
-          </p>
-        );
-      })}
-    </div>
+        })}
+      </div>
+    </MentionChecks>
   );
 }
