@@ -439,7 +439,8 @@ export function chatRoutes(): ChatApi {
       projects: () => chat.projectChoices(db),
       threadLines: (id) => chat.threadLines(db, id),
       starredLive: (subject) => starredLive(db, subject),
-      setProject: (id, project) => chat.setThreadProject(db, id, project),
+      setProject: (id, project, by) => chat.setThreadProject(db, id, project, by),
+      ticketProject: (ticket) => chat.ticketProject(db, ticket),
     },
     who: viewerOfRequest,
     chief: async () => {

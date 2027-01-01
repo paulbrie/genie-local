@@ -291,6 +291,8 @@ export const EVENT_LINE = {
   reopenedBy: (by: string) => `Opened again by ${by}.`,
   staff: (name: string, state: WorkerState, note: string | null) => `Staff ${name}: ${state}${note ? ` · ${note}` : ""}.`,
   decisionAsked: (n: number, title: string) => `Decision D-${n} asked: ${title}`,
+  /** a thread's project changed (a project's folder name, or "no project"): the person on the page, or "the chief" (`thread project`) */
+  projectMoved: (by: string, from: string | null, to: string | null) => `${by} moved this thread from ${from ?? "no project"} to ${to ?? "no project"}.`,
 } as const;
 
 // ─── Messages ───────────────────────────────────────────────────────────────

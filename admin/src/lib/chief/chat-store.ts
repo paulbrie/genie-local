@@ -718,13 +718,35 @@ export async function setSummary(db: Db, id: number, text: string): Promise<Thre
   });
 }
 
-/** A thread's project set (a folder name) or cleared (null), afterwards; its own change, not news to anyone's rail dot. */
-export async function setThreadProject(db: Db, id: number, project: string | null): Promise<ThreadFacts> {
+/**
+ * A thread's project set (a folder name) or cleared (null), afterwards; `by` is who moved it ("the chief" for the CLI's
+ * `thread project`). A change writes a line in the thread ("Paul moved this thread from chetani to cluj-twin.", its
+ * timeline's row, which the chief reads with the thread) and nothing else: its own change, not news to anyone's rail
+ * dot, and no message the chief's terminal is told of. The same project again changes nothing.
+ */
+export async function setThreadProject(db: Db, id: number, project: string | null, by = "the chief"): Promise<ThreadFacts> {
   return ready(async () => {
-    const done = await rows(db, sql`update chief_threads set project = ${project} where id = ${id} returning id`);
-    if (!done.length) throw new ChatError(`There's no thread T-${id}.`, 404);
+    await tx(db, async (t) => {
+      const [before] = await rows<{ project: string | null }>(t, sql`select project from chief_threads where id = ${id} for update`);
+      if (!before) throw new ChatError(`There's no thread T-${id}.`, 404);
+      if ((before.project ?? null) === project) return;
+      await t.execute(sql`update chief_threads set project = ${project} where id = ${id}`);
+      await systemLine(t, id, EVENT_LINE.projectMoved(keptText(by).slice(0, 60) || "someone", before.project, project));
+    });
     return (await getThread(db, id))!;
   });
+}
+
+/** The project a ticket (a task's number) belongs to, by folder name: null for a number no project has. */
+export async function ticketProject(db: Db, ticket: number): Promise<string | null> {
+  try {
+    const [r] = await rows<{ slug: string }>(db, sql`select p.slug from tasks t join projects p on p.id = t.project_id where t.id = ${ticket}`);
+    return r?.slug ?? null;
+  } catch (e) {
+    const code = (e as { code?: string; cause?: { code?: string } })?.code ?? (e as { cause?: { code?: string } })?.cause?.code;
+    if (code === "42P01" || code === "42703") return null;
+    throw e;
+  }
 }
 
 /** The server's projects (not archived) for naming and choosing: none where the table isn't there. */

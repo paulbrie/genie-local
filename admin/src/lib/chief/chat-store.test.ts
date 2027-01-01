@@ -167,6 +167,7 @@ describe("chief chat's database", { skip: !URL && "no CHIEF_CHAT_TEST_DATABASE_U
 
     const other = await postUserMessage(db, { threadId: null, body: "the map editor loses the last stroke", clientKey: null }, IOANA);
     const split = await openThread(db, { title: "Map editor undo", origin: "user", fromMessageId: other.message.id, note: "its own thread", by: MARA });
+    assert.equal(split.thread.project, null, "a thread a person makes from a General message has no project of its own choosing");
     assert.equal(split.thread.origin, "user");
     assert.equal(split.thread.createdByName, "Mara");
     const sm = split.messages.find((m) => m.kind === "split")!;
@@ -290,6 +291,14 @@ describe("chief chat's database", { skip: !URL && "no CHIEF_CHAT_TEST_DATABASE_U
     assert.deepEqual((await searchThreads(db, "CHAT-test-pa tagged")).map((x) => x.id), [t.thread.id], "its folder name with a title word");
     assert.equal((await setThreadProject(db, t.thread.id, null)).project, null);
     assert.deepEqual((await searchThreads(db, "zebra")).map((x) => x.id), []);
+    // a move writes its line (who, from, to); the same project again writes none; a person's move is not a message to the chief
+    const before = (await listStream(db, t.thread.id)).messages.filter((m) => m.kind === "event").length;
+    await setThreadProject(db, t.thread.id, "chat-test-pa", "Paul");
+    await setThreadProject(db, t.thread.id, "chat-test-pa", "Paul");
+    await setThreadProject(db, t.thread.id, "chat-test-pb", "Paul");
+    await setThreadProject(db, t.thread.id, null, "Paul");
+    const lines = (await listStream(db, t.thread.id)).messages.filter((m) => m.kind === "event").map((m) => m.body);
+    assert.deepEqual(lines.slice(before), ["Paul moved this thread from no project to chat-test-pa.", "Paul moved this thread from chat-test-pa to chat-test-pb.", "Paul moved this thread from chat-test-pb to no project."]);
     await assert.rejects(setThreadProject(db, 999999, "x"), (e: unknown) => e instanceof ChatError && e.status === 404);
     await q("delete from projects where slug like 'chat-test-p%'");
   });

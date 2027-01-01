@@ -81,7 +81,9 @@ export type ChatApiStore = {
   /** this subject's starred projects and their tickets in progress, for the rail's list (none where unknown) */
   starredLive?(subject: string): Promise<StarredLive>;
   /** a thread's project set (a folder name) or cleared, as the CLI's `thread project` (chat-store setThreadProject) */
-  setProject?(id: number, project: string | null): Promise<ThreadFacts>;
+  setProject?(id: number, project: string | null, by?: string): Promise<ThreadFacts>;
+  /** the project (folder name) a ticket belongs to, null when none has it */
+  ticketProject?(ticket: number): Promise<string | null>;
 };
 
 export type ChatApiDeps = {
@@ -193,6 +195,8 @@ export type WorkerView = { name: string; state: WorkerState; note: string | null
 export type ThreadOutcome = { number: number; title: string; outcome: string; text: string; ref: string | null; at: string };
 
 export type ThreadDetail = ThreadSummary & {
+  /** the project its ticket belongs to (a ticket keeps its own project when the thread moves); null: none, or not known */
+  ticketProject: string | null;
   summary: string | null;
   summaryAt: string | null;
   createdAt: string;
@@ -464,8 +468,10 @@ export function chatApi(d: ChatApiDeps) {
       decisions: decisionViews.map((x) => ({ number: x.number, title: x.title, askedAt: x.askedAt, answer: x.answer ? { option: x.answer.option, by: x.answer.by, at: x.answer.at, comment: x.answer.comment } : null })),
       events: events.map((e) => ({ ...eventView(e), number: e.number })),
     });
+    const ticketProject = f.ticket && d.store.ticketProject ? await d.store.ticketProject(f.ticket).catch(() => null) : null;
     return {
       ...threadSummary(f, seen, t, names),
+      ticketProject,
       summary: f.summary,
       summaryAt: iso(f.summaryAt),
       createdAt: f.createdAt.toISOString(),
@@ -696,19 +702,28 @@ export function chatApi(d: ChatApiDeps) {
       const me = await d.who(req);
       if (!me) return fail(401, "Sign in first.");
       const j0 = me.admin ? null : await jsonOf(req);
-      if (!me.admin) return fail(403, j0?.ok && j0.body.action === "project" ? NOT_ADMIN_PROJECT : NOT_ADMIN_CLOSE);
+      if (!me.admin) return fail(403, j0?.ok && (j0.body.action === "project" || j0.body.action === "project-check") ? NOT_ADMIN_PROJECT : NOT_ADMIN_CLOSE);
       const id = threadParam(idText);
       if (!id) return fail(404, "No such thread.");
       const j = await jsonOf(req);
       if (!j.ok) return j.res;
       const action = j.body.action;
-      if (action === "project") {
+      if (action === "project" || action === "project-check") {
         const project = j.body.project ?? null;
         if (project !== null && (typeof project !== "string" || !PROJECT_RE.test(project))) return fail(400, '"project": a project\'s folder name, or null for none.');
         if (!d.store.setProject) return fail(503, "Setting a thread's project isn't ready on this server.");
         try {
-          const f = await d.store.setProject(id, project);
-          return json(200, { changed: true, thread: threadSummary(f, null, now(), await projectNames(d.store)) });
+          const [before] = await d.store.threadsByIds([id]);
+          if (!before) return fail(404, `There's no thread T-${id}.`);
+          const names = await projectNames(d.store);
+          // (a project of this server, not archived; one the thread has already may stay, as a tag the chief set may be cleared)
+          if (project !== null && !names.has(project) && project !== before.project) return fail(400, `"${project}" isn't a project on this server.`);
+          // the ticket stays with its own project: said before the move is confirmed (project-check changes nothing)
+          const own = before.ticket && d.store.ticketProject ? await d.store.ticketProject(before.ticket).catch(() => null) : null;
+          if (action === "project-check") return json(200, { changed: false, from: before.project, ticket: before.ticket ? { number: before.ticket, project: own ?? before.project, stays: !!(own ?? before.project) && (own ?? before.project) !== project } : null });
+          const was = before.project ?? null;
+          const f = await d.store.setProject(id, project, me.name);
+          return json(200, { changed: was !== project, from: was, thread: threadSummary(f, null, now(), names) });
         } catch (e) {
           return refusal(e);
         }

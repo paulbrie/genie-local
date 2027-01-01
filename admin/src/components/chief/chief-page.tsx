@@ -19,6 +19,7 @@ import { ChiefModelPicker } from "./chief-model-picker";
 import { ChatView, GeneralChat } from "./chat-view";
 import { ChatBar, useTeam } from "./chief-extras";
 import { DecisionsView } from "./decisions-view";
+import { MoveProjectHost } from "./move-project";
 import { type UsageBy, UsageTotal, UsageView } from "./usage-view";
 import { useVoiceCall } from "./voice-call";
 import { useVoiceFollow } from "./voice-follow";
@@ -356,6 +357,7 @@ export function ChiefPage() {
         />
       )}
       <ChatBar chat={chatReady} target={target} chief={pill} problem={problem} onScreen={onScreen} reload={reload} extra={!general && voice.toggle} onOpen={() => go("chat")} />
+      {chatReady && <MoveProjectHost chat={chatReady} reload={reload} />}
       {call.panel}
     </main>
   );

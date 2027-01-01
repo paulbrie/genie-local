@@ -17,7 +17,8 @@ export type EventLine =
   | { t: "closed"; how: "auto" | "chief" | "admin"; by: string | null; why: string | null }
   | { t: "reopened"; by: string; wrote: boolean; state: ThreadState | null }
   | { t: "staff"; name: string; state: WorkerState; note: string | null }
-  | { t: "asked"; number: number };
+  | { t: "asked"; number: number }
+  | { t: "project"; by: string; from: string | null; to: string | null };
 
 const STATE_OF = new Map(THREAD_STATES.map((s) => [STATE_WORDS[s], s]));
 const STATE_ALT = THREAD_STATES.map((s) => STATE_WORDS[s]).join("|");
@@ -42,6 +43,8 @@ export function parseEventLine(body: string, names: readonly string[] = []): Eve
   if (m) return { t: "reopened", by: m[1], wrote: false, state: null };
   m = new RegExp(`^The chief marked it (${STATE_ALT})\\.$`).exec(body);
   if (m) return { t: "state", state: STATE_OF.get(m[1])! };
+  m = /^(?!Staff )([\s\S]+?) moved this thread from (no project|\S+) to (no project|\S+)\.$/.exec(body);
+  if (m) return { t: "project", by: m[1], from: m[2] === "no project" ? null : m[2], to: m[3] === "no project" ? null : m[3] };
   m = /^Decision D-(\d{1,9}) asked: /.exec(body);
   if (m) return { t: "asked", number: Number(m[1]) };
   if (body.startsWith("Staff ")) {
@@ -58,7 +61,7 @@ export function parseEventLine(body: string, names: readonly string[] = []): Eve
 
 // ─── The timeline ───────────────────────────────────────────────────────────
 
-export type TimelineKind = "opened" | "asked" | "asked_again" | "question" | "later" | "answered" | "outcome" | "withdrawn" | "staff" | "summary" | "state" | "closed" | "reopened";
+export type TimelineKind = "opened" | "asked" | "asked_again" | "question" | "later" | "answered" | "outcome" | "withdrawn" | "staff" | "summary" | "state" | "closed" | "reopened" | "project";
 
 /** A row's mark, in the pills' tones: need (red), work (amber), done (green), idle (grey), chief (indigo). */
 export type TimelineTone = "need" | "work" | "done" | "idle" | "chief";
@@ -105,7 +108,7 @@ export type TimelineInput = {
 };
 
 /** At the same moment (one transaction writes several), what came first. */
-const RANK: Record<TimelineKind, number> = { opened: 0, asked: 1, asked_again: 2, question: 3, later: 4, answered: 5, outcome: 6, withdrawn: 7, staff: 8, summary: 9, state: 10, closed: 11, reopened: 12 };
+const RANK: Record<TimelineKind, number> = { opened: 0, asked: 1, asked_again: 2, question: 3, later: 4, answered: 5, outcome: 6, withdrawn: 7, staff: 8, summary: 9, state: 10, closed: 11, reopened: 12, project: 13 };
 
 const OUTCOME_TONE: Record<string, TimelineTone> = { started: "work", failed: "need", note: "idle" };
 const STATE_TONE: Record<ThreadState, TimelineTone> = { working: "work", waiting: "idle", needs_you: "need", done: "done" };
@@ -170,6 +173,7 @@ export function buildTimeline(input: TimelineInput): TimelineItem[] {
       });
     else if (e.t === "reopened")
       add({ key, at: l.at, seq: l.id, kind: "reopened", tone: "idle", text: e.wrote ? `Opened again: ${name(e.by)} wrote in it` : e.state ? `Opened again by the chief, as ${STATE_WORDS[e.state]}` : `Opened again by ${name(e.by)}` });
+    else if (e.t === "project") add({ key, at: l.at, seq: l.id, kind: "project", tone: "idle", text: `${name(e.by)} moved this thread from ${e.from ?? "no project"} to ${e.to ?? "no project"}` });
     else if (e.t === "staff") {
       const before = lastState.get(e.name);
       let words: string;

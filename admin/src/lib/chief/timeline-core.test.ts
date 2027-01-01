@@ -36,6 +36,9 @@ const ev = (id: number, number: number, type: string, min: number, over: Partial
 
 describe("a thread's own lines, read back", () => {
   it("every line the server writes says what it wrote", () => {
+    assert.deepEqual(parseEventLine(EVENT_LINE.projectMoved("Paul", "chetani", "cluj-twin")), { t: "project", by: "Paul", from: "chetani", to: "cluj-twin" });
+    assert.deepEqual(parseEventLine(EVENT_LINE.projectMoved("the chief", null, "chetani")), { t: "project", by: "the chief", from: null, to: "chetani" });
+    assert.deepEqual(parseEventLine(EVENT_LINE.projectMoved("Paul", "chetani", null)), { t: "project", by: "Paul", from: "chetani", to: null });
     assert.deepEqual(parseEventLine(EVENT_LINE.reopenedOnWrite("Ioana")), { t: "reopened", by: "Ioana", wrote: true, state: null });
     assert.deepEqual(parseEventLine(EVENT_LINE.reopenedByChief("needs_you")), { t: "reopened", by: "the chief", wrote: false, state: "needs_you" });
     assert.deepEqual(parseEventLine(EVENT_LINE.reopenedBy("Paul")), { t: "reopened", by: "Paul", wrote: false, state: null });

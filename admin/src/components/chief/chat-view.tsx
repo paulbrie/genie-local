@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, ChevronDown, ChevronRight, MessagesSquare, Orbit, Search, UserRound, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, FolderInput, MessagesSquare, Orbit, Search, UserRound, X } from "lucide-react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Z_DIALOGS } from "@/lib/z-layers";
 import Link from "next/link";
@@ -26,6 +26,7 @@ import { CHIEF_RECOUNT_EVENT } from "@/lib/use-nav-badges";
 
 import { postAnswers } from "./answers-client";
 import { call, errorOf } from "./chat-client";
+import { openMoveProject } from "./move-project";
 import { ChiefModel, WorkerMark, chiefLabel } from "./chief-model";
 import { ThreadTokens } from "./thread-usage";
 import { MentionProject } from "@/components/mentions/mention-chips";
@@ -709,8 +710,8 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
             )}
             {t.projectTag && !t.projectTag.known && <span className="chf-ptag">{t.projectTag.label}</span>}
             {t.ticket ? (
-              t.project && t.projectTag?.known ? (
-                <Link className="chf-link chf-muted" href={`/projects/${encodeURIComponent(t.project)}/tasks?task=${t.ticket}`}>
+              (t.ticketProject ?? (t.projectTag?.known ? t.project : null)) ? (
+                <Link className="chf-link chf-muted" href={`/projects/${encodeURIComponent((t.ticketProject ?? t.project)!)}/tasks?task=${t.ticket}`}>
                   #{t.ticket}
                 </Link>
               ) : (
@@ -723,6 +724,11 @@ function ThreadPanel(p: ChatViewProps & { detail: ThreadDetail | null; onOpenThr
           </div>
         </div>
         {p.projectButton}
+        {p.admin && (
+          <Button size="sm" variant="outline" className="chf-thread-move" onClick={() => openMoveProject(t.id)}>
+            <FolderInput aria-hidden /> Move to project…
+          </Button>
+        )}
         {p.admin && (
           <Button size="sm" variant="outline" className="chf-thread-close" onClick={() => void close(t.closedAt ? "reopen" : "close")}>
             {t.closedAt ? "Reopen" : "Close thread"}

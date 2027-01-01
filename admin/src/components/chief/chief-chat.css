@@ -2872,3 +2872,64 @@ a.chf-pp-title {
 .chf-sd-open {
   @apply cursor-pointer text-left outline-none hover:underline hover:underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground/60;
 }
+
+/* ─── Move to project… (move-project.tsx) ─── */
+
+.chf-mv-list {
+  @apply max-h-[min(50vh,20rem)] overflow-y-auto rounded-md border p-1;
+}
+
+.chf-mv-opt {
+  @apply flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm;
+}
+
+.chf-mv-opt[data-active] {
+  @apply bg-accent text-accent-foreground;
+}
+
+.chf-mv-label {
+  @apply min-w-0 truncate font-medium;
+}
+
+.chf-mv-sub {
+  @apply min-w-0 truncate text-xs text-muted-foreground;
+}
+
+.chf-mv-check {
+  @apply ml-auto size-4 shrink-0;
+}
+
+.chf-mv-none {
+  @apply px-2 py-2 text-sm text-muted-foreground;
+}
+
+.chf-mv-confirm {
+  @apply grid gap-3 text-sm;
+}
+
+.chf-mv-actions {
+  @apply flex flex-wrap justify-end gap-2;
+}
+
+@media (pointer: coarse) {
+  .chf-mv-opt {
+    @apply min-h-11;
+  }
+}
+
+/* the panel's project name as the control that opens Move to project… */
+.chf-pp-pick {
+  @apply inline-flex cursor-pointer items-center gap-1 hover:underline hover:underline-offset-2;
+}
+
+.chf-pp-pick svg {
+  @apply size-3.5 shrink-0 text-muted-foreground;
+}
+
+.chf-pp-pagelink {
+  @apply inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-foreground/60;
+}
+
+.chf-pp-pagelink svg {
+  @apply size-3.5;
+}

@@ -2,8 +2,7 @@
 
 import { ArrowRight, ChevronDown, ChevronRight, FolderKanban, GitBranch, PanelRightClose, PanelRightOpen, Plus, Tag } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { toast } from "sonner";
+import { Fragment, useEffect, useState, type ReactElement, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -21,6 +20,7 @@ import { compactAge } from "@/lib/chief/tickets-core";
 import { formatDateTime } from "@/lib/format";
 
 import { call, errorOf } from "./chat-client";
+import { openMoveProject } from "./move-project";
 import { QuickDecision, StaffState, ThreadPill, useQuickAnswer } from "./chat-parts";
 import { TicketLine } from "./chief-extras";
 import { clock } from "./decision-card";
@@ -157,11 +157,27 @@ function KnownProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: 
           ) : (
             <StatusDot color={running ? "bg-emerald-500" : "bg-muted-foreground/30"} pulse={running} size="md" label={running ? "Running" : "Not running"} />
           )}
-          <Tip text={name !== panel.slug ? `${name} · ${panel.slug}: open its page` : `${name}: open its page`}>
-            <Link className="chf-pp-title" href={base}>
-              {name}
-            </Link>
-          </Tip>
+          {p.admin ? (
+            <>
+              <Tip text={`Move T-${threadId} to another project (now ${name})`}>
+                <button type="button" className="chf-pp-title chf-pp-pick" aria-haspopup="dialog" aria-label={`${name}: move T-${threadId} to another project`} onClick={() => openMoveProject(threadId)}>
+                  {name}
+                  <ChevronDown aria-hidden />
+                </button>
+              </Tip>
+              <Tip text={name !== panel.slug ? `${name} · ${panel.slug}: open its page` : `${name}: open its page`}>
+                <Link className="chf-pp-pagelink" href={base} aria-label={`Open ${name}'s page`}>
+                  <ArrowRight aria-hidden />
+                </Link>
+              </Tip>
+            </>
+          ) : (
+            <Tip text={name !== panel.slug ? `${name} · ${panel.slug}: open its page` : `${name}: open its page`}>
+              <Link className="chf-pp-title" href={base}>
+                {name}
+              </Link>
+            </Tip>
+          )}
           {!!known?.project.ports.length && (
             <span className="chf-pp-ports" aria-label={`running on port${known.project.ports.length === 1 ? "" : "s"} ${known.project.ports.join(", ")}`}>
               :{known.project.ports.join(" :")}
@@ -507,9 +523,16 @@ function NoProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: "ta
       <header className="chf-pp-head">
         <div className="chf-pp-name">
           <Tag className="chf-pp-icon" aria-hidden />
-          <span className="chf-pp-title" data-none={panel.kind === "unset" ? "" : undefined}>
-            {panel.kind === "tag" ? panel.label : "No project"}
-          </span>
+          {p.admin ? (
+            <button type="button" className="chf-pp-title chf-pp-pick" data-none={panel.kind === "unset" ? "" : undefined} aria-haspopup="dialog" onClick={() => openMoveProject(threadId)}>
+              {panel.kind === "tag" ? panel.label : "Choose a project"}
+              <ChevronDown aria-hidden />
+            </button>
+          ) : (
+            <span className="chf-pp-title" data-none={panel.kind === "unset" ? "" : undefined}>
+              {panel.kind === "tag" ? panel.label : "No project"}
+            </span>
+          )}
           {p.control}
         </div>
         <p className="chf-pp-note">
@@ -517,7 +540,6 @@ function NoProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: "ta
             ? `A tag only: no project of the folder name ${panel.slug} on this server, so no tickets or git here.`
             : "This thread belongs to no project, so no tickets or git here."}
         </p>
-        {p.admin && <SetProject threadId={threadId} projects={chat.projects} current={panel.kind === "tag" ? panel.slug : null} reload={p.reload} />}
       </header>
       <StaffTerminal threadId={threadId} team={p.team} chiefName={p.chiefName ?? null} who={chat.me.name} />
       <div className="chf-pp-body">
@@ -590,43 +612,6 @@ function NoProject(p: ProjectPanelProps & { panel: Extract<PanelFor, { kind: "ta
         {threads && panel.kind === "tag" && <Threads {...threads} name={panel.label} who={chat.me.name} onThread={(id) => p.onThread(id)} tag />}
       </div>
     </div>
-  );
-}
-
-/**
- * Set project (an admin's; PATCH /api/chief/threads/[id] {action: "project"}, what the CLI's `thread project` does): the
- * server's projects, and "none" to clear a tag. Nothing else changes; the chief sees the thread's project at its next
- * read.
- */
-function SetProject({ threadId, projects, current, reload }: { threadId: number; projects: Ready["projects"]; current: string | null; reload: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const ref = useRef<HTMLSelectElement>(null);
-  const set = async (v: string) => {
-    if (!v) return;
-    setBusy(true);
-    const project = v === "\u0000none" ? null : v;
-    const r = await call(`/api/chief/threads/${threadId}`, "PATCH", { action: "project", project });
-    setBusy(false);
-    if (ref.current) ref.current.value = "";
-    if (!r.ok) toast.error(errorOf(r));
-    else toast.success(project ? `T-${threadId} is on ${projects.find((x) => x.slug === project)?.name || project} now.` : `T-${threadId} has no project now.`);
-    reload();
-  };
-  return (
-    <label className="chf-pp-set">
-      <span>Set project</span>
-      <select ref={ref} defaultValue="" disabled={busy} onChange={(e) => void set(e.target.value)} aria-label={`Set T-${threadId}'s project`}>
-        <option value="" disabled>
-          {projects.length ? "Choose one…" : "No project on this server"}
-        </option>
-        {projects.map((x) => (
-          <option key={x.slug} value={x.slug}>
-            {x.name && x.name !== x.slug ? `${x.name} · ${x.slug}` : x.slug}
-          </option>
-        ))}
-        {current && <option value={"\u0000none"}>None (drop the tag {current})</option>}
-      </select>
-    </label>
   );
 }
 

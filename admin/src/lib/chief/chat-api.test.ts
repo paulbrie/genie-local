@@ -158,8 +158,10 @@ class FakeStore implements ChatApiStore {
     return true;
   }
   projectsSet: [number, string | null][] = [];
-  async setProject(id: number, project: string | null) {
+  projectsBy: string[] = [];
+  async setProject(id: number, project: string | null, by = "the chief") {
     this.projectsSet.push([id, project]);
+    this.projectsBy.push(by);
     const t = this.threads.find((x) => x.id === id);
     if (!t) throw new ChatError(`There's no thread T-${id}.`, 404);
     t.project = project;
@@ -280,7 +282,32 @@ describe("chief chat api: a thread's project set from the page (the project pane
     for (const project of ["a/b", "", 7, "x".repeat(81)])
       assert.equal((await api().patch(req("/api/chief/threads/1", "PATCH", { action: "project", project }), "1")).status, 400, String(project));
     assert.equal((await api().patch(req("/api/chief/threads/99", "PATCH", { action: "project", project: "armata" }), "99")).status, 404);
-    assert.deepEqual(store.projectsSet, [[99, "armata"]]);
+    assert.deepEqual(store.projectsSet, []);
+  });
+
+  it("a project this server doesn't have (or an archived one) is refused, nothing changed; the mover's name goes to the store", async () => {
+    (store as ChatApiStore).projects = async () => [{ slug: "armata", name: "Armata" }];
+    const r = await out(await api().patch(req("/api/chief/threads/1", "PATCH", { action: "project", project: "cluj-twin" }), "1"));
+    assert.equal(r.status, 400);
+    assert.match(String(r.json.error), /isn't a project on this server/);
+    assert.deepEqual(store.projectsSet, []);
+    assert.equal((await api().patch(req("/api/chief/threads/1", "PATCH", { action: "project", project: "armata" }), "1")).status, 200);
+    assert.equal(store.projectsBy.at(-1), "Paul");
+  });
+
+  it("project-check says where the thread's ticket stays and changes nothing; a member can't ask", async () => {
+    (store as ChatApiStore).projects = async () => [{ slug: "armata", name: "Armata" }, { slug: "cluj-twin", name: null }];
+    const t = store.threads.find((x) => x.id === 1)!;
+    t.project = "armata";
+    t.ticket = 55;
+    (store as ChatApiStore).ticketProject = async () => "armata";
+    const r = await out(await api().patch(req("/api/chief/threads/1", "PATCH", { action: "project-check", project: "cluj-twin" }), "1"));
+    assert.deepEqual(r.json.ticket, { number: 55, project: "armata", stays: true });
+    const same = await out(await api().patch(req("/api/chief/threads/1", "PATCH", { action: "project-check", project: "armata" }), "1"));
+    assert.equal((same.json.ticket as { stays: boolean }).stays, false);
+    assert.deepEqual(store.projectsSet, []);
+    viewer = IOANA;
+    assert.equal((await api().patch(req("/api/chief/threads/1", "PATCH", { action: "project-check", project: "armata" }), "1")).status, 403);
   });
 });
 

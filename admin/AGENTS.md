@@ -1934,9 +1934,26 @@ A dashboard that supervises every project under `/opt/project/projects`. Stack:
   rather than a wait (the panel asks again every 2 s, its placeholder git's very height). **A tag only** (no project
   of that folder name here) **or no project**: no tickets or git, said so; the thread's own staff (at work first),
   its decisions (open ones answerable as above) and "What happened" (its timeline's latest 5), the tag's other threads;
-  and, for an admin, **Set project** (a select of this server's projects, "None (drop the tag …)"): `PATCH
-  /api/chief/threads/[id] {action: "project", project}`, the store's `setThreadProject` the CLI's `thread project`
-  uses (a member 403, in words). **Data**: `GET /api/chief/project?slug=<folder>&ticket=<n>` (`panel-api.ts`,
+  and, for an admin, **Move to project…** (#987, the owner: "I should be able to reallocate a thread to another project"):
+  the panel's project name is a button with a chevron (a small arrow beside it opens the project's page; a member keeps
+  the plain link and sees no control), "Choose a project" where the thread has none or only a tag, and the thread's
+  header has a **Move to project…** button (also on a phone, beside Project); all open `move-project.tsx`'s dialog
+  (`openMoveProject(thread)`, answered by `MoveProjectHost` in `chief-page.tsx`): a search box (the folder name and the
+  display name, arrow keys and Enter, Escape) over this server's projects (not archived) and "No project". When the
+  thread's ticket belongs to another project than the one picked, one line ("Its ticket #11 stays on cluj-twin; only
+  the thread moves.") and a second click first (`PATCH {action: "project-check", project}` says it and changes nothing);
+  tickets and decisions are never moved, and the header's `#n` link goes to `ThreadDetail.ticketProject`, the ticket's
+  own project. After a move: a notice for 10 s with **Undo** (the old project put back), the page reads again at once
+  and every other tab of this browser through a `BroadcastChannel` (`chief-thread-moved`; another browser at its next
+  5 s poll), so the column, the rail's tag and filter, and the `@` file list's scope (the thread's project) follow.
+  `PATCH /api/chief/threads/[id] {action: "project", project}`: an admin's only, as close and reopen (a member 403, in
+  words), the slug checked against `projects` (not archived; 400 otherwise, unless it is the thread's own now), and
+  `setThreadProject(db, id, project, by)` (the CLI's `thread project` too, `by` "the chief") writes the line "Paul
+  moved this thread from chetani to cluj-twin." (`EVENT_LINE.projectMoved`, a "What happened" row, read by the chief in
+  `chat read` with the thread; a system line, never a message the chief's terminal is told of, and no rail dot); the
+  same project again writes nothing. A thread a person makes from a General message ("Split into a thread", the rail's
+  New request) has **no project** unless the request names one: nothing on the server picks one; a project on such a
+  thread was set afterwards, and its line says by whom. **Data**:: `GET /api/chief/project?slug=<folder>&ticket=<n>` (`panel-api.ts`,
   injected deps, tested; its SQL `panel.ts`, the db handed in, tested on Postgres with `CHIEF_PANEL_TEST_DATABASE_URL`,
   migrated): anyone signed in, as the page, nothing changed by it; `{known: false}` for a folder name no project has;
   else the project, its tickets grouped and judged as the tickets block's (`groupTickets`, the terminals asked only
