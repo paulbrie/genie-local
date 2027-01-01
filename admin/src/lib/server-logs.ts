@@ -429,6 +429,7 @@ export async function journalEntries(q: JournalQuery): Promise<JournalPage> {
   child.stderr!.on("data", (d: Buffer) => {
     if (stderr.length < 4096) stderr += d.toString("utf8");
   });
+  const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
   const timer = setTimeout(() => {
     timedOut = true;
     child.kill("SIGKILL");
@@ -444,6 +445,12 @@ export async function journalEntries(q: JournalQuery): Promise<JournalPage> {
     clearTimeout(timer);
     rl.close();
     child.kill("SIGKILL");
+  }
+  // (with nothing read, why is on stderr, which can come after stdout's end: waited for, at most a second)
+  if (entries.length === 0) {
+    let giveUp: NodeJS.Timeout | undefined;
+    await Promise.race([closed, new Promise<void>((resolve) => (giveUp = setTimeout(resolve, 1_000)))]);
+    clearTimeout(giveUp);
   }
   const error = spawnError ?? (entries.length === 0 && stderr.trim() && !/No entries|No journal files/.test(stderr) ? stderr.trim().slice(0, 300) : null);
   return {
